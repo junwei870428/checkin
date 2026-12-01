@@ -1,6 +1,6 @@
 // 相機模式（F-CHK-3）：後鏡頭連續掃描，離開時一定要關閉相機
 import { Alert, Box, Paper, Typography } from '@mui/material';
-import { Html5Qrcode } from 'html5-qrcode';
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { useEffect, useId, useRef, useState } from 'react';
 
 const REPEAT_MS = 3000;
@@ -18,13 +18,16 @@ export function CameraPanel({ onCode }: { onCode: (code: string) => void }) {
   useEffect(() => {
     let cancelled = false;
     let last = { text: '', at: 0 };
-    const q = new Html5Qrcode(elementId, false);
+    // 識別證只有 QR code，不讓解碼器每一格都順便試十幾種一維條碼
+    const q = new Html5Qrcode(elementId, { verbose: false, formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE] });
     const started = lastSession.then(async () => {
       if (cancelled) return false;
       await q.start(
         { facingMode: 'environment' },
         {
-          fps: 10,
+          fps: 20,
+          // 後鏡頭畫面不會左右相反；預設每格沒掃到就再翻轉解一次，等於解碼時間加倍
+          disableFlip: true,
           qrbox: (w, h) => {
             const s = Math.max(150, Math.floor(Math.min(w, h) * 0.7));
             return { width: s, height: s };
