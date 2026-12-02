@@ -1,5 +1,3 @@
-// SheetJS 匯入解析與下載（F-EMP-2、F-EMP-3、F-EMP-5、F-EVT-3）。只在瀏覽器端解析，後端只收整理好的 JSON。
-
 import { read, utils, writeFileXLSX, type CellObject, type WorkBook, type WorkSheet } from 'xlsx';
 
 export type Field = 'empNo' | 'name' | 'dept' | 'plant';
@@ -13,10 +11,8 @@ export const FIELD_ALIASES: Record<Field, string[]> = {
 
 export const FIELD_LABEL: Record<Field, string> = { empNo: '工號', name: '姓名', dept: '部門', plant: '廠別' };
 
-/** 標題比對前先去除空白、全形空白與括號，再轉小寫 */
 export const normHeader = (h: unknown) => String(h ?? '').replace(/[\s　（）()]/g, '').toLowerCase();
 
-/** r 為 Excel 列號（從 1 起算），欄位值一律是去除前後空白的顯示文字 */
 export type SheetRow = { r: number } & Partial<Record<Field, string>>;
 
 export type ParsedSheet =
@@ -38,7 +34,6 @@ function sheetRows(ws: WorkSheet | undefined): RawRow[] {
     const types: RawRow['types'] = [];
     for (let c = range.s.c; c <= range.e.c; c++) {
       const cell = ws[utils.encode_cell({ r, c })] as CellObject | undefined;
-      // 取顯示文字 cell.w，前導零才不會因為儲存格是數字而遺失
       cells.push(cell ? String(cell.w ?? cell.v ?? '').trim() : '');
       types.push(cell ? cell.t : null);
     }
@@ -47,10 +42,6 @@ function sheetRows(ws: WorkSheet | undefined): RawRow[] {
   return out;
 }
 
-/**
- * 讀第一個工作表，第一個非空白列當標題，依別名找欄位（不看欄位位置，容許多餘欄位）。
- * numericEmpNo 是工號欄為數字型態的儲存格數，大於 0 時要提示前導零可能已遺失。
- */
 export async function parseSheet(file: File, required: Field[]): Promise<ParsedSheet> {
   const wb = read(await file.arrayBuffer(), { type: 'array' });
   const sheet = wb.SheetNames[0];
@@ -81,7 +72,6 @@ export async function parseSheet(file: File, required: Field[]): Promise<ParsedS
   return { ok: true, sheet, rows: data, numericEmpNo };
 }
 
-/** 讓瀏覽器下載活頁簿，filename 需以 .xlsx 結尾 */
 export function downloadWorkbook(filename: string, wb: WorkBook): void {
   writeFileXLSX(wb, filename, { compression: true });
 }

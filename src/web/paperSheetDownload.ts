@@ -1,9 +1,6 @@
-// 下載紙本簽到表；ExcelJS 約 256 KB（gzip），按下按鈕時才載入
-
 import type { EventRoster } from '../shared/reports';
 import { buildPaperSheet, pad, type PaperSheetEvent } from './paperSheet';
 
-/** 下載「活動名稱_紙本簽到表_YYYYMMDD.xlsx」 */
 export async function downloadPaperSheet(ev: PaperSheetEvent, r: EventRoster): Promise<void> {
   const mod = await import('exceljs');
   const Excel = (mod as unknown as { default?: typeof mod }).default ?? mod;

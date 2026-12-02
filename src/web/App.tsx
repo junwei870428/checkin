@@ -8,7 +8,6 @@ import AdminLayout from './pages/admin/AdminLayout';
 import LoginPage from './pages/LoginPage';
 import { makeTheme } from './theme';
 
-// 各頁分開載入：報到端手機不用下載後台的 SheetJS，後台也不用下載相機掃描套件
 const EventsPage = lazy(() => import('./pages/admin/EventsPage'));
 const EventDetailPage = lazy(() => import('./pages/admin/EventDetailPage'));
 const EmployeesPage = lazy(() => import('./pages/admin/EmployeesPage'));

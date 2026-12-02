@@ -1,4 +1,3 @@
-// 匯入前預覽（F-EMP-4、F-EMP-5、F-EMP-6）：各狀態筆數與明細、前導零與大量停用警告，有錯誤時不可匯入
 import {
   Alert,
   Button,
@@ -22,7 +21,6 @@ import {
 import { useState } from 'react';
 import type { EmployeeData, ImportPreview, PreviewRow } from '../../../../shared/employees';
 
-/** 停用人數超過在職人數的這個比例時加強警告 */
 const DEACTIVATE_WARN_RATIO = 0.3;
 const MAX_SHOWN = 300;
 
@@ -38,7 +36,6 @@ const STATUS: Record<Exclude<Filter, 'all'>, { label: string; color: ChipProps['
 
 const FILTERS: Filter[] = ['all', 'new', 'update', 'same', 'deactivate', 'error'];
 
-/** 更新列的變動說明，例如「部門：資訊室 → 總務室」 */
 function changeNotes(r: Extract<PreviewRow, { status: 'update' }>): string[] {
   const notes: string[] = [];
   if (r.prev.name !== r.name) notes.push(`姓名：${r.prev.name} → ${r.name}`);

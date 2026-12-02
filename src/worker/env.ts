@@ -7,7 +7,6 @@ export interface Bindings {
   PEPPER: string;
 }
 
-/** 通過登入檢查後放在 context 的身分 */
 export type AuthInfo =
   | { t: 'u'; id: string; role: 'admin' | 'organizer' }
   | { t: 's'; id: string; eventId: string };

@@ -96,8 +96,6 @@ describe('POST /api/checkin/scan', () => {
 
   it('D1 的 meta.changes 含 trigger 改到的列時，結果仍正確', async () => {
     const { env, checkin, scan, voidScan } = await setup();
-    // wrangler 本機 D1 實測：正式紀錄寫入時 trigger 也更新 stations，changes 為 2；shim 只算 1。
-    // shim 的 rows_written 是 total_changes 差值、含 trigger，用它模擬 D1 的 changes
     const realBatch = env.DB.batch.bind(env.DB);
     vi.spyOn(env.DB, 'batch').mockImplementation(async stmts => {
       const out = await realBatch(stmts);
@@ -156,7 +154,6 @@ describe('POST /api/checkin/scan', () => {
     it('請求剛好跨過結束時間時回傳活動已結束', async () => {
       const end = Date.now() + 60_000;
       const { env, checkin, scan } = await setup({ endAt: end });
-      // 登入檢查先讀時間（還沒結束），之後檢核時已過結束時間
       vi.spyOn(Date, 'now').mockReturnValueOnce(end - 1).mockReturnValue(end + 1);
       const res = await scan({ stationId: checkin, code: '001023' });
       expect(res.status).toBe(200);

@@ -6,7 +6,6 @@ import { makeEnv, seedEmployees, seedEvent, seedScan, seedStaff, seedUser } from
 
 const NOW = Date.now();
 
-/** 一場已結束的活動：名單 2 人、報到帳號 1 組、n 筆掃描（直接用 SQL 大量寫入） */
 async function seedEnded(env: Bindings, ownerId: string, endAt: number, scans: number) {
   const ev = await seedEvent(env, { ownerId, startAt: endAt - 3 * 3600_000, endAt, scope: { type: 'list' }, members: ['001', '002'] });
   await seedStaff(env, { eventId: ev.id, account: `${ev.code}-01` });
@@ -31,7 +30,6 @@ async function rows(env: Bindings, eventId: string) {
 
 const GONE = { scans: 0, staff_accounts: 0, event_members: 0, stations: 0, events: 0 };
 
-/** 記錄 runRetention 送給 D1 的每個語句寫入的列數（測試用 D1 含外鍵連帶刪除），用來檢查查詢數與每個語句的刪除上限 */
 function metered(env: Bindings) {
   const changes: number[] = [];
   const wrap = (st: D1PreparedStatement): D1PreparedStatement =>

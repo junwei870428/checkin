@@ -1,4 +1,3 @@
-// 活動設定：基本資料、參加範圍、關卡、演練模式與進階操作（F-EVT-3 到 F-EVT-9）
 import SaveIcon from '@mui/icons-material/Save';
 import { Alert, Box, Button, FormControlLabel, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useRef, useState } from 'react';
@@ -33,7 +32,6 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
   const [draft, setDraft] = useState(() => toDraft(event));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  // 儲存或立即結束後，等重新讀到活動再把草稿換成新的設定；切換演練或匯入名單不會蓋掉還沒儲存的修改
   const resetOnReload = useRef(false);
 
   useEffect(() => {
@@ -111,7 +109,6 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
   );
 }
 
-/** 演練模式（F-EVT-7）：只在活動開始前可以切換 */
 function RehearsalCard({ event, reload }: EventTabProps) {
   const notify = useNotify();
   const [busy, setBusy] = useState(false);

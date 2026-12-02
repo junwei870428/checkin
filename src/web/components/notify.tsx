@@ -5,7 +5,6 @@ export type Notify = (msg: string, severity?: AlertColor) => void;
 
 const NotifyCtx = createContext<Notify | null>(null);
 
-/** 畫面底部的短暫通知，一次顯示一則 */
 export function NotifyProvider({ children }: { children: ReactNode }) {
   const [snack, setSnack] = useState<{ msg: string; severity: AlertColor; key: number } | null>(null);
   const notify = useCallback<Notify>((msg, severity = 'info') => setSnack({ msg, severity, key: Date.now() }), []);

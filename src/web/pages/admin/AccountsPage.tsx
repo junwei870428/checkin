@@ -1,4 +1,3 @@
-// 系統帳號（F-ACC-1）：承辦人列表、新增、重設密碼、停用與啟用；密碼由系統產生，只顯示一次
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import {
   Alert,
@@ -123,7 +122,6 @@ export default function AccountsPage() {
     }
   };
 
-  // 重設自己的密碼後舊登入已失效，關閉密碼對話框時直接登出
   const closeIssued = () => {
     const self = issued?.user.id === myId;
     setIssued(null);

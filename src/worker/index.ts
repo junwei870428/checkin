@@ -12,7 +12,6 @@ import { userRoutes } from './routes/users';
 
 const app = new Hono<AppEnv>().basePath('/api');
 
-// 寫入類 API 要求 JSON，搭配 SameSite=Strict 防止 CSRF
 app.use('*', async (c, next) => {
   if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
     const ct = c.req.header('content-type') ?? '';
@@ -24,8 +23,6 @@ app.use('*', async (c, next) => {
   c.header('Cache-Control', 'no-store');
 });
 
-// 路由模組都掛在 '/'，各自寫完整路徑（例如 /events/:id）。
-// 模組內的 middleware 只能掛在各路由上，不可用 use('*')：掛在 '/' 的 use('*') 會擋到之後掛上的所有模組。
 app.route('/', authRoutes);
 app.route('/', employeeRoutes);
 app.route('/', userRoutes);

@@ -1,5 +1,3 @@
-// 讓報到頁在斷網時重新整理也打得開：只快取網頁本身（index.html 與 /assets/ 下的程式、字型），不快取任何 /api/ 回應。
-// 網頁一律先連網路（拿到最新版），連不上才用快取；/assets/ 的檔名含雜湊，內容不會變，先用快取。
 const CACHE = 'ck-shell-v1';
 const SHELL = '/';
 
@@ -15,7 +13,6 @@ self.addEventListener('activate', e => {
   })());
 });
 
-// 第一次開啟時，Service Worker 啟動前已載入的程式與字型不會經過它，由頁面把網址傳過來補存
 self.addEventListener('message', e => {
   const urls = e.data?.type === 'cache-assets' && Array.isArray(e.data.urls) ? e.data.urls : [];
   const mine = urls.filter(u => typeof u === 'string' && new URL(u, self.location.origin).origin === self.location.origin
@@ -57,7 +54,6 @@ self.addEventListener('fetch', e => {
   }
 });
 
-// 每次部署都會多出新檔名的檔案，超過上限就從最早存的開始刪
 const MAX_ASSETS = 120;
 async function prune(cache) {
   const assets = (await cache.keys()).filter(r => new URL(r.url).pathname.startsWith('/assets/'));

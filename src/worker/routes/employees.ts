@@ -1,5 +1,3 @@
-// 員工資料：列表、匯入預覽、匯入寫入、匯入紀錄（F-EMP-4 到 F-EMP-8，規劃書第 9 節「匯入用單一查詢寫入」）
-
 import { Hono } from 'hono';
 import {
   EMP_FIELD_LABEL,
@@ -28,10 +26,6 @@ export interface ExistingEmployee extends EmployeeData {
   active: number;
 }
 
-/**
- * 比對檔案與目前的員工資料。預覽與寫入共用，寫入時一律重新比對，不採用前端送來的結果。
- * 錯誤：必填欄位空白、超過長度上限、檔案內工號重複（標在後出現的那一列）。
- */
 export function classifyImport(rows: ImportRow[], existing: ExistingEmployee[]): ImportPreview {
   const byNo = new Map(existing.map(e => [e.empNo, e]));
   const firstRow = new Map<string, number>();
@@ -60,7 +54,6 @@ export function classifyImport(rows: ImportRow[], existing: ExistingEmployee[]):
   return { rows: out, deactivate, counts, activeCount: existing.filter(e => e.active === 1).length };
 }
 
-/** 檢查匯入 body 的結構；欄位空白與長度留給 classifyImport 標成該列的錯誤 */
 export function parseImportBody(b: unknown): { ok: true; body: ImportBody } | { ok: false; message: string } {
   const o = b as { fileName?: unknown; rows?: unknown } | null;
   const fileName = typeof o?.fileName === 'string' ? o.fileName.trim() : '';
@@ -160,7 +153,6 @@ export const employeeRoutes = new Hono<AppEnv>()
     const changed = preview.rows.filter(r => r.status === 'new' || r.status === 'update').map(r => [r.empNo, r.name, r.dept, r.plant]);
     const result: ImportResult = { added: preview.counts.new, updated: preview.counts.update, deactivated: preview.counts.deactivate };
     await db.batch([
-      // 整批一個查詢：沒有變動的員工不寫入（規劃書第 9 節）。SELECT 必須帶 WHERE，SQLite 才不會把 ON CONFLICT 當成 JOIN 條件
       db.prepare(
         `INSERT INTO employees (emp_no, name, dept, plant, active, updated_at)
          SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), 1, ?

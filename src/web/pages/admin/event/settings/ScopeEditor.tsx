@@ -1,4 +1,3 @@
-// 參加範圍（F-EVT-3）：全公司、指定廠別、指定部門（廠別／部門成對）、匯入名單，並即時顯示範圍內在職人數
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { Alert, Autocomplete, Box, Button, FormControl, InputLabel, MenuItem, Paper, Select, Stack, TextField, Typography } from '@mui/material';
 import { useEffect, useRef, useState } from 'react';
@@ -37,7 +36,6 @@ export function ScopeEditor({ event, scope, onChange, onMembersChanged }: {
   event: EventDetail;
   scope: Scope;
   onChange: (scope: Scope) => void;
-  /** 名單已寫入後端，需要重新讀取活動（名單人數） */
   onMembersChanged: () => void;
 }) {
   const notify = useNotify();
@@ -56,7 +54,6 @@ export function ScopeEditor({ event, scope, onChange, onMembersChanged }: {
   const plantCounts = new Map<string, number>();
   for (const g of groups) plantCounts.set(g.plant, (plantCounts.get(g.plant) ?? 0) + g.count);
 
-  // 已選但員工資料裡已經沒有的廠別或部門仍列為選項，人數顯示 0
   const plantOptions = [...new Set([...plantCounts.keys(), ...(scope.type === 'plants' ? scope.plants : [])])].sort();
   const deptValue: ScopeGroup[] = scope.type === 'depts'
     ? scope.depts.map(([plant, dept]) => groups.find(g => g.plant === plant && g.dept === dept) ?? { plant, dept, count: 0 })

@@ -8,7 +8,6 @@ const CHIPS: Record<EventPhase, Pick<ChipProps, 'label' | 'color' | 'variant'>> 
   ended: { label: '已結束', color: 'default', variant: 'filled' },
 };
 
-/** 依目前時間顯示活動狀態 */
 export function EventStatusChip({ event }: { event: { startAt: number; endAt: number; rehearsal: boolean } }) {
   return <Chip size="small" {...CHIPS[eventPhase(event, Date.now())]} />;
 }

@@ -6,13 +6,11 @@ export interface ConfirmDialogProps {
   title: string;
   body: ReactNode;
   confirmText: string;
-  /** 刪除等不可復原的操作，確認按鈕改為紅色 */
   danger?: boolean;
   onClose: () => void;
   onConfirm: () => void;
 }
 
-/** 二次確認對話框；按下確認時先呼叫 onConfirm 再關閉 */
 export function ConfirmDialog({ open, title, body, confirmText, danger, onClose, onConfirm }: ConfirmDialogProps) {
   return (
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>

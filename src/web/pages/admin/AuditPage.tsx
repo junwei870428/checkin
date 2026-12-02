@@ -1,4 +1,3 @@
-// 操作紀錄：系統帳號的登入與修改操作，最新的在最上面
 import { Box, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
 import { AUDIT_LABELS, AUDIT_LIMIT, type AuditLog } from '../../../shared/audit';

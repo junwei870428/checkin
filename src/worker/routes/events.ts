@@ -1,6 +1,3 @@
-// 活動 API（第 3 階段）：列表、建立、設定、名單、演練、結束、刪除與參加範圍選項。
-// summary、breakdown、roster 在 reports.ts，報到人員帳號在 staff.ts。
-
 import { Hono, type Context } from 'hono';
 import { eventPhase, RETAIN_MS, type EventDetail, type Scope, type StationKind } from '../../shared/event';
 import {
@@ -31,8 +28,6 @@ const DEFAULT_STATIONS = [
 
 const bad = (c: Context, message: string) => apiError(c, 400, 'bad_request', message);
 const readJson = (c: Context): Promise<any> => c.req.json().catch(() => null);
-
-/* ---------- 請求內容解析（回傳字串代表錯誤訊息） ---------- */
 
 function text(v: unknown, max: number): string | null {
   if (typeof v !== 'string') return null;
@@ -127,8 +122,6 @@ function parseEmpNos(v: unknown): string[] | string {
   return [...out];
 }
 
-/* ---------- 關卡異動（F-EVT-4） ---------- */
-
 interface CurrentStation {
   id: string;
   name: string;
@@ -142,7 +135,6 @@ interface StationPlan {
   deletes: string[];
 }
 
-/** 比對目前關卡與送來的完整陣列；入場報到關卡或已有掃描紀錄的關卡被刪除時回傳錯誤訊息，整個請求不寫入 */
 function planStations(current: CurrentStation[], input: StationInput[]): StationPlan | string {
   const byId = new Map(current.map(s => [s.id, s]));
   const kept = new Set<string>();
@@ -166,8 +158,6 @@ function planStations(current: CurrentStation[], input: StationInput[]): Station
   return plan;
 }
 
-/* ---------- 路由 ---------- */
-
 export const eventRoutes = new Hono<AppEnv>()
   .get('/events', requireAuth, requireUser(), async c => {
     const a = c.get('auth');
@@ -178,7 +168,6 @@ export const eventRoutes = new Hono<AppEnv>()
     ).results;
     if (!rows.length) return c.json([] satisfies EventListItem[]);
     const events = rows.map(toEventRecord);
-    // 每場活動一個 COUNT；活動結束 10 天後即刪除，同時存在的活動數遠低於每次請求 50 個查詢的上限
     const [st, ...totals] = await db.batch([
       db.prepare(
         `SELECT event_id, id, name, kind, passed_count FROM stations
@@ -213,7 +202,6 @@ export const eventRoutes = new Hono<AppEnv>()
     const id = newId();
     const codeTaken = () => apiError(c, 400, 'code_taken', `帳號代碼 ${b.code} 已被其他活動使用，請換一個`);
     if (await db.prepare('SELECT 1 FROM events WHERE code = ?').bind(b.code).first()) return codeTaken();
-    // 兩人同時建立同一代碼時，上面的檢查都會通過，由唯一索引擋下後到的那一筆
     try {
       await db.batch([
         db.prepare(
@@ -282,7 +270,6 @@ export const eventRoutes = new Hono<AppEnv>()
     await db.batch([
       db.prepare('UPDATE events SET name = ?, start_at = ?, end_at = ?, scope_type = ?, scope_values = ? WHERE id = ?')
         .bind(u.name, u.startAt, u.endAt, next.scope_type, next.scope_values, ev.id),
-      // 檢查後到寫入前若剛好有人掃描，這一筆不刪除，避免外鍵連帶刪掉掃描紀錄
       ...plan.deletes.map(id =>
         db.prepare('DELETE FROM stations WHERE id = ? AND NOT EXISTS (SELECT 1 FROM scans WHERE event_id = ? AND station_id = ?)')
           .bind(id, ev.id, id),
@@ -347,7 +334,6 @@ export const eventRoutes = new Hono<AppEnv>()
     if (!r.ok) return r.response;
     const now = Date.now();
     if (eventPhase(r.event, now) === 'ended') return bad(c, '活動已經結束');
-    // 尚未開始就結束時，開始時間一併設為現在，避免開始晚於結束
     await c.env.DB.prepare('UPDATE events SET end_at = ?, start_at = MIN(start_at, ?) WHERE id = ?').bind(now, now, r.event.id).run();
     await audit(c, 'event_close', eventLabel(r.event));
     return c.json({ endAt: now });
@@ -378,7 +364,6 @@ export const eventRoutes = new Hono<AppEnv>()
     return c.json({ ok: true });
   })
 
-  // 規劃書第 7 節沒有列出，設定參加範圍時需要廠別、部門選項與即時人數（F-EVT-3）
   .get('/scope-options', requireAuth, requireUser(), async c => {
     const db = c.env.DB;
     const groups = db.prepare(

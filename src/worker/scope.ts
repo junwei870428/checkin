@@ -1,11 +1,8 @@
-// 參加範圍：資料庫欄位與 Scope 之間的轉換，以及「範圍內在職員工」的 SQL 條件與單人判斷
-
 import type { Scope } from '../shared/event';
 
 const isStr = (v: unknown): v is string => typeof v === 'string';
 const isPair = (v: unknown): v is [string, string] => Array.isArray(v) && v.length === 2 && isStr(v[0]) && isStr(v[1]);
 
-/** 解析 events.scope_type 與 events.scope_values，資料不合格時丟出錯誤 */
 export function parseScope(scopeType: string, scopeValues: string): Scope {
   switch (scopeType) {
     case 'all':
@@ -37,10 +34,6 @@ export function serializeScope(scope: Scope): { scope_type: Scope['type']; scope
   }
 }
 
-/**
- * 「在參加範圍內且在職」的 SQL 條件，員工表別名必須是 `e`。
- * 廠別與部門以單一 JSON 參數傳入，不受每個查詢 100 個綁定參數的限制。
- */
 export function scopeSql(scope: Scope, eventId: string): { sql: string; binds: unknown[] } {
   switch (scope.type) {
     case 'all':
@@ -60,7 +53,6 @@ export function scopeSql(scope: Scope, eventId: string): { sql: string; binds: u
   }
 }
 
-/** 與 scopeSql 相同的判斷，給單一員工用；list 範圍由呼叫端查 event_members 後傳入 isMember */
 export function matchesScope(scope: Scope, emp: { plant: string; dept: string; active: number }, isMember: boolean): boolean {
   if (emp.active !== 1) return false;
   switch (scope.type) {

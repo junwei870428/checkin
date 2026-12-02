@@ -8,7 +8,6 @@ type Emp = { empNo: string; name: string; dept: string; plant: string };
 const emp = (empNo: string, o: Partial<Emp> = {}): Emp => ({ empNo, name: `員工${empNo}`, dept: '資訊室', plant: '台中廠', ...o });
 const fileOf = (emps: Emp[], fileName = '員工.xlsx'): ImportBody => ({ fileName, rows: emps.map((e, i) => ({ r: i + 2, ...e })) });
 
-/** 每個執行的 D1 語句計一次（batch 內的每個語句各算一次，與 D1 每次請求 50 個查詢的計算方式相同） */
 function countQueries(env: Bindings) {
   const db = env.DB as unknown as { execute: (...a: unknown[]) => unknown };
   const execute = db.execute.bind(db);
@@ -20,7 +19,6 @@ function countQueries(env: Bindings) {
   return counter;
 }
 
-/** 把 updated_at 設成很久以前，之後若被寫入一定看得出來 */
 const ageEmployees = (env: Bindings) => env.DB.prepare('UPDATE employees SET updated_at = 1').run();
 
 async function employeesInDb(env: Bindings) {
@@ -61,7 +59,7 @@ describe('GET /api/employees', () => {
     expect(await q('q=a0002')).toEqual(['A0002']);
     expect(await q('q=it')).toEqual([]);
     expect(await q('q=it&includeInactive=1')).toEqual(['000999']);
-    expect(await q('q=%25')).toEqual([]); // % 當一般字元比對，不是萬用字元
+    expect(await q('q=%25')).toEqual([]);
   });
 
   it('一頁最多 300 筆，total 是符合條件的總數，page 取下一頁', async () => {
@@ -253,7 +251,6 @@ describe('POST /api/employees/import/commit', () => {
     const queries = countQueries(env);
     const res = await call<ImportResult>(env, 'POST', '/api/employees/import/commit', { cookie: admin.cookie, body: fileOf(file) });
     expect(res.json).toEqual({ added: 250, updated: 0, deactivated: 250 });
-    // 登入檢查 1、讀員工與活動 2、寫入員工 1、停用 1、匯入紀錄 1、每場活動重算 1
     expect(queries.n).toBe(9);
   });
 

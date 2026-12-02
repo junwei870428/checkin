@@ -1,5 +1,3 @@
-// 前後端共用型別
-
 export type Role = 'admin' | 'organizer';
 
 export interface ApiErrorBody {

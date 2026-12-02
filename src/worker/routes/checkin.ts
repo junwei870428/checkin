@@ -1,5 +1,3 @@
-// 報到端 API（規劃書第 7 節 /api/checkin/*）：只接受報到人員，且只能存取自己活動的關卡與紀錄
-
 import { Hono, type Context } from 'hono';
 import type { CheckinContext, CheckinPerson, Device, PassedSnapshot, ScanResponse, VoidResponse } from '../../shared/checkin';
 import { eventPhase, type StationKind } from '../../shared/event';
@@ -13,13 +11,11 @@ import { scopeSql } from '../scope';
 
 const MAX_CODE = 64;
 const CLIENT_ID = /^[A-Za-z0-9-]{8,64}$/;
-/** 補送時間的合理範圍：裝置時鐘最多快 1 分鐘，離線最久 1 天 */
 const MAX_AHEAD_MS = 60_000;
 const MAX_BEHIND_MS = 86_400_000;
 
 const first = <T>(r: D1Result) => r.results[0] as T | undefined;
 
-/** requireStaff 之後的身分 */
 function staffOf(c: Context<AppEnv>) {
   const a = c.get('auth');
   if (a.t !== 's') throw new Error('報到 API 缺少 requireStaff');
@@ -29,7 +25,6 @@ function staffOf(c: Context<AppEnv>) {
 const eventStmt = (db: D1Database, eventId: string) => db.prepare(`SELECT ${EVENT_COLUMNS} FROM events WHERE id = ?`).bind(eventId);
 const accountStmt = (db: D1Database, staffId: string) => db.prepare('SELECT account, holder FROM staff_accounts WHERE id = ?').bind(staffId);
 
-/** 關卡人數：正式讀 passed_count 快取；演練不快取，以 COUNT 計算（只在活動開始前發生） */
 function countStmt(db: D1Database, stationId: string, rehearsal: boolean) {
   return rehearsal
     ? db.prepare('SELECT COUNT(*) AS n FROM scans WHERE station_id = ? AND rehearsal = 1 AND voided_at IS NULL').bind(stationId)
@@ -116,8 +111,6 @@ export const checkinRoutes = new Hono<AppEnv>()
     ).bind(...s.binds).all<CheckinPerson>();
     return c.json(results);
   })
-  // 離線判斷用：本活動各關卡的有效紀錄。帶 after 只回傳 rowid 更大的新紀錄，
-  // 每個關卡一個查詢，走 idx_scans_event (event_id, station_id, rehearsal) 加上 rowid 範圍，讀取列數約等於新紀錄數
   .get('/checkin/passed', requireAuth, requireStaff, async c => {
     const a = staffOf(c);
     const db = c.env.DB;
@@ -152,11 +145,9 @@ export const checkinRoutes = new Hono<AppEnv>()
     const p = parseScan(await c.req.json().catch(() => null), c.req.header('user-agent'), now);
     if (!p.ok) return apiError(c, 400, 'bad_request', p.message);
     const { stationId, code, manual, device, clientId } = p.value;
-    // 補送的離線紀錄以刷卡當下的時間判斷活動階段與寫入時間
     const at = p.value.scannedAt ?? now;
     const db = c.env.DB;
 
-    // 一次取齊第 4 節要比對的資料，全部是索引點查
     const [evRes, accRes, stRes, empRes, memRes, scansRes, mineRes] = await db.batch([
       eventStmt(db, a.eventId),
       accountStmt(db, a.id),
@@ -168,7 +159,6 @@ export const checkinRoutes = new Hono<AppEnv>()
            FROM stations st JOIN scans s ON s.station_id = st.id
           WHERE st.event_id = ? AND s.emp_no = ? AND s.voided_at IS NULL`,
       ).bind(a.eventId, code),
-      // 重送：這個編號已經寫入過（例如回應在路上遺失），直接回傳那一筆
       db.prepare('SELECT scanned_at, rehearsal, by_account, by_holder FROM scans WHERE id = ? AND event_id = ? AND station_id = ?')
         .bind(clientId ?? '', a.eventId, stationId),
     ]);
@@ -207,7 +197,6 @@ export const checkinRoutes = new Hono<AppEnv>()
       return c.json(toResponse(d, passedCount));
     }
 
-    // 多台裝置同時掃到同一人時由部分唯一索引擋下，寫入 0 列就回傳先寫入的那筆
     const id = clientId ?? newId();
     const { account, holder } = first<{ account: string; holder: string }>(accRes)!;
     const rehearsal = d.rehearsal ? 1 : 0;
@@ -221,7 +210,6 @@ export const checkinRoutes = new Hono<AppEnv>()
       countStmt(db, stationId, d.rehearsal),
     ]);
     const passedCount = first<{ n: number }>(countRes)!.n;
-    // 只能看是否為 0：D1 的 changes 含 trigger 改到的列，正式紀錄寫入時是 2
     if (ins.meta.changes === 0) {
       const prev = first<{ scanned_at: number; by_account: string; by_holder: string }>(activeRes)!;
       const previous = { scannedAt: prev.scanned_at, byAccount: prev.by_account, byHolder: prev.by_holder };
@@ -249,14 +237,12 @@ export const checkinRoutes = new Hono<AppEnv>()
     if (scan.voided_at !== null) return apiError(c, 400, 'already_voided', '此紀錄已撤銷');
     const ev = toEventRecord(first<EventRow>(evRes)!);
     const rehearsal = scan.rehearsal === 1;
-    // 撤銷只填 voided_at、voided_by；正式紀錄撤銷後以 COUNT 重算人數，同一批完成
     const results = await db.batch([
       db.prepare('UPDATE scans SET voided_at = ?, voided_by = ? WHERE id = ? AND voided_at IS NULL')
         .bind(Date.now(), first<{ account: string }>(accRes)!.account, scanId),
       ...(rehearsal ? [] : recalcStatements(db, ev.id, ev.scope)),
       countStmt(db, scan.station_id, rehearsal),
     ]);
-    // 兩台裝置同時撤銷同一筆時，後到的那台不會再改到資料
     if (results[0].meta.changes === 0) return apiError(c, 400, 'already_voided', '此紀錄已撤銷');
     const body: VoidResponse = { passedCount: first<{ n: number }>(results[results.length - 1])!.n };
     return c.json(body);

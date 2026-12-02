@@ -1,4 +1,3 @@
-// 進階操作：立即結束活動（F-EVT-5）、清除演練紀錄（F-EVT-8）、刪除活動（F-EVT-9），都要二次確認
 import { Button, Paper, Stack, Typography } from '@mui/material';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -11,7 +10,6 @@ type Action = 'close' | 'clear' | 'delete';
 
 export function AdvancedActions({ event, onClosed, reload }: {
   event: EventDetail;
-  /** 立即結束後，設定畫面要改用新的結束時間 */
   onClosed: () => void;
   reload: () => void;
 }) {

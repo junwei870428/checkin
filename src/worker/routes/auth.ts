@@ -4,7 +4,6 @@ import { writeAudit } from '../audit';
 import { adminLogin, clearCookie, issueCookie, requireAuth, staffLogin } from '../auth';
 import { apiError, type AppEnv } from '../env';
 
-// 登入失敗一律回 401，前端依 error.code 與 message 顯示
 const LOGIN_STATUS = { invalid: 401, locked: 401, disabled: 401, ended: 401 } as const;
 
 function str(v: unknown, max: number): string | null {

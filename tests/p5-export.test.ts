@@ -19,7 +19,6 @@ const roster: EventRoster = {
   ],
 };
 
-/** 寫成 xlsx 再讀回來，檢查的是使用者打開檔案會看到的內容 */
 function roundTrip(r: EventRoster) {
   return read(write(buildRosterWorkbook(r), { bookType: 'xlsx', type: 'array' }), { type: 'array' });
 }

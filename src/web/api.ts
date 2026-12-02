@@ -1,5 +1,3 @@
-// fetch 包裝：一律送 JSON，錯誤轉成 ApiError，前端直接顯示 message
-
 import type { ApiErrorBody } from '../shared/types';
 
 export class ApiError extends Error {
@@ -8,14 +6,12 @@ export class ApiError extends Error {
   }
 }
 
-// 已登入的請求收到 401（登入逾時、帳號停用、活動結束）時通知 AuthProvider 登出
 let onUnauthorized: (message: string) => void = () => {};
 export function setUnauthorizedHandler(fn: (message: string) => void) {
   onUnauthorized = fn;
 }
 
 export interface RequestOptions {
-  /** 超過這個時間沒有回應就當作連不上（ApiError status 0） */
   timeoutMs?: number;
 }
 
