@@ -1,9 +1,7 @@
-// 報到端的資料載入
 import { useEffect, useState } from 'react';
 import type { CheckinContext, CheckinPerson } from '../../../shared/checkin';
 import { api, ApiError } from '../../api';
 
-// 斷網時重新整理頁面，用最近一次連線時存下的資料（離線報到，見 offline.ts）
 const CTX_KEY = 'ck.off.ctx';
 const peopleKey = (staffId: string) => `ck.off.${staffId}.people`;
 function stored<T>(key: string): T | null {
@@ -18,7 +16,6 @@ function store(key: string, v: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(v));
   } catch {
-    // 無痕模式或容量滿時不存
   }
 }
 const offlineFallback = <T>(key: string) => (e: unknown): T => {
@@ -33,7 +30,6 @@ export function errorMessage(e: unknown, fallback = '系統發生錯誤，請稍
   return e instanceof ApiError ? e.message : fallback;
 }
 
-/** 掛載時呼叫 load，retry 再呼叫一次；load 換成別的函式不會自動重新讀取 */
 export function useLoad<T>(load: () => Promise<T>) {
   const [state, setState] = useState<Loaded<T>>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -52,7 +48,6 @@ export function useLoad<T>(load: () => Promise<T>) {
   return { state, retry };
 }
 
-/** 伺服器回傳的最新人數寫回存下的 context，斷網重新整理時人數才不會是舊的 */
 export function updateCachedCount(stationId: string, passedCount: number) {
   const c = stored<CheckinContext>(CTX_KEY);
   const s = c?.stations.find(x => x.id === stationId);
@@ -64,7 +59,6 @@ export function updateCachedCount(stationId: string, passedCount: number) {
 export const loadCheckinContext = () =>
   api.get<CheckinContext>('/checkin/context').then(c => { store(CTX_KEY, c); return c; }, offlineFallback<CheckinContext>(CTX_KEY));
 
-// 手動模式名單每個報到帳號只載入一次（規劃書第 9 節）；失敗就丟掉，重試時重新讀取
 const peopleCache = new Map<string, Promise<CheckinPerson[]>>();
 
 export function loadPeople(staffId: string): Promise<CheckinPerson[]> {

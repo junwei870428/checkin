@@ -1,4 +1,3 @@
-// 名單與報表（F-RPT-2、F-RPT-3）：選關卡、篩選通過狀態、搜尋，畫面最多 300 筆，完整資料請匯出 Excel
 import DownloadIcon from '@mui/icons-material/Download';
 import PrintIcon from '@mui/icons-material/Print';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -72,7 +71,6 @@ export default function RosterTab({ event }: EventTabProps) {
     });
   }, [roster, station, filter, q]);
 
-  // 匯出前重新讀一次名單，檔案內容是當下最新的資料
   const run = (kind: 'reload' | 'export' | 'paper') => {
     setBusy(kind);
     load()

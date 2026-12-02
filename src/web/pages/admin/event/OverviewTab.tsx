@@ -1,5 +1,3 @@
-// 即時概況（F-RPT-1）：各關卡人數每 20 秒、分組表每 2 分鐘、範圍總人數每 5 分鐘更新，
-// 都只在分頁可見時更新（規劃書第 9 節），另有手動重新整理
 import HowToRegIcon from '@mui/icons-material/HowToReg';
 import RedeemIcon from '@mui/icons-material/Redeem';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -32,7 +30,6 @@ const TOTAL_MS = 300_000;
 const pct = (n: number, total: number) => (total ? Math.round((n / total) * 100) : 0);
 
 export default function OverviewTab({ event }: EventTabProps) {
-  // total 只有每 5 分鐘那次會回傳，其他時候沿用上一次的值
   const [summary, setSummary] = useState<(EventSummary & { total: number }) | null>(null);
   const [breakdown, setBreakdown] = useState<EventBreakdown | null>(null);
   const [updatedAt, setUpdatedAt] = useState(0);
@@ -40,7 +37,6 @@ export default function OverviewTab({ event }: EventTabProps) {
   const [busy, setBusy] = useState(false);
   const due = useRef({ total: 0, breakdown: 0 });
 
-  /** force 時全部重新讀取，否則只讀人數與已到期的項目 */
   const refresh = useCallback(async (force: boolean) => {
     const now = Date.now();
     const withTotal = force || now >= due.current.total;

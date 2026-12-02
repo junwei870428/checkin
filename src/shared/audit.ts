@@ -1,5 +1,3 @@
-// 操作紀錄（GET /api/audit-logs）
-
 export const AUDIT_LABELS = {
   login: '登入',
   user_create: '新增承辦人',
@@ -24,13 +22,11 @@ export const AUDIT_LABELS = {
 
 export type AuditAction = keyof typeof AUDIT_LABELS;
 
-/** 列表一次回傳的筆數上限 */
 export const AUDIT_LIMIT = 300;
 
 export interface AuditLog {
   id: number;
   createdAt: number;
-  /** 操作者，格式「名稱（帳號）」 */
   actor: string;
   action: AuditAction;
   target: string;

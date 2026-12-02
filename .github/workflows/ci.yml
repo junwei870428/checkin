@@ -1,4 +1,3 @@
-# PR 與 main 都跑型別檢查、測試與建置；main 通過後套用 D1 migrations 並部署到 checkin.junwei.me
 name: CI
 
 on:
@@ -31,7 +30,6 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
-    # 部署排隊執行，不中途取消，避免 migrations 套用到一半
     concurrency:
       group: deploy-production
       cancel-in-progress: false
@@ -46,6 +44,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      # 先改資料表再換程式；新的 migration 只能新增，舊版程式在部署完成前仍要能運作
       - run: npx wrangler d1 migrations apply checkin-db --remote
       - run: npx wrangler deploy

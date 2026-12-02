@@ -33,7 +33,7 @@ async function setup() {
 describe('recalcStatements', () => {
   it('只計入未撤銷的正式紀錄中，目前在範圍內且在職的人', async () => {
     const { env, ev, scope } = await setup();
-    expect(await counts(env, ev.id)).toEqual([3, 1]); // trigger 只管新增，不看範圍與在職
+    expect(await counts(env, ev.id)).toEqual([3, 1]);
     await env.DB.batch(recalcStatements(env.DB, ev.id, scope));
     expect(await counts(env, ev.id)).toEqual([1, 1]);
   });

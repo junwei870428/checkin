@@ -27,7 +27,6 @@ type Setup = Awaited<ReturnType<typeof setup>>;
 
 const detail = async (s: Setup, id: string) => (await call<EventDetail>(s.env, 'GET', `/api/events/${id}`, { cookie: s.owner.cookie })).json;
 
-/** 依目前設定組出 PUT 的 body，再套上要改的部分 */
 async function putBody(s: Setup, id: string, patch: Record<string, unknown> = {}) {
   const d = await detail(s, id);
   return {
@@ -54,7 +53,7 @@ describe('GET /api/events', () => {
     expect(res.json).toHaveLength(1);
     const [e] = res.json;
     expect(e.code).toBe('MINE');
-    expect(e.total).toBe(2); // 台中廠在職：001、002
+    expect(e.total).toBe(2);
     expect(e.deleteAt).toBe(e.endAt + 10 * DAY);
     expect(e.stations).toEqual([
       { id: mine.stationIds[0], name: '入場報到', kind: 'checkin', passedCount: 1 },
@@ -111,7 +110,6 @@ describe('POST /api/events', () => {
   it('同時建立同一代碼時，後到的一筆由唯一索引擋下並回 400', async () => {
     const s = await setup();
     await seedEvent(s.env, { ownerId: s.other.id, code: 'SPRING' });
-    // 模擬兩個請求都通過事前檢查：讓代碼檢查查不到既有活動
     const prepare = s.env.DB.prepare.bind(s.env.DB);
     s.env.DB.prepare = ((sql: string) =>
       prepare(sql.startsWith('SELECT 1 FROM events WHERE code') ? 'SELECT 1 WHERE ? IS NULL AND 0' : sql)) as typeof s.env.DB.prepare;
@@ -167,7 +165,7 @@ describe('PUT /api/events/:id', () => {
     expect(d).toMatchObject({ name: '新名稱', startAt, endAt });
     expect(d.stations.map(x => [x.name, x.kind, x.requireCheckin, x.sortOrder])).toEqual([
       ['領取禮品', 'gift', false, 0],
-      ['報到', 'checkin', false, 1], // 入場報到關卡不會需要先報到
+      ['報到', 'checkin', false, 1],
       ['領取紀念品', 'gift', true, 2],
     ]);
     expect(d.stations.map(x => x.id).slice(0, 2)).toEqual([gift, checkin]);
@@ -285,7 +283,7 @@ describe('POST /api/events/:id/members', () => {
     expect(res.status).toBe(200);
     expect(res.json).toEqual({ count: 4, unknown: ['888', '999'], active: 1 });
     expect((await detail(s, ev.id)).memberCount).toBe(4);
-    expect(await passed(s, ev.id)).toEqual([1, 0]); // 001 已不在名單
+    expect(await passed(s, ev.id)).toEqual([1, 0]);
   });
 
   it.each([

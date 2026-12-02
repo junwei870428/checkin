@@ -1,5 +1,3 @@
-// 關卡（F-EVT-4）：改名、新增領取關卡、切換「需先完成入場報到」、刪除領取關卡。
-// 已有掃描紀錄的關卡由後端擋下並說明，入場報到關卡沒有刪除按鈕。
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import HowToRegIcon from '@mui/icons-material/HowToReg';
@@ -8,7 +6,6 @@ import { Box, Button, FormControlLabel, IconButton, Paper, Stack, Switch, TextFi
 import type { StationDetail, StationKind } from '../../../../../shared/event';
 import { MAX_STATIONS, STATION_NAME_MAX } from '../../../../../shared/events-admin';
 
-/** 編輯中的關卡；key 給 React 列表用，新關卡還沒有 id */
 export interface DraftStation {
   key: string;
   id?: string;

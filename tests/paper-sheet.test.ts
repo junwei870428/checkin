@@ -18,7 +18,6 @@ const roster: EventRoster = {
 };
 const ev = { name: 'R&D 尾牙', startAt: new Date(2026, 11, 24, 18, 0).getTime(), endAt: new Date(2026, 11, 24, 22, 0).getTime() };
 
-/** 寫成 xlsx 再讀回來，檢查的是使用者打開檔案會看到的內容 */
 async function roundTrip() {
   const wb = new Workbook();
   buildPaperSheet(wb, ev, roster, AT);
@@ -56,7 +55,6 @@ describe('buildPaperSheet', () => {
     const wb = new Workbook();
     const ws = buildPaperSheet(wb, ev, roster, AT);
     expect(ws.pageSetup).toMatchObject({ paperSize: 9, orientation: 'portrait', fitToWidth: 1, fitToHeight: 0, printTitlesRow: '5:5' });
-    // 台中廠最後一列是第 10 列，之後換頁
     expect(ws.getRow(10).getCell(3).value).toBe('李小華');
     expect((ws as unknown as { rowBreaks: Array<{ id: number }> }).rowBreaks.map(b => b.id)).toEqual([10]);
     expect(ws.headerFooter.oddFooter).toContain('&L&8 R&&D 尾牙');

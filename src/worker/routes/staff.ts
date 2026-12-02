@@ -1,5 +1,3 @@
-// 報到人員帳號 API（F-ACC-2）：/api/events/:id/staff、/api/staff/*。PIN 只在產生或重設當下回傳一次。
-
 import { Hono, type Context } from 'hono';
 import { eventPhase } from '../../shared/event';
 import { parseHolder, STAFF_BATCH_MAX, type StaffAccount, type StaffAction, type StaffSecret } from '../../shared/events-admin';
@@ -21,10 +19,8 @@ const STAFF_COLUMNS = 'id, account, holder, disabled, lock_until';
 
 const toStaffAccount = (r: StaffRow): StaffAccount => ({ id: r.id, account: r.account, holder: r.holder, disabled: r.disabled === 1, lockUntil: r.lock_until });
 
-/** 帳號格式「代碼-流水號」，流水號至少 2 位數，例如 XMAS-01、XMAS-100 */
 export const staffAccountName = (code: string, n: number) => `${code}-${String(n).padStart(2, '0')}`;
 
-/** 目前已用到的最大流水號，新的一批從下一號開始 */
 function maxSerial(code: string, accounts: string[]): number {
   let max = 0;
   for (const a of accounts) {
@@ -34,7 +30,6 @@ function maxSerial(code: string, accounts: string[]): number {
   return max;
 }
 
-/** 讀取報到帳號並確認登入者可操作它所屬的活動；不存在與無權限都回同樣的 404 */
 async function loadStaffFor(
   c: Context<AppEnv>,
   id: string,
@@ -92,7 +87,6 @@ export const staffRoutes = new Hono<AppEnv>()
       batch.push(s);
       rows.push({ id: s.id, account: s.account, holder: s.holder, salt, hash: await hashSecret(c.env.PEPPER, salt, s.pin) });
     }
-    // 整批用一個查詢寫入，50 組也不會超過每次請求的查詢數上限
     await db.prepare(
       `INSERT INTO staff_accounts (id, event_id, account, holder, pin_salt, pin_hash, created_at)
        SELECT json_extract(value, '$.id'), ?, json_extract(value, '$.account'), json_extract(value, '$.holder'), json_extract(value, '$.salt'), json_extract(value, '$.hash'), ?
@@ -120,7 +114,6 @@ export const staffRoutes = new Hono<AppEnv>()
     const r = await loadStaffFor(c, c.req.param('id'));
     if (!r.ok) return r.response;
     const b = await c.req.json().catch(() => null);
-    // 送 holder 是更換使用人；之後的掃描紀錄記新的使用人，已經寫入的紀錄不變
     if (b && typeof b === 'object' && 'holder' in b) {
       const h = parseHolder(b.holder);
       if (typeof h !== 'string') return apiError(c, 400, 'bad_request', h.error);

@@ -1,6 +1,3 @@
-// 紙本簽到表：網路或手機出問題時的備援。依廠別分頁、部門分組，每個關卡一欄勾選框，A4 直式列印。
-// 用 ExcelJS 產生（SheetJS 社群版不能寫入框線與字型）。這裡只組活頁簿，不碰 DOM，測試可以直接在 Node 跑；下載在 paperSheetDownload.ts。
-
 import type { Workbook, Worksheet } from 'exceljs';
 import type { EventRoster } from '../shared/reports';
 import { fmtDT } from './format';
@@ -16,7 +13,6 @@ const GRID = { style: 'thin', color: { argb: 'FFBFBFBF' } } as const;
 const BOX = { top: GRID, left: GRID, bottom: GRID, right: GRID };
 const fill = (argb: string) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } }) as const;
 
-/** 表頭佔 5 列：標題、活動資訊、使用說明、空白、欄位名稱 */
 const HEADER_ROW = 5;
 
 export const pad = (n: number) => String(n).padStart(2, '0');
@@ -35,7 +31,6 @@ export function buildPaperSheet(wb: Workbook, ev: PaperSheetEvent, r: EventRoste
       printTitlesRow: `${HEADER_ROW}:${HEADER_ROW}`,
     },
     headerFooter: {
-      // 頁尾語法：& 要寫成 &&；字級代碼 &8 後面接數字會被讀成更大的字級（2026 年終尾牙 → &82026），所以先空一格
       oddFooter: `&L&8 ${ev.name.replace(/&/g, '&&')}&C&8 第 &P 頁，共 &N 頁&R&8 列印於 ${fmtDT(now)}`,
     },
   });
@@ -78,7 +73,6 @@ export function buildPaperSheet(wb: Workbook, ev: PaperSheetEvent, r: EventRoste
   let plant: string | null = null;
   let dept: string | null = null;
   for (const [i, p] of r.people.entries()) {
-    // 每個廠別從新的一頁開始，方便分給不同報到櫃台
     if (plant !== null && p.plant !== plant) ws.getRow(row - 1).addPageBreak();
     if (p.plant !== plant || p.dept !== dept) {
       plant = p.plant;
@@ -113,7 +107,6 @@ export function buildPaperSheet(wb: Workbook, ev: PaperSheetEvent, r: EventRoste
       c.font = { name: FONT, size: col === 3 ? 12 : station && !done ? 14 : 10, color: { argb: col === 1 ? 'FF7F7F7F' : 'FF000000' } };
       c.alignment = { vertical: 'middle', horizontal: col === 3 || col === lastCol ? 'left' : 'center', indent: col === 3 ? 1 : 0 };
       c.border = BOX;
-      // 工號一律當文字，保留前導零
       if (col === 2) c.numFmt = '@';
     });
     row++;

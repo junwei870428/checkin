@@ -25,9 +25,9 @@ async function setup(o: { startAt?: number; rehearsal?: boolean } = {}) {
   await scan(checkin, '001', { manual: true, byAccount: 'XMAS-02' });
   await scan(checkin, '002', { scannedAt: T + 1000 });
   await scan(checkin, '004');
-  await scan(checkin, '005'); // 已停用的人不計入
-  await scan(checkin, '003', { voided: true }); // 已撤銷不計入
-  await scan(checkin, '003', { rehearsal: true }); // 演練紀錄不計入
+  await scan(checkin, '005');
+  await scan(checkin, '003', { voided: true });
+  await scan(checkin, '003', { rehearsal: true });
   await scan(gift, '001');
   await recalc(env, ev.id, { type: 'all' });
   return { env, owner, ev, checkin, gift };
@@ -148,7 +148,6 @@ describe('三支報表 API 的人數一致', () => {
     expect(before.breakdown).toEqual(before.summary);
     expect(before.roster).toEqual(before.summary);
 
-    // 001 兩關都通過後被停用；範圍改成只有台中廠，移出已報到的 004
     const scope: Scope = { type: 'plants', plants: ['台中廠'] };
     const { scope_type, scope_values } = serializeScope(scope);
     await env.DB.batch([

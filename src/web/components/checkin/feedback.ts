@@ -1,7 +1,5 @@
-// 提示音與震動（F-CHK-6）。iOS 要在使用者操作當下建立或恢復 AudioContext，之後才能出聲
 import type { ScanStatus } from './scanRecord';
 
-/** [頻率, 長度秒, 起始秒] */
 const SOUNDS: Record<ScanStatus, Array<[number, number, number]>> = {
   ok: [[880, 0.15, 0]],
   dup: [[660, 0.12, 0], [660, 0.12, 0.2]],
@@ -21,12 +19,10 @@ function audio(): AudioContext {
   return actx;
 }
 
-/** 在點擊或按鍵的事件處理中呼叫 */
 export function primeAudio() {
   try {
     audio();
   } catch {
-    // 不支援 Web Audio 時靜音
   }
 }
 
@@ -48,11 +44,9 @@ export function feedback(status: ScanStatus) {
       o.stop(t0 + at + d + 0.02);
     }
   } catch {
-    // 不支援 Web Audio 時靜音
   }
   try {
     if (typeof navigator.vibrate === 'function') navigator.vibrate(VIB[status]);
   } catch {
-    // iOS 沒有震動 API
   }
 }

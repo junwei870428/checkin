@@ -1,4 +1,3 @@
-// 手動模式（F-CHK-4）：名單載入一次後在記憶體中搜尋
 import { Alert, Autocomplete, Box, Button, CircularProgress, Paper, TextField, Typography, createFilterOptions } from '@mui/material';
 import { useState } from 'react';
 import type { CheckinPerson } from '../../../shared/checkin';

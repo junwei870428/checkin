@@ -1,17 +1,3 @@
-// 產生第一個系統管理員的 SQL（規劃書第 11 節）
-//
-// 用法：
-//   npm run admin:sql -- <帳號> <名稱> > create-admin.sql
-//   本機：npx wrangler d1 execute checkin-db --local --file create-admin.sql
-//   正式：npx wrangler d1 execute checkin-db --remote --file create-admin.sql
-//   執行後刪除 create-admin.sql
-//
-// PEPPER 取自環境變數；沒有設定時讀取本機開發用的 .dev.vars。
-// 正式環境必須用與 `wrangler secret put PEPPER` 相同的值，例如：
-//   PEPPER=<正式值> npm run admin:sql -- admin 系統管理員 > create-admin.sql
-//
-// 密碼只輸出到 stderr（終端機）一次，SQL 輸出到 stdout。
-
 import { readFileSync } from 'node:fs';
 import { genPassword, hashSecret, newId, newSalt } from '../src/worker/crypto.ts';
 

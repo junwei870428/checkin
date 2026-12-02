@@ -2,7 +2,6 @@ import { Alert, AlertTitle } from '@mui/material';
 import type { EventPhase } from '../../../shared/event';
 import { fmtDT } from '../../format';
 
-/** 活動尚未開始或演練模式的提示；其他狀態不顯示 */
 export function PhaseAlert({ phase, startAt }: { phase: EventPhase; startAt: number }) {
   if (phase === 'not_started') {
     return (

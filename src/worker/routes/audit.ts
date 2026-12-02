@@ -1,5 +1,3 @@
-// 操作紀錄列表，只有系統管理員能看，新到舊排列
-
 import { Hono } from 'hono';
 import { AUDIT_LIMIT, type AuditAction, type AuditLog } from '../../shared/audit';
 import { requireAuth, requireUser } from '../auth';

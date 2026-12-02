@@ -1,7 +1,3 @@
-// 報表 API（F-RPT-1、F-RPT-2）：/api/events/:id/summary、breakdown、roster。
-// 人數定義與 recalcStatements 相同：未撤銷的正式紀錄中，目前在參加範圍內且在職的人（規劃書第 4 節）。
-// breakdown 與 roster 在 SQL 端 GROUP BY 彙總，Worker 只依群組或人數組回應，不逐筆比對紀錄（規劃書第 9 節）。
-
 import { Hono } from 'hono';
 import { eventPhase } from '../../shared/event';
 import type {
@@ -18,12 +14,10 @@ import { requireAuth, requireUser } from '../auth';
 import { apiError, type AppEnv } from '../env';
 import { scopeSql } from '../scope';
 
-/** 正式且未撤銷的掃描紀錄（scans 別名 s） */
 const FORMAL = 's.rehearsal = 0 AND s.voided_at IS NULL';
 
 const STATIONS_SQL = 'SELECT id, name, kind FROM stations WHERE event_id = ? ORDER BY sort_order, rowid';
 
-/** 規劃書第 9 節要求記錄每個 API 的 meta.rows_read，括號內是各查詢的值；登入檢查與讀活動的主鍵查詢不在此計入 */
 function logRowsRead(route: string, results: D1Result[]) {
   const each = results.map(r => r.meta.rows_read);
   console.log(`${route} rows_read=${each.reduce((a, b) => a + b, 0)} (${each.join('+')})`);
@@ -88,7 +82,6 @@ export const reportRoutes = new Hono<AppEnv>()
       plant.depts.push(dept);
       groups.set(`${g.plant}\u0000${g.dept}`, { plant, dept });
     }
-    // 兩個查詢用同一個範圍條件，通過人數的群組一定也在應到的群組裡
     for (const g of pass.results as Array<{ plant: string; dept: string; stationId: string; n: number }>) {
       const { plant, dept } = groups.get(`${g.plant}\u0000${g.dept}`)!;
       const i = col.get(g.stationId)!;
@@ -107,7 +100,6 @@ export const reportRoutes = new Hono<AppEnv>()
     const sc = scopeSql(ev.scope, ev.id);
     const [st, people] = await db.batch([
       db.prepare(STATIONS_SQL).bind(ev.id),
-      // 先把每人的正式紀錄依工號 GROUP BY 成 { 關卡 id: 紀錄 }，再接到範圍內在職員工
       db.prepare(
         `SELECT e.emp_no AS empNo, e.name, e.dept, e.plant, p.passes
            FROM employees e

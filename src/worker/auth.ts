@@ -1,5 +1,3 @@
-// Cookie 簽章、登入、失敗鎖定與登入檢查 middleware（規劃書第 8 節）
-
 import type { MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { b64urlDecode, b64urlEncode, hashSecret, hmacSha256, timingSafeEqual, verifySecret } from './crypto';
@@ -10,7 +8,6 @@ export const MAX_FAILS = 5;
 export const LOCK_MS = 15 * 60_000;
 export const USER_SESSION_MS = 12 * 3600_000;
 export const STAFF_SESSION_MS = 24 * 3600_000;
-/** 活動結束後還能補送離線紀錄的時間；只接受 /api/checkin/scan，且掃描時間必須在活動結束前 */
 export const STAFF_GRACE_MS = 2 * 3600_000;
 const REPLAY_PATH = '/api/checkin/scan';
 
@@ -20,8 +17,6 @@ export interface SessionPayload {
   ver: number;
   exp: number;
 }
-
-/* ---------- 簽章 Cookie ---------- */
 
 export async function signSession(secret: string, p: SessionPayload): Promise<string> {
   const body = b64urlEncode(new TextEncoder().encode(JSON.stringify(p)));
@@ -48,9 +43,6 @@ export async function verifySession(secret: string, token: string | undefined, n
   return p;
 }
 
-/* ---------- 失敗鎖定 ---------- */
-
-/** 輸錯一次後的新狀態：第 5 次鎖定 15 分鐘並把次數歸零 */
 export function nextFailState(fails: number, now: number): { fails: number; lockUntil: number; locked: boolean } {
   const n = fails + 1;
   if (n >= MAX_FAILS) return { fails: 0, lockUntil: now + LOCK_MS, locked: true };
@@ -59,8 +51,6 @@ export function nextFailState(fails: number, now: number): { fails: number; lock
 
 const taipeiTime = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false });
 export const fmtTaipeiTime = (t: number) => taipeiTime.format(new Date(t));
-
-/* ---------- 登入 ---------- */
 
 export type LoginResult =
   | { ok: true; payload: SessionPayload }
@@ -76,7 +66,6 @@ interface Credential {
   session_ver: number;
 }
 
-// 帳號不存在時仍計算一次雜湊，讓回應時間與帳號存在時相近
 const DUMMY_SALT = '00000000000000000000000000000000';
 
 async function checkCredential(
@@ -143,9 +132,6 @@ export function clearCookie(c: Parameters<MiddlewareHandler<AppEnv>>[0]) {
   deleteCookie(c, COOKIE_NAME, { path: '/', secure: true, httpOnly: true, sameSite: 'Strict' });
 }
 
-/* ---------- 登入檢查 middleware ---------- */
-
-/** 驗證簽章後，以主鍵讀一次帳號，確認未停用、session_ver 相符；報到人員另確認活動未結束 */
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const now = Date.now();
   const p = await verifySession(c.env.SESSION_SECRET, getCookie(c, COOKIE_NAME), now);
@@ -164,7 +150,6 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
       'SELECT s.event_id, s.disabled, s.session_ver, e.end_at FROM staff_accounts s JOIN events e ON e.id = s.event_id WHERE s.id = ?',
     ).bind(p.id).first<{ event_id: string; disabled: number; session_ver: number; end_at: number }>();
     if (!s || s.disabled || s.session_ver !== p.ver) return unauth();
-    // 活動結束後的寬限時間內只能補送離線紀錄，其他 API 一律視為已失效
     if (s.end_at + STAFF_GRACE_MS <= now || (s.end_at <= now && c.req.path !== REPLAY_PATH)) return unauth('活動已結束，報到帳號已失效');
     c.set('auth', { t: 's', id: p.id, eventId: s.event_id });
   }

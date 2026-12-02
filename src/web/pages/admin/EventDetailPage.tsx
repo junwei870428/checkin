@@ -1,4 +1,3 @@
-// 活動詳情外框：標題、狀態、時間、結束提醒，以及四個分頁的插槽
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { Alert, Button, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useCallback, useEffect, useState } from 'react';
@@ -15,7 +14,6 @@ import StaffTab from './event/StaffTab';
 
 export interface EventTabProps {
   event: EventDetail;
-  /** 重新讀取活動詳情，例如儲存設定或立即結束之後 */
   reload: () => void;
 }
 

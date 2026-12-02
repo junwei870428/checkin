@@ -1,4 +1,3 @@
-// 這台裝置最近的紀錄與撤銷（F-CHK-8）
 import { Box, Button, Divider, Paper, Stack, Typography } from '@mui/material';
 import { useState } from 'react';
 import { fmtTime } from '../../format';

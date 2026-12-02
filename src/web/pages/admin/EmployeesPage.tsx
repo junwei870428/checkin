@@ -1,4 +1,3 @@
-// 員工資料（F-EMP-1 到 F-EMP-8）：下載範本、匯入預覽與寫入、搜尋列表、匯入紀錄
 import DescriptionIcon from '@mui/icons-material/Description';
 import SearchIcon from '@mui/icons-material/Search';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
@@ -80,7 +79,6 @@ export default function EmployeesPage() {
     }
   }, [notify]);
 
-  // 輸入搜尋字時稍等再查，避免每打一個字就查一次
   useEffect(() => {
     const t = setTimeout(() => void loadList(), 300);
     return () => clearTimeout(t);

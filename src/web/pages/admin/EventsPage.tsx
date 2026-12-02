@@ -1,4 +1,3 @@
-// 活動列表與建立活動（F-EVT-1、F-EVT-2、F-RET-3）
 import AddIcon from '@mui/icons-material/Add';
 import {
   Alert, Box, Button, CardActionArea, Dialog, DialogActions, DialogContent, DialogTitle, Paper, Stack, TextField, Typography,

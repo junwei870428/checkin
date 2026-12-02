@@ -1,7 +1,3 @@
-// 以 node:sqlite 模擬 D1，讓路由測試不用起 wrangler。
-// 只實作路由會用到的部分：prepare().bind().first/all/run/raw、batch（單一交易）、exec。
-// meta.changes 與 D1 相同，含 trigger 改到的列；rows_read 一律為 0，量讀取請用 wrangler dev 實測。
-
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
@@ -38,7 +34,6 @@ class ShimD1 {
     this.lastWrite = this.db.prepare('SELECT changes() AS n, last_insert_rowid() AS id');
   }
 
-  /** 同步執行一個語句；batch 靠同步執行保證整批不被其他請求插隊 */
   execute(sql: string, params: SQLInputValue[], arrays: boolean) {
     try {
       const stmt = this.db.prepare(sql);
@@ -57,7 +52,6 @@ class ShimD1 {
           rows_written: written,
           last_row_id: last.id as number,
           changed_db: written > 0,
-          // 與 wrangler 本機 D1 實測一致：changes 含 trigger 改到的列（正式掃描寫入回 2）
           changes: written,
         },
       };
@@ -122,14 +116,10 @@ class ShimStatement {
   }
 }
 
-/* ---------- 測試用環境與請求 ---------- */
-
-/** 每次呼叫都是一個全新的記憶體資料庫，已套用 migrations/ 與外鍵檢查 */
 export function makeEnv(): Bindings {
   return { DB: new ShimD1() as unknown as D1Database, SESSION_SECRET: 'test-session-secret', PEPPER: 'test-pepper' };
 }
 
-/** 直接簽一個有效 1 小時的登入 Cookie，回傳可放進 Cookie header 的字串 */
 export async function cookieFor(env: Bindings, p: { t: 'u' | 's'; id: string; ver?: number }): Promise<string> {
   const token = await signSession(env.SESSION_SECRET, { t: p.t, id: p.id, ver: p.ver ?? 0, exp: Date.now() + 3600_000 });
   return `${COOKIE_NAME}=${token}`;
@@ -141,7 +131,6 @@ export interface CallResult<T> {
   headers: Headers;
 }
 
-/** 經過 src/worker/index.ts 的完整 app 打一次 API；path 含 /api。非 GET 一律送 JSON（body 預設 {}） */
 export async function call<T = any>(
   env: Bindings,
   method: string,
@@ -157,8 +146,6 @@ export async function call<T = any>(
   const text = await res.text();
   return { status: res.status, json: text ? JSON.parse(text) : null, headers: res.headers };
 }
-
-/* ---------- 種子資料（直接寫入資料表） ---------- */
 
 export async function seedUser(
   env: Bindings,
@@ -180,13 +167,11 @@ export interface SeedStation {
   requireCheckin?: boolean;
 }
 
-/** 與建立活動時相同的預設關卡（F-EVT-2） */
 export const DEFAULT_STATIONS: SeedStation[] = [
   { name: '入場報到', kind: 'checkin' },
   { name: '領取禮品', kind: 'gift', requireCheckin: true },
 ];
 
-/** 預設為進行中的活動（1 小時前開始、1 小時後結束）、範圍全公司、兩個預設關卡 */
 export async function seedEvent(
   env: Bindings,
   o: {
@@ -242,7 +227,6 @@ export async function seedStaff(env: Bindings, o: { eventId: string; account: st
   return { id, account, pin, cookie: await cookieFor(env, { t: 's', id }) };
 }
 
-/** 直接寫入一筆掃描紀錄；正式且未撤銷時 trigger 會把 passed_count 加 1，與實際掃描相同 */
 export async function seedScan(
   env: Bindings,
   o: { eventId: string; stationId: string; empNo: string; rehearsal?: boolean; voided?: boolean; manual?: boolean; byAccount?: string; byHolder?: string; scannedAt?: number },

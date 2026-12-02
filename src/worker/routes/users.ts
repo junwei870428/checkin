@@ -1,5 +1,3 @@
-// 系統帳號：承辦人建立、重設密碼、停用與啟用（F-ACC-1，規劃書第 8 節）
-
 import { Hono } from 'hono';
 import { USERNAME_HINT, USERNAME_PATTERN, type PasswordIssued, type UserAccount } from '../../shared/employees';
 import type { Role } from '../../shared/types';
@@ -55,7 +53,6 @@ export const userRoutes = new Hono<AppEnv>()
   .post('/users/:id/reset-password', requireAuth, requireUser(['admin']), async c => {
     const password = genPassword();
     const salt = newSalt();
-    // session_ver + 1 讓舊 Cookie 失效，同時清除失敗次數與鎖定
     const row = await c.env.DB.prepare(
       `UPDATE users SET pwd_salt = ?, pwd_hash = ?, session_ver = session_ver + 1, fails = 0, lock_until = 0 WHERE id = ?
        RETURNING ${USER_COLUMNS}`,

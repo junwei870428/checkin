@@ -1,9 +1,7 @@
-// 掃描槍模式（F-CHK-2）：掃描槍等同鍵盤，打完內容後送出 Enter
 import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import { Alert, Button, Paper, TextField, Typography } from '@mui/material';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
-/** 使用者正在別的輸入欄位或對話框裡操作時，不要把焦點搶回來 */
 function busyElsewhere(el: Element | null): boolean {
   if (!el || el === document.body) return false;
   if (el.closest('[role="dialog"],[role="presentation"]')) return true;
@@ -25,7 +23,6 @@ export function ScannerPanel({ onCode }: { onCode: (code: string) => void }) {
       const input = ref.current;
       if (!input) return;
       if (document.activeElement !== input && !busyElsewhere(document.activeElement)) input.focus();
-      // 不在 blur 當下顯示警告：按下「撤銷」時欄位會先失焦，警告撐開版面會讓按鈕在放開滑鼠前移走
       setFocused(document.activeElement === input && document.hasFocus());
     }, 500);
     return () => clearInterval(t);

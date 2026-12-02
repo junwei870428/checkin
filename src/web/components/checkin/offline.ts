@@ -1,6 +1,3 @@
-// 離線報到：本機名單、已通過紀錄與待上傳佇列。都存在 localStorage，重新整理或關掉分頁不會遺失。
-// 500 人的名單約 50 KB，比對在記憶體中進行，不會拖慢手機。
-
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Device, PassedSnapshot, ScanRequest, ScanResponse } from '../../../shared/checkin';
 import { api, ApiError } from '../../api';
@@ -27,14 +24,11 @@ export function writeStored(key: string, v: unknown) {
     if (v === null) localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify(v));
   } catch {
-    // 無痕模式或容量滿時只留在記憶體
   }
 }
 
-/** 連不上伺服器（斷網、逾時）；伺服器有回應的錯誤不算 */
 export const isNetworkError = (e: unknown) => e instanceof ApiError && e.status === 0;
 
-/** 區網 http 測試時沒有 crypto.randomUUID，用 getRandomValues 產生 */
 export function newClientId(): string {
   const b = new Uint8Array(12);
   crypto.getRandomValues(b);
@@ -47,7 +41,6 @@ export interface QueueItem {
   code: string;
   manual: boolean;
   device: Device;
-  /** 已用伺服器時間校正的刷卡時間 */
   scannedAt: number;
 }
 
@@ -68,10 +61,6 @@ function toPassed(items: Array<[string, string]>): Map<string, Set<string>> {
   return m;
 }
 
-/**
- * 掃描頁的離線狀態。online 為 false 時新的掃描直接在本機判斷；
- * 有待上傳的紀錄就每 10 秒補送一次，連線時每 30 秒更新一次已通過紀錄。
- */
 export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]) => void) {
   const [online, setOnline] = useState(true);
   const [queue, setQueue] = useState<QueueItem[]>(() => readStored<QueueItem[]>(offlineKey(staffId, 'queue')) ?? []);
@@ -118,7 +107,6 @@ export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]
     savePassed();
   }, [savePassed]);
 
-  /** 更新已通過紀錄；full 時從頭讀，演練與正式切換時也會從頭讀 */
   const refresh = useCallback(async (full = false) => {
     const s = await api.get<PassedSnapshot>(`/checkin/passed?after=${full ? 0 : cursor.current}`);
     offsetRef.current = s.serverNow - Date.now();
@@ -132,7 +120,6 @@ export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]
     savePassed();
   }, [savePassed]);
 
-  /** 依序補送；斷線就停下等下一輪，伺服器有回應的錯誤（例如 400）也算處理完，避免卡住後面的紀錄 */
   const flush = useCallback(async () => {
     if (flushing.current || !queueRef.current.length) return;
     flushing.current = true;
@@ -147,7 +134,6 @@ export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]
             setOn(false);
             break;
           }
-          // 401 由 AuthProvider 登出，佇列留著，用同一個帳號登入後繼續補送
           if (e instanceof ApiError && e.status === 401) break;
           outcomes.push({ item, error: e instanceof ApiError ? e : new ApiError(500, 'unknown', '補送失敗') });
         }
@@ -163,7 +149,6 @@ export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]
     }
   }, [refresh, setOn, setQ]);
 
-  // 載入名單與已通過紀錄；連不上就用上次存下的
   useEffect(() => {
     loadPeople(staffId).then(list => { data.current.people = new Map(list.map(p => [p.empNo, p])); }).catch(() => {});
     refresh(true).catch(e => { if (isNetworkError(e)) setOn(false); });
@@ -188,7 +173,6 @@ export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]
     addPassed(item.stationId, empNo);
   }, [addPassed, setQ]);
 
-  /** 撤銷還沒上傳的紀錄：從佇列移除，本機也不再算通過 */
   const dequeue = useCallback((clientId: string, empNo: string | null) => {
     const item = queueRef.current.find(q => q.clientId === clientId);
     if (!item) return false;
@@ -201,7 +185,6 @@ export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]
     online,
     queue,
     data: data.current,
-    /** 用伺服器時間校正過的現在時間 */
     now: () => Date.now() + offsetRef.current,
     markOffline: () => setOn(false),
     notePassed: (stationId: string, empNo: string, rehearsal: boolean) => {

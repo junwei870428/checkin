@@ -1,4 +1,3 @@
-// 第 4 階段（P4）：掃描槍、相機、手動報到
 import KeyboardIcon from '@mui/icons-material/Keyboard';
 import LogoutIcon from '@mui/icons-material/Logout';
 import PersonSearchIcon from '@mui/icons-material/PersonSearch';
@@ -30,12 +29,10 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Loading } from '../../components/Loading';
 import { useNotify } from '../../components/notify';
 
-// iPadOS 的 Safari 預設回報 Macintosh，要用觸控點數分辨
 const MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
   || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const DEVICE: Device = MOBILE ? 'mobile' : 'desktop';
 const DAY_MS = 86_400_000;
-/** 連線時超過這個時間沒有回應，就改成離線記錄 */
 const SCAN_TIMEOUT_MS = 5_000;
 
 const OFFLINE_TITLE: Record<'ended' | 'not_started' | 'not_in_list' | 'need_checkin', string> = {
@@ -88,7 +85,6 @@ function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: Checki
   useWakeLock();
   const [logoutAsk, setLogoutAsk] = useState(false);
 
-  // 補送結果寫回最近紀錄，並提示有幾筆重複或失敗
   const onReplay = useCallback((outcomes: ReplayOutcome[]) => {
     let dup = 0;
     let failed = 0;
@@ -124,7 +120,6 @@ function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: Checki
     };
   }, []);
 
-  // 開始時間一到，演練或尚未開始的狀態與人數改為正式
   const startAt = ctx.event.startAt;
   useEffect(() => {
     const delay = startAt + 1000 - Date.now();
@@ -161,7 +156,6 @@ function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: Checki
         else record = recordFromError(errorMessage(e), attempt);
       }
     }
-    // 離線：用手機上的名單與已通過紀錄判斷，通過的先存起來，恢復連線後補送（同一個 clientId，伺服器不會重複記）
     if (!record) {
       const now = off.now();
       const d = decideOffline(ctx.event, station, ctx.stations, code, off.data, now);
@@ -183,7 +177,6 @@ function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: Checki
   }, [station, ctx.stations, ctx.event, add, off]);
 
   const voidScan = async (r: ScanRecord) => {
-    // 還沒上傳的紀錄直接從佇列移除
     if (r.status === 'queued' && r.clientId) {
       if (off.dequeue(r.clientId, r.employee?.empNo ?? null)) update(r.clientId, { voided: true });
       notify(`已撤銷 ${r.employee?.name ?? r.code} 的${station.name}（尚未上傳）`, 'info');
@@ -195,7 +188,6 @@ function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: Checki
     try {
       const res = await api.post<VoidResponse>('/checkin/void', body);
       markVoided(scanId);
-      // 活動開始後撤銷演練紀錄，回傳的是演練人數，不能蓋掉正式人數
       if (r.rehearsal === (phase === 'rehearsal')) setCount(res.passedCount);
       notify(`已撤銷 ${r.employee?.name ?? r.code} 的${station.name}`, 'info');
     } catch (e) {

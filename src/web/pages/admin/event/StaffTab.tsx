@@ -1,4 +1,3 @@
-// 報到人員帳號（F-ACC-2）與列印這一批（F-ACC-3）。PIN 只在產生或重設當下顯示一次。
 import GroupAddIcon from '@mui/icons-material/GroupAdd';
 import PrintIcon from '@mui/icons-material/Print';
 import {
@@ -34,7 +33,6 @@ export default function StaffTab({ event }: EventTabProps) {
   }, [base, notify]);
   useEffect(load, [load]);
 
-  // 一行一位使用人，空行略過；每位產生一組帳號
   const holders = names.split('\n').map(s => s.trim()).filter(Boolean);
   const tooLong = holders.find(h => h.length > HOLDER_MAX);
   const namesError = holders.length > STAFF_BATCH_MAX ? `一次最多 ${STAFF_BATCH_MAX} 位`
@@ -147,7 +145,6 @@ export default function StaffTab({ event }: EventTabProps) {
   );
 }
 
-/** 列印時只留下小卡：其他 body 子元素（React 根節點與對話框）一律隱藏 */
 const PRINT_STYLES = {
   '.ck-print-slips': { display: 'none' },
   '@media print': {
@@ -156,7 +153,6 @@ const PRINT_STYLES = {
   },
 };
 
-/** 產生或重設後的這一批帳號；只列印未停用的帳號 */
 function BatchDialog({ batch, event, list, onClose }: { batch: StaffSecret[]; event: EventDetail; list: StaffAccount[]; onClose: () => void }) {
   const disabled = new Set(list.filter(s => s.disabled).map(s => s.id));
   const printable = batch.filter(s => !disabled.has(s.id));
@@ -187,7 +183,6 @@ function BatchDialog({ batch, event, list, onClose }: { batch: StaffSecret[]; ev
   );
 }
 
-/** 每組一張小卡：活動名稱、帳號、PIN 碼、有效期限（F-ACC-3） */
 function Slips({ items, event, print }: { items: StaffSecret[]; event: EventDetail; print?: boolean }) {
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '12px', ...(print && { color: '#000', bgcolor: '#fff' }) }}>
@@ -206,7 +201,6 @@ function Slips({ items, event, print }: { items: StaffSecret[]; event: EventDeta
   );
 }
 
-/** 更換使用人：交班時改成接手的人，之後的報到紀錄記新的使用人，不會登出裝置 */
 function RenameDialog({ target, busy, onClose, onSave }: { target: StaffAccount; busy: boolean; onClose: () => void; onSave: (holder: string) => void }) {
   const [value, setValue] = useState(target.holder);
   const parsed = parseHolder(value);

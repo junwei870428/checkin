@@ -1,4 +1,3 @@
-// 第 4 階段（P4）：選擇關卡（F-CHK-1）
 import HowToRegIcon from '@mui/icons-material/HowToReg';
 import LogoutIcon from '@mui/icons-material/Logout';
 import RedeemIcon from '@mui/icons-material/Redeem';

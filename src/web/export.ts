@@ -1,11 +1,8 @@
-// 匯出 Excel（F-RPT-3）：「統計」工作表加上每個關卡一張名單，只含正式紀錄，在瀏覽器端用 SheetJS 產生
-
 import { utils, type WorkBook } from 'xlsx';
 import type { EventRoster, RosterPerson } from '../shared/reports';
 import { downloadWorkbook } from './excel';
 import { fmtDT } from './format';
 
-/** Excel 工作表名稱：去掉 []:*?/\ 與頭尾單引號、最多 31 字，不分大小寫不可重複 */
 export function sheetName(name: string, used: Set<string>): string {
   const base = [...(name.replace(/[[\]:*?/\\]/g, '').replace(/^'+|'+$/g, '').trim() || '工作表')];
   for (let i = 1; ; i++) {
@@ -20,7 +17,6 @@ export function sheetName(name: string, used: Set<string>): string {
 
 const pct = (n: number, total: number) => (total ? `${Math.round((n / total) * 100)}%` : '');
 
-/** 廠別、部門的應到與各關卡通過數，含廠別小計與合計，數字與即時概況的分組表相同 */
 function statsRows(r: EventRoster): Array<Array<string | number>> {
   const counts = (people: RosterPerson[]) => [
     people.length,
@@ -29,7 +25,6 @@ function statsRows(r: EventRoster): Array<Array<string | number>> {
       return [n, pct(n, people.length)];
     }),
   ];
-  // 名單已依廠別、部門排序，Map 保留這個順序
   const plants = new Map<string, Map<string, RosterPerson[]>>();
   for (const p of r.people) {
     if (!plants.has(p.plant)) plants.set(p.plant, new Map());
@@ -64,7 +59,6 @@ export function buildRosterWorkbook(r: EventRoster): WorkBook {
   return wb;
 }
 
-/** 下載「活動名稱_報到紀錄_YYYYMMDD.xlsx」 */
 export function downloadRoster(eventName: string, r: EventRoster): void {
   const d = new Date();
   const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;

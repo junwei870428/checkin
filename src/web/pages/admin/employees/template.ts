@@ -1,11 +1,8 @@
-// 員工資料匯入範本（F-EMP-1）：欄位順序為部門、工號、廠別、姓名，工號欄設為文字格式，附一列範例
-
 import { utils, type WorkBook } from 'xlsx';
 import { downloadWorkbook } from '../../../excel';
 
 export const TEMPLATE_FILE_NAME = '員工資料匯入範本.xlsx';
 
-/** 預先設成文字格式的工號儲存格列數，之後在這些儲存格輸入的工號才會保留前導零 */
 const TEXT_ROWS = 2000;
 
 export function templateWorkbook(): WorkBook {
