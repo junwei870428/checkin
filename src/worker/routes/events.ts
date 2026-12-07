@@ -342,6 +342,19 @@ export const eventRoutes = new Hono<AppEnv>()
     return c.json({ rehearsal: on });
   })
 
+  .post('/events/:id/open-now', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const now = Date.now();
+    const phase = eventPhase(r.event, now);
+    if (phase !== 'not_started' && phase !== 'rehearsal') {
+      return bad(c, phase === 'ended' ? '活動已結束，不能提早開放報到' : '活動已經開始，不需要提早開放報到');
+    }
+    await c.env.DB.prepare('UPDATE events SET start_at = ?, rehearsal = 0, version = version + 1 WHERE id = ?').bind(now, r.event.id).run();
+    await audit(c, 'event_open_now', eventLabel(r.event));
+    return c.json({ startAt: now });
+  })
+
   .post('/events/:id/close', requireAuth, requireUser(), async c => {
     const r = await loadEventFor(c, c.req.param('id'));
     if (!r.ok) return r.response;

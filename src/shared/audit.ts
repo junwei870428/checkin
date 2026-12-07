@@ -11,6 +11,7 @@ export const AUDIT_LABELS = {
   event_members: '匯入參加名單',
   event_rehearsal_on: '開啟演練模式',
   event_rehearsal_off: '關閉演練模式',
+  event_open_now: '提早開放報到',
   event_close: '結束活動',
   event_clear_rehearsal: '清除演練紀錄',
   event_delete: '刪除活動',

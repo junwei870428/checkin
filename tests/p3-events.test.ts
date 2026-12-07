@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import type { AuditLog } from '../src/shared/audit';
+import type { CheckinContext, ScanResponse } from '../src/shared/checkin';
 import type { EventDetail } from '../src/shared/event';
 import { scopeCount, type EventListItem, type MembersResult, type ScopeOptions } from '../src/shared/events-admin';
 import { call, makeEnv, seedEmployees, seedEvent, seedScan, seedStaff, seedUser } from './helpers/d1';
@@ -41,6 +43,8 @@ async function putBody(s: Setup, id: string, patch: Record<string, unknown> = {}
 }
 
 const passed = async (s: Setup, id: string) => (await detail(s, id)).stations.map(x => x.passedCount);
+
+const auditLogs = async (s: Setup) => (await call<AuditLog[]>(s.env, 'GET', '/api/audit-logs', { cookie: s.admin.cookie })).json;
 
 describe('GET /api/events', () => {
   it('承辦人只看到自己的活動，含各關卡已通過人數與範圍內在職人數', async () => {
@@ -413,6 +417,58 @@ describe('POST /api/events/:id/rehearsal', () => {
     const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt: Date.now() + DAY, endAt: Date.now() + DAY + HOUR });
     expect((await call(s.env, 'POST', `/api/events/${ev.id}/rehearsal`, { cookie: s.owner.cookie, body: { on: 'yes' } })).status).toBe(400);
     expect((await call(s.env, 'POST', `/api/events/${ev.id}/rehearsal`, { cookie: s.other.cookie, body: { on: true } })).status).toBe(404);
+  });
+});
+
+describe('POST /api/events/:id/open-now', () => {
+  it.each([
+    ['尚未開始', false],
+    ['演練中', true],
+  ])('%s時提早開放：開始時間改成現在、關閉演練模式，之後的掃描是正式紀錄，並留下操作紀錄', async (_, rehearsal) => {
+    const s = await setup();
+    const endAt = Date.now() + DAY + HOUR;
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, name: '尾牙', code: 'OPEN', startAt: Date.now() + DAY, endAt, rehearsal });
+    const before = Date.now();
+    const res = await call<{ startAt: number }>(s.env, 'POST', `/api/events/${ev.id}/open-now`, { cookie: s.owner.cookie });
+    expect(res.status).toBe(200);
+    const d = await detail(s, ev.id);
+    expect(d.startAt).toBe(res.json.startAt);
+    expect(d.startAt).toBeGreaterThanOrEqual(before);
+    expect(d.startAt).toBeLessThanOrEqual(Date.now());
+    expect(d).toMatchObject({ endAt, rehearsal: false, version: 1 });
+
+    const ctx = await call<CheckinContext>(s.env, 'GET', `/api/events/${ev.id}/checkin/context`, { cookie: s.owner.cookie });
+    expect(ctx.json.phase).toBe('live');
+    const scan = await call<ScanResponse>(s.env, 'POST', `/api/events/${ev.id}/checkin/scan`, {
+      cookie: s.owner.cookie,
+      body: { stationId: ev.stationIds[0], code: '001' },
+    });
+    expect(scan.json).toMatchObject({ status: 'ok', rehearsal: false, passedCount: 1 });
+    expect(await auditLogs(s)).toMatchObject([{ action: 'event_open_now', target: '尾牙（OPEN）' }]);
+  });
+
+  it('提早開放後，舊分頁的設定存不回去，開始時間不會被改回去', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt: Date.now() + DAY, endAt: Date.now() + DAY + HOUR });
+    const body = await putBody(s, ev.id);
+    expect((await call(s.env, 'POST', `/api/events/${ev.id}/open-now`, { cookie: s.owner.cookie })).status).toBe(200);
+    const res = await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body });
+    expect(res.status).toBe(409);
+    expect((await detail(s, ev.id)).startAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('活動已開始或已結束時回 400，其他承辦人的活動回 404，活動都不變', async () => {
+    const s = await setup();
+    const now = Date.now();
+    const live = await seedEvent(s.env, { ownerId: s.owner.id });
+    const ended = await seedEvent(s.env, { ownerId: s.owner.id, startAt: now - 2 * HOUR, endAt: now - HOUR });
+    const future = await seedEvent(s.env, { ownerId: s.owner.id, startAt: now + DAY, endAt: now + DAY + HOUR, rehearsal: true });
+    for (const [ev, cookie, status] of [[live, s.owner.cookie, 400], [ended, s.owner.cookie, 400], [future, s.other.cookie, 404]] as const) {
+      const before = await detail(s, ev.id);
+      expect((await call(s.env, 'POST', `/api/events/${ev.id}/open-now`, { cookie })).status).toBe(status);
+      expect(await detail(s, ev.id)).toEqual(before);
+    }
+    expect(await auditLogs(s)).toEqual([]);
   });
 });
 
