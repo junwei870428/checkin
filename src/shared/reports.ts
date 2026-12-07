@@ -35,8 +35,11 @@ export interface RosterPass {
   at: number;
   by: string;
   byHolder: string;
+  byUser: boolean;
   manual: boolean;
 }
+
+export const rosterActor = (x: RosterPass) => (x.byUser ? x.byHolder : x.by);
 
 export interface RosterPerson {
   empNo: string;
@@ -47,7 +50,22 @@ export interface RosterPerson {
   passes: Record<string, RosterPass>;
 }
 
+export interface RosterVoid {
+  empNo: string;
+  name: string;
+  dept: string;
+  plant: string;
+  stationId: string;
+  at: number;
+  by: string;
+  byHolder: string;
+  voidedAt: number;
+  voidedBy: string;
+  voidedByHolder: string;
+}
+
 export interface EventRoster {
   stations: ReportStation[];
   people: RosterPerson[];
+  voids: RosterVoid[];
 }

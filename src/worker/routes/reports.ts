@@ -8,6 +8,7 @@ import type {
   EventSummary,
   ReportStation,
   RosterPerson,
+  RosterVoid,
 } from '../../shared/reports';
 import { loadEventFor } from '../access';
 import { requireAuth, requireUser } from '../auth';
@@ -17,6 +18,14 @@ import { adhocOnlySql, scopeSql } from '../scope';
 const FORMAL = 's.rehearsal = 0 AND s.voided_at IS NULL';
 
 const STATIONS_SQL = 'SELECT id, name, kind FROM stations WHERE event_id = ? ORDER BY sort_order, rowid';
+
+const actorSql = (user: string, userId: string, account: string, holder: string) => ({
+  join: `LEFT JOIN users ${user} ON ${user}.id = ${userId}`,
+  account: `COALESCE(${user}.username, ${account})`,
+  holder: `iif(${userId} IS NULL, ${holder}, ${account})`,
+});
+const SCANNED_BY = actorSql('su', 's.by_user_id', 's.by_account', 's.by_holder');
+const VOIDED_BY = actorSql('vu', 's.voided_by_user_id', 's.voided_by', 's.voided_by_holder');
 
 function logRowsRead(route: string, results: D1Result[]) {
   const each = results.map(r => r.meta.rows_read);
@@ -99,26 +108,36 @@ export const reportRoutes = new Hono<AppEnv>()
     const db = c.env.DB;
     const sc = scopeSql(ev.scope, ev.id);
     const ad = adhocOnlySql(ev.scope, ev.id);
-    const [st, people] = await db.batch([
+    const [st, people, voids] = await db.batch([
       db.prepare(STATIONS_SQL).bind(ev.id),
       db.prepare(
         `SELECT e.emp_no AS empNo, e.name, e.dept, e.plant, ${ad.sql} AS adhoc, p.passes
            FROM employees e
            LEFT JOIN (
              SELECT s.emp_no, json_group_object(s.station_id, json_object(
-                      'at', s.scanned_at, 'by', s.by_account, 'byHolder', s.by_holder, 'manual', json(iif(s.manual = 1, 'true', 'false')))) AS passes
-               FROM scans s WHERE s.event_id = ? AND ${FORMAL}
+                      'at', s.scanned_at, 'by', ${SCANNED_BY.account}, 'byHolder', ${SCANNED_BY.holder},
+                      'byUser', json(iif(s.by_user_id IS NULL, 'false', 'true')), 'manual', json(iif(s.manual = 1, 'true', 'false')))) AS passes
+               FROM scans s ${SCANNED_BY.join} WHERE s.event_id = ? AND ${FORMAL}
               GROUP BY s.emp_no
            ) p ON p.emp_no = e.emp_no
           WHERE ${sc.sql}
           ORDER BY e.plant, e.dept, e.emp_no`,
       ).bind(...ad.binds, ev.id, ...sc.binds),
+      db.prepare(
+        `SELECT e.emp_no AS empNo, e.name, e.dept, e.plant, s.station_id AS stationId,
+                s.scanned_at AS at, ${SCANNED_BY.account} AS "by", ${SCANNED_BY.holder} AS byHolder,
+                s.voided_at AS voidedAt, ${VOIDED_BY.account} AS voidedBy, ${VOIDED_BY.holder} AS voidedByHolder
+           FROM scans s JOIN employees e ON e.emp_no = s.emp_no ${SCANNED_BY.join} ${VOIDED_BY.join}
+          WHERE s.event_id = ? AND s.rehearsal = 0 AND s.voided_at IS NOT NULL
+          ORDER BY s.voided_at, s.rowid`,
+      ).bind(ev.id),
     ]);
-    logRowsRead('roster', [st, people]);
+    logRowsRead('roster', [st, people, voids]);
     const body: EventRoster = {
       stations: st.results as unknown as ReportStation[],
       people: (people.results as Array<Omit<RosterPerson, 'adhoc' | 'passes'> & { adhoc: number; passes: string | null }>)
         .map(p => ({ ...p, adhoc: p.adhoc === 1, passes: p.passes ? JSON.parse(p.passes) : {} })),
+      voids: voids.results as unknown as RosterVoid[],
     };
     return c.json(body);
   });

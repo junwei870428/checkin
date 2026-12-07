@@ -31,7 +31,7 @@ import {
 } from '@mui/material';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { EMP_MAX_LEN, type EmployeeData } from '../../../../shared/employees';
-import type { EventRoster, RosterPerson } from '../../../../shared/reports';
+import { rosterActor, type EventRoster, type RosterPerson } from '../../../../shared/reports';
 import { api, ApiError } from '../../../api';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { Loading } from '../../../components/Loading';
@@ -243,7 +243,7 @@ export default function RosterTab({ event, reload }: EventTabProps) {
                       : <Chip size="small" variant="outlined" label="未通過" />}
                   </TableCell>
                   <TableCell>{x ? fmtDT(x.at) : ''}</TableCell>
-                  <TableCell>{x?.by ?? ''}</TableCell>
+                  <TableCell>{x ? rosterActor(x) : ''}</TableCell>
                 </TableRow>
               );
             })}

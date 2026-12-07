@@ -13,10 +13,11 @@ const roster: EventRoster = {
   ],
   people: [
     { empNo: '003', name: '陳大同', plant: '台中廠', dept: '人資室', adhoc: false, passes: {} },
-    { empNo: '001023', name: '王小明', plant: '台中廠', dept: '資訊室', adhoc: false, passes: { a: { at: AT, by: 'XMAS-02', byHolder: '李小華', manual: true }, b: { at: AT, by: 'XMAS-01', byHolder: '王大明', manual: false } } },
-    { empNo: '002', name: '李小華', plant: '台中廠', dept: '資訊室', adhoc: false, passes: { a: { at: AT, by: 'XMAS-01', byHolder: '', manual: false } } },
-    { empNo: '004', name: '林美玲', plant: '高雄廠', dept: '資訊室', adhoc: true, passes: { a: { at: AT, by: 'XMAS-01', byHolder: '', manual: false } } },
+    { empNo: '001023', name: '王小明', plant: '台中廠', dept: '資訊室', adhoc: false, passes: { a: { at: AT, by: 'XMAS-02', byHolder: '李小華', byUser: false, manual: true }, b: { at: AT, by: 'XMAS-01', byHolder: '王大明', byUser: false, manual: false } } },
+    { empNo: '002', name: '李小華', plant: '台中廠', dept: '資訊室', adhoc: false, passes: { a: { at: AT, by: 'XMAS-01', byHolder: '', byUser: false, manual: false } } },
+    { empNo: '004', name: '林美玲', plant: '高雄廠', dept: '資訊室', adhoc: true, passes: { a: { at: AT, by: 'XMAS-01', byHolder: '', byUser: false, manual: false } } },
   ],
+  voids: [],
 };
 
 function roundTrip(r: EventRoster) {
