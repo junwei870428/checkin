@@ -27,6 +27,7 @@ const DEFAULT_STATIONS = [
 ] as const;
 
 const bad = (c: Context, message: string) => apiError(c, 400, 'bad_request', message);
+const stale = (c: Context) => apiError(c, 409, 'stale', '活動設定已被其他人或其他裝置修改，請重新整理後再改');
 const readJson = (c: Context): Promise<any> => c.req.json().catch(() => null);
 
 function text(v: unknown, max: number): string | null {
@@ -108,7 +109,7 @@ function parseUpdate(b: any): UpdateEventBody | string {
     if (s.id !== undefined && typeof s.id !== 'string') return '關卡格式錯誤';
     stations.push({ id: s.id, name: sname, requireCheckin: s.requireCheckin === true });
   }
-  return { name, ...t, scope, stations };
+  return { name, ...t, scope, stations, version: b.version };
 }
 
 function parseEmpNos(v: unknown): string[] | string {
@@ -253,6 +254,7 @@ export const eventRoutes = new Hono<AppEnv>()
     const ev = r.event;
     const u = parseUpdate(await readJson(c));
     if (typeof u === 'string') return bad(c, u);
+    if (u.version !== ev.version) return stale(c);
     const now = Date.now();
     if (eventPhase(ev, now) === 'ended') {
       if (u.startAt !== ev.startAt || u.endAt !== ev.endAt) return bad(c, '活動已結束，開始與結束時間不能再修改');
@@ -270,23 +272,31 @@ export const eventRoutes = new Hono<AppEnv>()
     const next = serializeScope(u.scope);
     const prev = serializeScope(ev.scope);
     const scopeChanged = next.scope_type !== prev.scope_type || next.scope_values !== prev.scope_values;
-    await db.batch([
-      db.prepare('UPDATE events SET name = ?, start_at = ?, end_at = ?, scope_type = ?, scope_values = ? WHERE id = ?')
-        .bind(u.name, u.startAt, u.endAt, next.scope_type, next.scope_values, ev.id),
-      ...plan.deletes.map(id =>
-        db.prepare('DELETE FROM stations WHERE id = ? AND NOT EXISTS (SELECT 1 FROM scans WHERE event_id = ? AND station_id = ?)')
-          .bind(id, ev.id, id),
-      ),
-      ...plan.updates.map(s =>
-        db.prepare('UPDATE stations SET name = ?, require_checkin = ?, sort_order = ? WHERE id = ?')
-          .bind(s.name, s.requireCheckin ? 1 : 0, s.sortOrder, s.id),
-      ),
-      ...plan.inserts.map(s =>
-        db.prepare("INSERT INTO stations (id, event_id, name, kind, require_checkin, sort_order) VALUES (?, ?, ?, 'gift', ?, ?)")
-          .bind(newId(), ev.id, s.name, s.requireCheckin ? 1 : 0, s.sortOrder),
-      ),
-      ...(scopeChanged ? recalcStatements(db, ev.id, u.scope) : []),
-    ]);
+    try {
+      await db.batch([
+        db.prepare(
+          `UPDATE events SET name = ?, start_at = ?, end_at = ?, scope_type = ?, scope_values = ?,
+                  version = CASE WHEN version = ? THEN version + 1 END
+            WHERE id = ?`,
+        ).bind(u.name, u.startAt, u.endAt, next.scope_type, next.scope_values, u.version, ev.id),
+        ...plan.deletes.map(id =>
+          db.prepare('DELETE FROM stations WHERE id = ? AND NOT EXISTS (SELECT 1 FROM scans WHERE event_id = ? AND station_id = ?)')
+            .bind(id, ev.id, id),
+        ),
+        ...plan.updates.map(s =>
+          db.prepare('UPDATE stations SET name = ?, require_checkin = ?, sort_order = ? WHERE id = ?')
+            .bind(s.name, s.requireCheckin ? 1 : 0, s.sortOrder, s.id),
+        ),
+        ...plan.inserts.map(s =>
+          db.prepare("INSERT INTO stations (id, event_id, name, kind, require_checkin, sort_order) VALUES (?, ?, ?, 'gift', ?, ?)")
+            .bind(newId(), ev.id, s.name, s.requireCheckin ? 1 : 0, s.sortOrder),
+        ),
+        ...(scopeChanged ? recalcStatements(db, ev.id, u.scope) : []),
+      ]);
+    } catch (e) {
+      if (String((e as Error).message).includes('NOT NULL constraint failed: events.version')) return stale(c);
+      throw e;
+    }
     await audit(c, 'event_update', eventLabel({ name: u.name, code: ev.code }));
     return c.json({ ok: true });
   })

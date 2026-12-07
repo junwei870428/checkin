@@ -40,6 +40,7 @@ export interface UpdateEventBody {
   endAt: number;
   scope: Scope;
   stations: StationInput[];
+  version: number;
 }
 
 export interface MembersResult {

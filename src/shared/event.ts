@@ -34,6 +34,7 @@ export interface EventDetail {
   endAt: number;
   rehearsal: boolean;
   scope: Scope;
+  version: number;
   memberCount: number;
   stations: StationDetail[];
   deleteAt: number;

@@ -36,6 +36,7 @@ describe('GET /api/events/:id', () => {
       endAt: END,
       rehearsal: true,
       scope: { type: 'list' },
+      version: 0,
       memberCount: 3,
       stations: [
         { id: ev.stationIds[0], name: '入場報到', kind: 'checkin', requireCheckin: false, sortOrder: 0, passedCount: 1 },

@@ -17,6 +17,7 @@ interface Draft {
   end: string;
   scope: Scope;
   stations: DraftStation[];
+  version: number;
 }
 
 const toDraft = (e: EventDetail): Draft => ({
@@ -25,12 +26,14 @@ const toDraft = (e: EventDetail): Draft => ({
   end: toLocalInput(e.endAt),
   scope: e.scope,
   stations: e.stations.map(toDraftStation),
+  version: e.version,
 });
 
 export default function SettingsTab({ event, reload }: EventTabProps) {
   const notify = useNotify();
   const [draft, setDraft] = useState(() => toDraft(event));
   const [error, setError] = useState('');
+  const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
   const resetOnReload = useRef(false);
 
@@ -56,6 +59,7 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
   const save = async () => {
     setBusy(true);
     setError('');
+    setStale(false);
     try {
       const body: UpdateEventBody = {
         name: draft.name.trim(),
@@ -63,12 +67,14 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
         endAt,
         scope: draft.scope,
         stations: draft.stations.map(s => ({ id: s.id, name: s.name.trim(), requireCheckin: s.requireCheckin })),
+        version: draft.version,
       };
       await api.put(`/events/${encodeURIComponent(event.id)}`, body);
       notify('已儲存活動設定', 'success');
       reloadAndReset();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : '儲存失敗，請稍後再試');
+      setStale(e instanceof ApiError && e.code === 'stale');
     } finally {
       setBusy(false);
     }
@@ -97,7 +103,14 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
       <StationsEditor stations={draft.stations} onChange={stations => setDraft({ ...draft, stations })} />
 
       <Stack spacing={1.5}>
-        {error && <Alert severity="error">{error}</Alert>}
+        {error && (
+          <Alert
+            severity="error"
+            action={stale ? <Button color="inherit" size="small" onClick={() => { setError(''); reloadAndReset(); }}>重新載入</Button> : undefined}
+          >
+            {error}
+          </Alert>
+        )}
         {endPast && <Alert severity="warning">{END_IN_PAST}</Alert>}
         <Stack direction="row" spacing={1.5}>
           <Button variant="contained" size="large" startIcon={<SaveIcon />} disabled={!valid || busy} onClick={save}>儲存設定</Button>

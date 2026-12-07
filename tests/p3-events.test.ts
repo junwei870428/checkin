@@ -35,6 +35,7 @@ async function putBody(s: Setup, id: string, patch: Record<string, unknown> = {}
     endAt: d.endAt,
     scope: d.scope,
     stations: d.stations.map(x => ({ id: x.id, name: x.name, requireCheckin: x.requireCheckin })),
+    version: d.version,
     ...patch,
   };
 }
@@ -231,6 +232,67 @@ describe('PUT /api/events/:id', () => {
     expect(d.name).toBe('已結束的活動');
     expect(d.endAt).toBe(now - HOUR);
     expect(d.stations.map(x => x.name)).toEqual(['進場', '禮品']);
+  });
+
+  it('每次修改都會遞增版本；帶舊版本回 409，活動與關卡都不變', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id });
+    const stale = await putBody(s, ev.id, {
+      name: '舊分頁的名稱',
+      endAt: Date.now() + 2 * HOUR,
+      scope: { type: 'plants', plants: ['台中廠'] },
+      stations: [{ id: ev.stationIds[0], name: '舊分頁的關卡', requireCheckin: false }],
+    });
+    expect(stale.version).toBe(0);
+    const first = await call(s.env, 'PUT', `/api/events/${ev.id}`, {
+      cookie: s.owner.cookie,
+      body: await putBody(s, ev.id, { name: '別人先改了', endAt: Date.now() + 5 * HOUR }),
+    });
+    expect(first.status).toBe(200);
+    const before = await detail(s, ev.id);
+    expect(before.version).toBe(1);
+
+    const res = await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body: stale });
+    expect(res.status).toBe(409);
+    expect(res.json.error).toEqual({ code: 'stale', message: '活動設定已被其他人或其他裝置修改，請重新整理後再改' });
+    expect(await detail(s, ev.id)).toEqual(before);
+  });
+
+  it('沒有帶版本回 409，不寫入', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id });
+    const { version: _, ...body } = await putBody(s, ev.id, { name: '不該被存' });
+    const res = await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body });
+    expect(res.status).toBe(409);
+    expect(res.json.error.code).toBe('stale');
+    expect((await detail(s, ev.id)).name).not.toBe('不該被存');
+  });
+
+  it('檢查版本之後、寫入之前被別人搶先修改時，整個請求不寫入並回 409', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id });
+    const body = await putBody(s, ev.id, {
+      name: '後到的修改',
+      stations: [{ id: ev.stationIds[0], name: '後到的關卡', requireCheckin: false }],
+    });
+    const prepare = s.env.DB.prepare.bind(s.env.DB);
+    let raced = false;
+    s.env.DB.prepare = ((sql: string) => {
+      if (!raced && sql.startsWith('SELECT s.id, s.name, s.kind')) {
+        raced = true;
+        void prepare('UPDATE events SET version = version + 1 WHERE id = ?').bind(ev.id).run();
+      }
+      return prepare(sql);
+    }) as typeof s.env.DB.prepare;
+    const res = await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body });
+    s.env.DB.prepare = prepare;
+    expect(raced).toBe(true);
+    expect(res.status).toBe(409);
+    expect(res.json.error.code).toBe('stale');
+    const d = await detail(s, ev.id);
+    expect(d.version).toBe(1);
+    expect(d.name).not.toBe('後到的修改');
+    expect(d.stations.map(x => x.name)).toEqual(['入場報到', '領取禮品']);
   });
 
   it('活動還沒結束時，結束時間不能改到現在之前', async () => {

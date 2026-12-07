@@ -15,9 +15,10 @@ export interface EventRow {
   rehearsal: number;
   scope_type: string;
   scope_values: string;
+  version: number;
 }
 
-export const EVENT_COLUMNS = 'id, name, code, owner_id, start_at, end_at, rehearsal, scope_type, scope_values';
+export const EVENT_COLUMNS = 'id, name, code, owner_id, start_at, end_at, rehearsal, scope_type, scope_values, version';
 
 export function toEventRecord(r: EventRow): EventRecord {
   return {
@@ -29,6 +30,7 @@ export function toEventRecord(r: EventRow): EventRecord {
     endAt: r.end_at,
     rehearsal: r.rehearsal === 1,
     scope: parseScope(r.scope_type, r.scope_values),
+    version: r.version,
   };
 }
 
