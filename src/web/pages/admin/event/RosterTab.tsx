@@ -1,4 +1,5 @@
 import DownloadIcon from '@mui/icons-material/Download';
+import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import PrintIcon from '@mui/icons-material/Print';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
@@ -6,6 +7,10 @@ import {
   Alert,
   Button,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   FormControl,
   InputAdornment,
   InputLabel,
@@ -25,8 +30,10 @@ import {
   Typography,
 } from '@mui/material';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { EventRoster } from '../../../../shared/reports';
+import { EMP_MAX_LEN, type EmployeeData } from '../../../../shared/employees';
+import type { EventRoster, RosterPerson } from '../../../../shared/reports';
 import { api, ApiError } from '../../../api';
+import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { Loading } from '../../../components/Loading';
 import { useNotify } from '../../../components/notify';
 import { downloadRoster } from '../../../export';
@@ -40,8 +47,77 @@ type Filter = 'all' | 'passed' | 'pending';
 
 const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
-export default function RosterTab({ event }: EventTabProps) {
+function AddMemberDialog({ membersUrl, onClose, onAdded }: {
+  membersUrl: string;
+  onClose: () => void;
+  onAdded: (e: EmployeeData) => void;
+}) {
+  const [empNo, setEmpNo] = useState('');
+  const [found, setFound] = useState<EmployeeData | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      if (!found) {
+        setFound(await api.get<EmployeeData>(`${membersUrl}/lookup?empNo=${encodeURIComponent(empNo.trim())}`));
+      } else {
+        const e = await api.post<EmployeeData>(`${membersUrl}/add`, { empNo: found.empNo });
+        onClose();
+        onAdded(e);
+      }
+    } catch (e) {
+      setError(message(e, '操作失敗，請稍後再試'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>臨時加入人員</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          <TextField
+            label="工號"
+            autoFocus
+            value={empNo}
+            onChange={e => {
+              setEmpNo(e.target.value);
+              setFound(null);
+              setError('');
+            }}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !found && empNo.trim() && !busy) void submit();
+            }}
+            helperText="輸入識別證上的工號。加入後，這位員工就可以在這場活動報到"
+            slotProps={{ htmlInput: { maxLength: EMP_MAX_LEN.empNo, readOnly: busy } }}
+          />
+          {found && (
+            <Alert severity="info">
+              請確認是這位員工：<b>{found.name}</b>（{found.empNo}），{found.plant}／{found.dept}
+            </Alert>
+          )}
+          {error && <Alert severity="error">{error}</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>取消</Button>
+        <Button variant="contained" disabled={!empNo.trim() || busy} onClick={() => void submit()}>
+          {found ? '確認加入' : '查詢'}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+export default function RosterTab({ event, reload }: EventTabProps) {
   const notify = useNotify();
+  const membersUrl = `/events/${encodeURIComponent(event.id)}/members`;
+  const [adding, setAdding] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<RosterPerson | null>(null);
   const [roster, setRoster] = useState<EventRoster | null>(null);
   const [error, setError] = useState('');
   const [stationId, setStationId] = useState('');
@@ -82,6 +158,18 @@ export default function RosterTab({ event }: EventTabProps) {
       .finally(() => setBusy(''));
   };
 
+  const membersChanged = (text: string) => {
+    notify(text, 'success');
+    run('reload');
+    reload();
+  };
+
+  const remove = (p: RosterPerson) => {
+    api.del(`${membersUrl}/${encodeURIComponent(p.empNo)}`)
+      .then(() => membersChanged(`已移除 ${p.name}`))
+      .catch(e => notify(message(e, '移除失敗，請稍後再試'), 'error'));
+  };
+
   if (!roster) return error ? <Alert severity="error">{error}</Alert> : <Loading />;
 
   return (
@@ -107,6 +195,9 @@ export default function RosterTab({ event }: EventTabProps) {
           slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> } }}
         />
         <Stack direction="row" spacing={1}>
+          {event.scope.type !== 'all' && (
+            <Button startIcon={<PersonAddIcon />} onClick={() => setAdding(true)} disabled={!!busy}>臨時加入人員</Button>
+          )}
           <Button startIcon={<RefreshIcon />} onClick={() => run('reload')} disabled={!!busy}>重新整理</Button>
           <Button variant="outlined" startIcon={<DownloadIcon />} onClick={() => run('export')} disabled={!!busy}>
             {busy === 'export' ? '匯出中…' : '匯出 Excel'}
@@ -138,7 +229,12 @@ export default function RosterTab({ event }: EventTabProps) {
               return (
                 <TableRow key={p.empNo} hover>
                   <TableCell>{p.empNo}</TableCell>
-                  <TableCell>{p.name}</TableCell>
+                  <TableCell>
+                    {p.name}
+                    {p.adhoc && (
+                      <Chip size="small" color="warning" variant="outlined" label="臨時加入" sx={{ ml: 1 }} onDelete={() => setRemoveTarget(p)} />
+                    )}
+                  </TableCell>
                   <TableCell>{p.dept}</TableCell>
                   <TableCell>{p.plant}</TableCell>
                   <TableCell>
@@ -162,6 +258,20 @@ export default function RosterTab({ event }: EventTabProps) {
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
         只含正式紀錄。匯出的檔案包含「統計」工作表與每個關卡的完整名單。紙本簽到表是斷網時的備援，建議活動前印好，每個報到櫃台一份。
       </Typography>
+
+      {adding && (
+        <AddMemberDialog membersUrl={membersUrl} onClose={() => setAdding(false)} onAdded={e => membersChanged(`已加入 ${e.name}`)} />
+      )}
+
+      <ConfirmDialog
+        open={!!removeTarget}
+        title="移除臨時加入人員"
+        body={`移除後 ${removeTarget?.name ?? ''}（${removeTarget?.empNo ?? ''}）不在這場活動的名單內，不能再報到；已經通過的紀錄會保留，但不再計入人數。`}
+        confirmText="移除"
+        danger
+        onClose={() => setRemoveTarget(null)}
+        onConfirm={() => removeTarget && remove(removeTarget)}
+      />
     </>
   );
 }

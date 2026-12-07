@@ -158,6 +158,7 @@ export function ScopeEditor({ event, scope, onChange, onMembersChanged }: {
 
         <Typography variant="body2" color="text.secondary">
           儲存後，範圍內的在職人數：{total === null ? '計算中…' : `${total} 人`}
+          {JSON.stringify(scope) === JSON.stringify(event.scope) && event.adhocCount > 0 && `，另外還有臨時加入的 ${event.adhocCount} 人`}
         </Typography>
       </Stack>
     </Paper>

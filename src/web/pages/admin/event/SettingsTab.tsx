@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { eventPhase, type EventDetail, type Scope } from '../../../../shared/event';
 import { END_IN_PAST, NAME_MAX, START_HINT, type UpdateEventBody } from '../../../../shared/events-admin';
 import { api, ApiError } from '../../../api';
+import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { useNotify } from '../../../components/notify';
 import { fromLocalInput, toLocalInput } from '../../../format';
 import type { EventTabProps } from '../EventDetailPage';
@@ -35,6 +36,7 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [askClear, setAskClear] = useState(false);
   const resetOnReload = useRef(false);
 
   useEffect(() => {
@@ -55,6 +57,7 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
   const scopeEmpty = (draft.scope.type === 'plants' && !draft.scope.plants.length) || (draft.scope.type === 'depts' && !draft.scope.depts.length);
   const endPast = !ended && endAt <= Date.now();
   const valid = !!draft.name.trim() && endAt > startAt && !endPast && !scopeEmpty && draft.stations.every(s => s.name.trim());
+  const clearsAdhoc = draft.scope.type !== event.scope.type && event.adhocCount > 0;
 
   const save = async () => {
     setBusy(true);
@@ -114,13 +117,25 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
         )}
         {endPast && <Alert severity="warning">{END_IN_PAST}</Alert>}
         <Stack direction="row" spacing={1.5}>
-          <Button variant="contained" size="large" startIcon={<SaveIcon />} disabled={!valid || busy} onClick={save}>儲存設定</Button>
+          <Button variant="contained" size="large" startIcon={<SaveIcon />} disabled={!valid || busy} onClick={() => (clearsAdhoc ? setAskClear(true) : void save())}>
+            儲存設定
+          </Button>
           <Button size="large" disabled={busy} onClick={() => { setDraft(toDraft(event)); setError(''); }}>還原</Button>
         </Stack>
       </Stack>
 
       <RehearsalCard event={event} reload={reload} />
       <AdvancedActions event={event} onClosed={reloadAndReset} reload={reload} />
+
+      <ConfirmDialog
+        open={askClear}
+        title="會移除臨時加入的人員"
+        body={`參加範圍改成另一種類型後，之前臨時加入的 ${event.adhocCount} 位人員會從這場活動移除，不能再報到。還需要的人請在儲存後重新加入。`}
+        confirmText="移除並儲存"
+        danger
+        onClose={() => setAskClear(false)}
+        onConfirm={() => void save()}
+      />
     </Stack>
   );
 }
