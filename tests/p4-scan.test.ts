@@ -47,6 +47,12 @@ describe('decideScan', () => {
     expect(decideScan(s, NOW)).toEqual({ kind: 'insert', rehearsal: true, employee: EMP });
   });
 
+  it('開始時間前刷的紀錄在活動開始後才送到時寫入演練紀錄，活動還沒開始就送到則拒絕', () => {
+    const s = snap({ event: PRE_START });
+    expect(decideScan(s, NOW, NOW + HOUR)).toEqual({ kind: 'insert', rehearsal: true, employee: EMP });
+    expect(decideScan(s, NOW, NOW + HOUR - 1)).toEqual({ kind: 'reject', reason: 'not_started', rehearsal: false });
+  });
+
   it('開始後演練模式失效，寫入正式紀錄', () => {
     expect(decideScan(snap({ event: { rehearsal: true } }), NOW)).toEqual({ kind: 'insert', rehearsal: false, employee: EMP });
   });

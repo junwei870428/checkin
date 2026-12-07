@@ -383,6 +383,18 @@ describe('離線補送', () => {
     expect(after.json).toMatchObject({ status: 'error', reason: 'ended' });
   });
 
+  it('演練中離線刷的紀錄在提早開放報到之後補送：存成演練紀錄，之後可以轉為正式', async () => {
+    const { env, owner, ev, checkin, scan } = await setup({ startAt: Date.now() + HOUR, endAt: Date.now() + 3 * HOUR, rehearsal: true });
+    const scannedAt = Date.now() - 60_000;
+    expect((await call(env, 'POST', `/api/events/${ev.id}/open-now`, { cookie: owner.cookie })).status).toBe(200);
+    const res = await scan({ stationId: checkin, code: '001023', clientId: CID, scannedAt });
+    expect(res.json).toMatchObject({ status: 'ok', rehearsal: true, scan: { id: CID, scannedAt }, passedCount: 1 });
+    expect(await passedCount(env, checkin)).toBe(0);
+    const promoted = await call(env, 'POST', `/api/events/${ev.id}/promote-rehearsal`, { cookie: owner.cookie });
+    expect(promoted.json).toEqual({ promoted: 1, skipped: 0 });
+    expect(await passedCount(env, checkin)).toBe(1);
+  });
+
   it('補送時發現別台已刷過，回傳重複', async () => {
     const { env, ev, checkin, scan } = await setup();
     await seedScan(env, { eventId: ev.id, stationId: checkin, empNo: '001023', byAccount: 'XMAS-02', scannedAt: Date.now() - 1000 });

@@ -198,7 +198,7 @@ const scanRoutes = new Hono<AppEnv>()
         byAccount: x.by_account,
         byHolder: x.by_holder,
       })),
-    }, at);
+    }, at, now);
 
     if (d.kind !== 'insert') {
       const passedCount = d.rehearsal ? (await countStmt(db, stationId, true).first<number>('n'))! : station.passed_count;

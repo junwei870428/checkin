@@ -26,11 +26,11 @@ export type ScanDecision =
   | { kind: 'dup'; rehearsal: boolean; employee: CheckinPerson; previous: PreviousScan }
   | { kind: 'insert'; rehearsal: boolean; employee: CheckinPerson };
 
-export function decideScan(s: ScanSnapshot, now: number): ScanDecision {
+export function decideScan(s: ScanSnapshot, now: number, receivedAt = now): ScanDecision {
   const phase = eventPhase(s.event, now);
   if (phase === 'ended') return { kind: 'reject', reason: 'ended', rehearsal: false };
-  if (phase === 'not_started') return { kind: 'reject', reason: 'not_started', rehearsal: false };
-  const rehearsal = phase === 'rehearsal';
+  if (phase === 'not_started' && receivedAt < s.event.startAt) return { kind: 'reject', reason: 'not_started', rehearsal: false };
+  const rehearsal = phase !== 'live';
 
   const emp = s.employee;
   if (!emp) return { kind: 'reject', reason: 'not_found', rehearsal };
