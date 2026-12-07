@@ -138,20 +138,24 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     return apiError(c, 401, 'unauthorized', message);
   };
   if (!p) return unauth();
+  let exp = p.exp;
   if (p.t === 'u') {
     const u = await c.env.DB.prepare('SELECT role, name, disabled, session_ver FROM users WHERE id = ?')
       .bind(p.id).first<{ role: 'admin' | 'organizer'; name: string; disabled: number; session_ver: number }>();
     if (!u || u.disabled || u.session_ver !== p.ver) return unauth();
+    if (p.exp - now < USER_SESSION_MS / 2) exp = now + USER_SESSION_MS;
     c.set('auth', { t: 'u', id: p.id, role: u.role, name: u.name });
   } else {
     const s = await c.env.DB.prepare(
       'SELECT s.event_id, s.account, s.holder, s.disabled, s.session_ver, e.end_at FROM staff_accounts s JOIN events e ON e.id = s.event_id WHERE s.id = ?',
     ).bind(p.id).first<{ event_id: string; account: string; holder: string; disabled: number; session_ver: number; end_at: number }>();
     if (!s || s.disabled || s.session_ver !== p.ver) return unauth();
-    if (s.end_at + STAFF_GRACE_MS <= now) return unauth('活動已結束，報到帳號已失效');
+    exp = s.end_at + STAFF_GRACE_MS;
+    if (exp <= now) return unauth('活動已結束，報到帳號已失效');
     c.set('auth', { t: 's', id: p.id, eventId: s.event_id, account: s.account, holder: s.holder });
   }
   await next();
+  if (exp !== p.exp && !c.res.headers.has('Set-Cookie')) await issueCookie(c, { ...p, exp });
 };
 
 export function requireUser(roles: Array<'admin' | 'organizer'> = ['admin', 'organizer']): MiddlewareHandler<AppEnv> {

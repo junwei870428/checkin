@@ -120,8 +120,8 @@ export function makeEnv(): Bindings {
   return { DB: new ShimD1() as unknown as D1Database, SESSION_SECRET: 'test-session-secret', PEPPER: 'test-pepper' };
 }
 
-export async function cookieFor(env: Bindings, p: { t: 'u' | 's'; id: string; ver?: number }): Promise<string> {
-  const token = await signSession(env.SESSION_SECRET, { t: p.t, id: p.id, ver: p.ver ?? 0, exp: Date.now() + 3600_000 });
+export async function cookieFor(env: Bindings, p: { t: 'u' | 's'; id: string; ver?: number; exp?: number }): Promise<string> {
+  const token = await signSession(env.SESSION_SECRET, { t: p.t, id: p.id, ver: p.ver ?? 0, exp: p.exp ?? Date.now() + 3600_000 });
   return `${COOKIE_NAME}=${token}`;
 }
 
