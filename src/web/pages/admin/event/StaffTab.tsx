@@ -6,7 +6,7 @@ import {
 } from '@mui/material';
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { eventPhase, type EventDetail } from '../../../../shared/event';
+import { eventPhase, STAFF_GRACE_HOURS, STAFF_GRACE_MS, type EventDetail } from '../../../../shared/event';
 import { HOLDER_MAX, parseHolder, STAFF_BATCH_MAX, type StaffAccount, type StaffAction, type StaffSecret } from '../../../../shared/events-admin';
 import { api, ApiError } from '../../../api';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
@@ -78,10 +78,11 @@ export default function StaffTab({ event }: EventTabProps) {
   });
 
   const now = Date.now();
+  const expired = now >= event.endAt + STAFF_GRACE_MS;
   return (
     <>
       <Alert severity="info" sx={{ mb: 2 }}>
-        報到人員帳號只能登入這場活動，{fmtDT(event.endAt)} 活動結束後會自動失效。連續輸錯 PIN 碼 5 次會鎖定 15 分鐘。
+        報到人員帳號只能登入這場活動。{fmtDT(event.endAt)} 活動結束後不能再刷新的紀錄，{STAFF_GRACE_HOURS} 小時內還可以登入上傳離線紀錄，之後帳號自動失效。連續輸錯 PIN 碼 5 次會鎖定 15 分鐘。
         PIN 碼只在產生或重設時顯示一次，請當場列印或抄下。每組帳號都要填使用人姓名，報表會記下每筆報到是誰刷的。
       </Alert>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2, alignItems: { sm: 'flex-start' } }}>
@@ -108,9 +109,10 @@ export default function StaffTab({ event }: EventTabProps) {
                     <TableCell sx={{ fontWeight: 600 }}>{s.account}</TableCell>
                     <TableCell>{s.holder || <Chip size="small" color="warning" variant="outlined" label="未填" />}</TableCell>
                     <TableCell>
-                      {ended ? <Chip size="small" label="已失效" />
+                      {expired ? <Chip size="small" label="已失效" />
                         : s.disabled ? <Chip size="small" variant="outlined" label="已停用" />
                         : locked ? <Chip size="small" color="warning" label={`鎖定至 ${fmtTime(s.lockUntil)}`} />
+                        : ended ? <Chip size="small" variant="outlined" label="只能上傳離線紀錄" />
                         : <Chip size="small" color="success" label="可使用" />}
                     </TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
@@ -194,7 +196,7 @@ function Slips({ items, event, print }: { items: StaffSecret[]; event: EventDeta
           <Box sx={{ fontSize: 13, mt: 0.5 }}>使用人：{s.holder || '（未填）'}</Box>
           <Box sx={{ fontSize: 13, mt: 0.5 }}>PIN 碼</Box>
           <Box sx={{ fontSize: 22, fontWeight: 700, letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>{s.pin}</Box>
-          <Box sx={{ fontSize: 12, mt: 0.75, opacity: 0.75 }}>有效至 {fmtDT(event.endAt)}</Box>
+          <Box sx={{ fontSize: 12, mt: 0.75, opacity: 0.75 }}>報到到 {fmtDT(event.endAt)} 為止，之後 {STAFF_GRACE_HOURS} 小時內還可以登入上傳離線紀錄</Box>
         </Box>
       ))}
     </Box>

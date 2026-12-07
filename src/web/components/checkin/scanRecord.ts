@@ -56,9 +56,10 @@ export function recordFromError(message: string, attempt: ScanAttempt): ScanReco
   return { ...attempt, id: newId(), at: Date.now(), status: 'error', title: message, detail: null, employee: null, rehearsal: false, scanId: null, voided: false };
 }
 
-export function phaseAfterScan(res: ScanResponse): EventPhase {
-  if (res.reason === 'not_started') return 'not_started';
-  return res.rehearsal ? 'rehearsal' : 'live';
+export function phaseAfterScan(res: ScanResponse, prev: EventPhase): EventPhase {
+  if (res.reason === 'not_started' || res.reason === 'ended') return res.reason;
+  if (res.rehearsal) return 'rehearsal';
+  return prev === 'ended' ? 'ended' : 'live';
 }
 
 const RECENT_LIMIT = 12;

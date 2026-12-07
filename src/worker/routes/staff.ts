@@ -41,7 +41,7 @@ async function loadStaffFor(
   return { ok: true, staff, event: r.event };
 }
 
-const ENDED_MESSAGE = '活動已結束，報到人員帳號已失效';
+const ENDED_MESSAGE = '活動已結束，不能再產生帳號或重設 PIN 碼';
 
 const ACTION_SQL: Record<StaffAction, string> = {
   disable: 'disabled = 1, session_ver = session_ver + 1',

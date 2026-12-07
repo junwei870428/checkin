@@ -11,6 +11,7 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import type { CheckinContext, CheckinStation, Device, ScanRequest, ScanResponse, VoidRequest, VoidResponse } from '../../../shared/checkin';
+import { STAFF_GRACE_HOURS } from '../../../shared/event';
 import { api, ApiError } from '../../api';
 import { useAuth } from '../../auth';
 import { CameraPanel } from '../../components/checkin/CameraPanel';
@@ -130,10 +131,8 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
   const { event } = off;
   useEffect(() => {
     if (event !== ctx.event) syncContext();
-    const delay = event.startAt + 1000 - Date.now();
-    if (delay <= 0 || delay > DAY_MS) return;
-    const t = setTimeout(syncContext, delay);
-    return () => clearTimeout(t);
+    const timers = [event.startAt, event.endAt].map(t => t + 1000 - Date.now()).filter(d => d > 0 && d <= DAY_MS).map(d => setTimeout(syncContext, d));
+    return () => timers.forEach(clearTimeout);
   }, [event, ctx.event, syncContext]);
 
   const handleCode = useCallback(async (raw: string, manual = false) => {
@@ -148,7 +147,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         const body: ScanRequest = { stationId: station.id, code, manual, device: DEVICE, clientId };
         const res = await api.post<ScanResponse>(`${session.apiBase}/scan`, body, { timeoutMs: SCAN_TIMEOUT_MS });
         setCount(res.passedCount);
-        setPhase(phaseAfterScan(res));
+        setPhase(p => phaseAfterScan(res, p));
         if (res.employee && res.status !== 'error') off.notePassed(station.id, res.employee.empNo, res.rehearsal);
         record = recordFromResponse(res, attempt, station, ctx.stations);
       } catch (e) {
@@ -290,7 +289,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         danger
         body={session.backTo
           ? `這台裝置還有 ${off.queue.length} 筆離線紀錄沒有上傳。離開後紀錄會留在這台裝置，之後用同一個帳號回到這個活動的掃描畫面、恢復連線後會繼續上傳。`
-          : `這台手機還有 ${off.queue.length} 筆離線紀錄沒有上傳。登出後紀錄會留在這台手機，用同一個帳號重新登入、恢復連線後會繼續上傳。`}
+          : `這台手機還有 ${off.queue.length} 筆離線紀錄沒有上傳。登出後紀錄會留在這台手機，用同一個帳號重新登入、恢復連線後會繼續上傳。活動結束後 ${STAFF_GRACE_HOURS} 小時內還可以登入上傳，超過就只能請活動承辦人補登。`}
         onClose={() => setLeaveAsk(false)}
         onConfirm={leave}
       />

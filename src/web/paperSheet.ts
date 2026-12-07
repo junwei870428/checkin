@@ -55,7 +55,7 @@ export function buildPaperSheet(wb: Workbook, ev: PaperSheetEvent, r: EventRoste
   };
   line(1, `${ev.name}　紙本簽到表`, 16, { bold: true, height: 30 });
   line(2, `活動時間 ${fmtDT(ev.startAt)} – ${fmtDT(ev.endAt)}　｜　應到 ${r.people.length} 人　｜　列印於 ${fmtDT(now)}`, 10, { color: 'FF595959', height: 18 });
-  line(3, '網路或手機無法使用時改用本表：在該關卡欄位打勾並寫上時間。恢復連線後，請在報到頁用「手動」逐筆補登。已打 ✓ 的是列印前已完成的紀錄。', 9, { color: 'FF7F7F7F', height: 28 });
+  line(3, '網路或手機無法使用時改用本表：在該關卡欄位打勾並寫上時間。恢復連線後，請在報到頁用「手動」逐筆補登；活動結束後報到人員不能補登，請把本表交給活動承辦人從後台補登。已打 ✓ 的是列印前已完成的紀錄。', 9, { color: 'FF7F7F7F', height: 40 });
   ws.getRow(4).height = 6;
 
   const head = ws.getRow(HEADER_ROW);

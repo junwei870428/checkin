@@ -1,5 +1,6 @@
 export const RETAIN_MS = 10 * 86_400_000;
-export const STAFF_GRACE_MS = 2 * 3600_000;
+export const STAFF_GRACE_HOURS = 2;
+export const STAFF_GRACE_MS = STAFF_GRACE_HOURS * 3600_000;
 
 export type Scope =
   | { type: 'all' }

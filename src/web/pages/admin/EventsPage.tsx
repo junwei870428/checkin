@@ -4,7 +4,7 @@ import {
 } from '@mui/material';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { eventPhase } from '../../../shared/event';
+import { eventPhase, STAFF_GRACE_HOURS } from '../../../shared/event';
 import { CODE_RE, NAME_MAX, START_HINT, type CreateEventBody, type EventListItem } from '../../../shared/events-admin';
 import { api, ApiError } from '../../api';
 import { EventStatusChip } from '../../components/EventStatusChip';
@@ -138,7 +138,7 @@ function CreateEventDialog({ open, onClose }: { open: boolean; onClose: () => vo
                 slotProps={{ inputLabel: { shrink: true } }} />
               <TextField label="結束時間" type="datetime-local" fullWidth value={f.end} onChange={e => setF({ ...f, end: e.target.value })}
                 error={!!f.end && !!f.start && endAt <= startAt}
-                helperText="時間一到，報到會關閉，報到人員帳號也會失效"
+                helperText={`時間一到，報到會關閉；報到人員帳號再過 ${STAFF_GRACE_HOURS} 小時失效，這段時間只能上傳離線紀錄`}
                 slotProps={{ inputLabel: { shrink: true } }} />
             </Stack>
             <Alert severity="info">建立後預設有「入場報到」和「領取禮品」兩個關卡，參加範圍為全公司，可以在活動設定裡修改。</Alert>

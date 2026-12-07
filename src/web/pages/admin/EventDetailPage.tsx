@@ -4,7 +4,7 @@ import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import { Alert, Button, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { eventPhase, type EventDetail } from '../../../shared/event';
+import { eventPhase, STAFF_GRACE_MS, type EventDetail } from '../../../shared/event';
 import { api, ApiError } from '../../api';
 import { rehearsalWarning } from '../../components/checkin/PhaseAlert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -104,7 +104,7 @@ export default function EventDetailPage() {
       )}
       {ended && (
         <Alert severity="warning" sx={{ mt: 2 }}>
-          活動已結束，報到人員帳號已失效。資料將於 {fmtDate(event.deleteAt)} 自動刪除，需要的話請先匯出報表。
+          活動已結束，報到人員不能再刷新的紀錄，{fmtDT(event.endAt + STAFF_GRACE_MS)} 前還可以登入上傳離線紀錄。資料將於 {fmtDate(event.deleteAt)} 自動刪除，需要的話請先匯出報表。
         </Alert>
       )}
       {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}

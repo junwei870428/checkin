@@ -1,7 +1,7 @@
 import { Button, Paper, Stack, Typography } from '@mui/material';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { eventPhase, type EventDetail } from '../../../../../shared/event';
+import { eventPhase, STAFF_GRACE_HOURS, type EventDetail } from '../../../../../shared/event';
 import type { PromoteResult } from '../../../../../shared/events-admin';
 import { api, ApiError } from '../../../../api';
 import { ConfirmDialog } from '../../../../components/ConfirmDialog';
@@ -67,7 +67,7 @@ export function AdvancedActions({ event, onClosed, reload }: {
     <Paper variant="outlined" sx={{ p: 3, borderColor: 'error.main' }}>
       <Typography color="error" sx={{ fontWeight: 700, mb: 2 }}>進階操作</Typography>
       <Stack spacing={2}>
-        {!ended && row('close', '立即結束活動', '關閉報到，所有報到人員帳號立即失效。')}
+        {!ended && row('close', '立即結束活動', `關閉報到，報到人員不能再刷新的紀錄，${STAFF_GRACE_HOURS} 小時內還可以上傳離線紀錄。`)}
         {!ended && event.rehearsalScans > 0 && row(
           'promote',
           '演練紀錄轉為正式',
@@ -81,7 +81,7 @@ export function AdvancedActions({ event, onClosed, reload }: {
       </Stack>
 
       <ConfirmDialog open={confirm === 'close'} title="立即結束活動？" danger confirmText="結束活動"
-        body="報到和領取會馬上關閉，所有報到人員都會被登出，開始與結束時間之後不能再修改。資料會保留 10 天後自動刪除。"
+        body={`報到和領取會馬上關閉，報到人員不能再刷新的紀錄，${STAFF_GRACE_HOURS} 小時內還可以登入上傳離線紀錄。開始與結束時間之後不能再修改。資料會保留 10 天後自動刪除。`}
         onClose={() => setConfirm(null)} onConfirm={() => void run(actions.close)} />
       <ConfirmDialog open={confirm === 'promote'} title="演練紀錄轉為正式？" confirmText="轉為正式"
         body={`目前有 ${event.rehearsalScans} 筆還沒撤銷的演練紀錄。轉換後會變成正式報到紀錄，計入人數、報表與匯出，無法復原。同一關卡同一人已經有正式紀錄的不會轉換，會保留為演練紀錄。`}
