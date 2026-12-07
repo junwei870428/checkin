@@ -355,7 +355,10 @@ export const eventRoutes = new Hono<AppEnv>()
     if (phase !== 'not_started' && phase !== 'rehearsal') {
       return bad(c, phase === 'ended' ? '活動已結束，不能提早開放報到' : '活動已經開始，不需要提早開放報到');
     }
-    await c.env.DB.prepare('UPDATE events SET start_at = ?, rehearsal = 0, version = version + 1 WHERE id = ?').bind(now, r.event.id).run();
+    const res = await c.env.DB.prepare(
+      'UPDATE events SET start_at = ?, rehearsal = 0, version = version + 1 WHERE id = ? AND start_at > ? AND end_at > ?',
+    ).bind(now, r.event.id, now, now).run();
+    if (!res.meta.changes) return stale(c);
     await audit(c, 'event_open_now', eventLabel(r.event));
     return c.json({ startAt: now });
   })
@@ -365,7 +368,7 @@ export const eventRoutes = new Hono<AppEnv>()
     if (!r.ok) return r.response;
     const now = Date.now();
     if (eventPhase(r.event, now) === 'ended') return bad(c, '活動已經結束');
-    await c.env.DB.prepare('UPDATE events SET end_at = ?, start_at = MIN(start_at, ?) WHERE id = ?').bind(now, now, r.event.id).run();
+    await c.env.DB.prepare('UPDATE events SET end_at = ?, start_at = MIN(start_at, ?), version = version + 1 WHERE id = ?').bind(now, now, r.event.id).run();
     await audit(c, 'event_close', eventLabel(r.event));
     return c.json({ endAt: now });
   })

@@ -470,6 +470,27 @@ describe('POST /api/events/:id/open-now', () => {
     }
     expect(await auditLogs(s)).toEqual([]);
   });
+
+  it('檢查之後、寫入之前活動被別人結束時回 409，開始時間不會晚於結束時間', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt: Date.now() + DAY, endAt: Date.now() + DAY + HOUR });
+    const prepare = s.env.DB.prepare.bind(s.env.DB);
+    let raced = false;
+    s.env.DB.prepare = ((sql: string) => {
+      if (!raced && sql.startsWith('UPDATE events SET start_at')) {
+        raced = true;
+        void prepare('UPDATE events SET start_at = ?, end_at = ? WHERE id = ?').bind(Date.now() - 2, Date.now() - 1, ev.id).run();
+      }
+      return prepare(sql);
+    }) as typeof s.env.DB.prepare;
+    const res = await call(s.env, 'POST', `/api/events/${ev.id}/open-now`, { cookie: s.owner.cookie });
+    s.env.DB.prepare = prepare;
+    expect(raced).toBe(true);
+    expect(res.status).toBe(409);
+    const d = await detail(s, ev.id);
+    expect(d.startAt).toBeLessThan(d.endAt);
+    expect(await auditLogs(s)).toEqual([]);
+  });
 });
 
 describe('POST /api/events/:id/close', () => {
@@ -488,6 +509,19 @@ describe('POST /api/events/:id/close', () => {
     const me = await call(s.env, 'GET', '/api/me', { cookie: staff.cookie });
     expect(me.status).toBe(401);
     expect(me.json.error.message).toBe('活動已結束，報到帳號已失效');
+  });
+
+  it('立即結束會遞增版本，結束前開著的設定分頁存不回去', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id });
+    const body = await putBody(s, ev.id, { name: '舊分頁的名稱' });
+    expect((await call(s.env, 'POST', `/api/events/${ev.id}/close`, { cookie: s.owner.cookie })).status).toBe(200);
+    const closed = await detail(s, ev.id);
+    expect(closed.version).toBe(body.version + 1);
+    const res = await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body });
+    expect(res.status).toBe(409);
+    expect(res.json.error.code).toBe('stale');
+    expect(await detail(s, ev.id)).toEqual(closed);
   });
 
   it('尚未開始就結束時，開始時間不會晚於結束時間', async () => {
