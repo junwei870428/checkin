@@ -1,8 +1,8 @@
-import { Hono, type Context } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import type { CheckinContext, CheckinPerson, Device, PassedSnapshot, ScanResponse, VoidResponse } from '../../shared/checkin';
 import { eventPhase, type StationKind } from '../../shared/event';
-import { EVENT_COLUMNS, toEventRecord, type EventRow } from '../access';
-import { requireAuth, requireStaff } from '../auth';
+import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRow } from '../access';
+import { requireAuth } from '../auth';
 import { recalcStatements } from '../counts';
 import { newId } from '../crypto';
 import { apiError, type AppEnv } from '../env';
@@ -16,14 +16,23 @@ const MAX_BEHIND_MS = 86_400_000;
 
 const first = <T>(r: D1Result) => r.results[0] as T | undefined;
 
-function staffOf(c: Context<AppEnv>) {
+const staffScanner: MiddlewareHandler<AppEnv> = async (c, next) => {
   const a = c.get('auth');
-  if (a.t !== 's') throw new Error('報到 API 缺少 requireStaff');
-  return a;
-}
+  if (a.t !== 's') return apiError(c, 403, 'forbidden', '沒有權限');
+  c.set('scanner', { eventId: a.eventId, account: a.account, holder: a.holder });
+  await next();
+};
+
+const userScanner: MiddlewareHandler<AppEnv, '/events/:id/checkin/*'> = async (c, next) => {
+  const a = c.get('auth');
+  if (a.t !== 'u') return apiError(c, 403, 'forbidden', '沒有權限');
+  const r = await loadEventFor(c, c.req.param('id'));
+  if (!r.ok) return r.response;
+  c.set('scanner', { eventId: r.event.id, account: a.username, holder: a.name });
+  await next();
+};
 
 const eventStmt = (db: D1Database, eventId: string) => db.prepare(`SELECT ${EVENT_COLUMNS} FROM events WHERE id = ?`).bind(eventId);
-const accountStmt = (db: D1Database, staffId: string) => db.prepare('SELECT account, holder FROM staff_accounts WHERE id = ?').bind(staffId);
 
 function countStmt(db: D1Database, stationId: string, rehearsal: boolean) {
   return rehearsal
@@ -68,9 +77,9 @@ function toResponse(d: Exclude<ScanDecision, { kind: 'insert' }>, passedCount: n
     : { ...base, status: 'error', reason: d.reason, employee: null, previous: null };
 }
 
-export const checkinRoutes = new Hono<AppEnv>()
-  .get('/checkin/context', requireAuth, requireStaff, async c => {
-    const a = staffOf(c);
+const scanRoutes = new Hono<AppEnv>()
+  .get('/context', async c => {
+    const a = c.get('scanner');
     const db = c.env.DB;
     const [evRes, stRes] = await db.batch([
       eventStmt(db, a.eventId),
@@ -101,8 +110,8 @@ export const checkinRoutes = new Hono<AppEnv>()
     };
     return c.json(body);
   })
-  .get('/checkin/people', requireAuth, requireStaff, async c => {
-    const a = staffOf(c);
+  .get('/people', async c => {
+    const a = c.get('scanner');
     const db = c.env.DB;
     const ev = toEventRecord((await eventStmt(db, a.eventId).first<EventRow>())!);
     const s = scopeSql(ev.scope, ev.id);
@@ -111,8 +120,8 @@ export const checkinRoutes = new Hono<AppEnv>()
     ).bind(...s.binds).all<CheckinPerson>();
     return c.json(results);
   })
-  .get('/checkin/passed', requireAuth, requireStaff, async c => {
-    const a = staffOf(c);
+  .get('/passed', async c => {
+    const a = c.get('scanner');
     const db = c.env.DB;
     const after = Math.max(0, Math.floor(Number(c.req.query('after') ?? 0)) || 0);
     const [evRes, stRes] = await db.batch([
@@ -139,8 +148,8 @@ export const checkinRoutes = new Hono<AppEnv>()
     };
     return c.json(body);
   })
-  .post('/checkin/scan', requireAuth, requireStaff, async c => {
-    const a = staffOf(c);
+  .post('/scan', async c => {
+    const a = c.get('scanner');
     const now = Date.now();
     const p = parseScan(await c.req.json().catch(() => null), c.req.header('user-agent'), now);
     if (!p.ok) return apiError(c, 400, 'bad_request', p.message);
@@ -148,9 +157,8 @@ export const checkinRoutes = new Hono<AppEnv>()
     const at = p.value.scannedAt ?? now;
     const db = c.env.DB;
 
-    const [evRes, accRes, stRes, empRes, memRes, scansRes, mineRes] = await db.batch([
+    const [evRes, stRes, empRes, memRes, scansRes, mineRes] = await db.batch([
       eventStmt(db, a.eventId),
-      accountStmt(db, a.id),
       db.prepare('SELECT kind, require_checkin, passed_count FROM stations WHERE id = ? AND event_id = ?').bind(stationId, a.eventId),
       db.prepare('SELECT emp_no, name, dept, plant, active FROM employees WHERE emp_no = ?').bind(code),
       db.prepare('SELECT 1 FROM event_members WHERE event_id = ? AND emp_no = ?').bind(a.eventId, code),
@@ -198,7 +206,7 @@ export const checkinRoutes = new Hono<AppEnv>()
     }
 
     const id = clientId ?? newId();
-    const { account, holder } = first<{ account: string; holder: string }>(accRes)!;
+    const { account, holder } = a;
     const rehearsal = d.rehearsal ? 1 : 0;
     const [ins, activeRes, countRes] = await db.batch([
       db.prepare(
@@ -221,16 +229,15 @@ export const checkinRoutes = new Hono<AppEnv>()
     };
     return c.json(body);
   })
-  .post('/checkin/void', requireAuth, requireStaff, async c => {
-    const a = staffOf(c);
+  .post('/void', async c => {
+    const a = c.get('scanner');
     const b: unknown = await c.req.json().catch(() => null);
     const scanId = typeof b === 'object' && b !== null ? (b as Record<string, unknown>).scanId : undefined;
     if (typeof scanId !== 'string' || !scanId) return apiError(c, 400, 'bad_request', '請指定要撤銷的紀錄');
     const db = c.env.DB;
-    const [scanRes, evRes, accRes] = await db.batch([
+    const [scanRes, evRes] = await db.batch([
       db.prepare('SELECT station_id, rehearsal, voided_at FROM scans WHERE id = ? AND event_id = ?').bind(scanId, a.eventId),
       eventStmt(db, a.eventId),
-      accountStmt(db, a.id),
     ]);
     const scan = first<{ station_id: string; rehearsal: number; voided_at: number | null }>(scanRes);
     if (!scan) return apiError(c, 404, 'not_found', '找不到這筆紀錄');
@@ -239,7 +246,7 @@ export const checkinRoutes = new Hono<AppEnv>()
     const rehearsal = scan.rehearsal === 1;
     const results = await db.batch([
       db.prepare('UPDATE scans SET voided_at = ?, voided_by = ? WHERE id = ? AND voided_at IS NULL')
-        .bind(Date.now(), first<{ account: string }>(accRes)!.account, scanId),
+        .bind(Date.now(), a.account, scanId),
       ...(rehearsal ? [] : recalcStatements(db, ev.id, ev.scope)),
       countStmt(db, scan.station_id, rehearsal),
     ]);
@@ -247,3 +254,9 @@ export const checkinRoutes = new Hono<AppEnv>()
     const body: VoidResponse = { passedCount: first<{ n: number }>(results[results.length - 1])!.n };
     return c.json(body);
   });
+
+export const checkinRoutes = new Hono<AppEnv>()
+  .use('/checkin/*', requireAuth, staffScanner)
+  .route('/checkin', scanRoutes)
+  .use('/events/:id/checkin/*', requireAuth, userScanner)
+  .route('/events/:id/checkin', scanRoutes);

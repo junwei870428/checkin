@@ -1,28 +1,30 @@
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import HowToRegIcon from '@mui/icons-material/HowToReg';
 import LogoutIcon from '@mui/icons-material/Logout';
 import RedeemIcon from '@mui/icons-material/Redeem';
 import { Alert, Box, Button, CardActionArea, Container, Paper, Stack, Typography } from '@mui/material';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth';
 import { loadCheckinContext, useLoad } from '../../components/checkin/data';
 import { primeAudio } from '../../components/checkin/feedback';
 import { PhaseAlert } from '../../components/checkin/PhaseAlert';
+import { useCheckinSession } from '../../components/checkin/session';
 import { Loading } from '../../components/Loading';
 
 export default function StationsPage() {
-  const { me, logout } = useAuth();
+  const session = useCheckinSession();
+  const { logout } = useAuth();
   const navigate = useNavigate();
-  const { state, retry } = useLoad(loadCheckinContext);
-  if (me?.type !== 'staff') return null;
+  const { state, retry } = useLoad(() => loadCheckinContext(session));
 
   const pick = (stationId: string) => {
     primeAudio();
-    navigate(`/checkin?station=${encodeURIComponent(stationId)}`);
+    navigate(`${session.scanPath}?station=${encodeURIComponent(stationId)}`);
   };
 
   return (
     <Container maxWidth="sm" sx={{ py: 4 }}>
-      <Typography variant="body2" color="text.secondary">{me.event.name}｜{me.account}</Typography>
+      <Typography variant="body2" color="text.secondary">{state.status === 'ready' && `${state.data.event.name}｜`}{session.label}</Typography>
       <Typography variant="h5" sx={{ fontWeight: 700, mt: 0.5, mb: 3 }}>選擇你負責的關卡</Typography>
       {state.status === 'loading' && <Loading />}
       {state.status === 'error' && (
@@ -54,7 +56,9 @@ export default function StationsPage() {
           </Stack>
         </>
       )}
-      <Button sx={{ mt: 3 }} color="inherit" startIcon={<LogoutIcon />} onClick={() => logout()}>登出</Button>
+      {session.backTo
+        ? <Button sx={{ mt: 3 }} color="inherit" startIcon={<ArrowBackIcon />} component={Link} to={session.backTo}>回後台</Button>
+        : <Button sx={{ mt: 3 }} color="inherit" startIcon={<LogoutIcon />} onClick={() => logout()}>登出</Button>}
     </Container>
   );
 }

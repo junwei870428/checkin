@@ -16,7 +16,7 @@ afterEach(() => {
 
 async function setup(o: { startAt?: number; endAt?: number; rehearsal?: boolean; scope?: Scope; members?: string[] } = {}) {
   const env = makeEnv();
-  const owner = await seedUser(env);
+  const owner = await seedUser(env, { username: 'amy', name: '林承辦' });
   const ev = await seedEvent(env, { ownerId: owner.id, name: '聖誕晚會', code: 'XMAS', ...o });
   await seedEmployees(env, [WANG, LEE, { empNo: '003001', name: '陳停用', active: false }]);
   const staff = await seedStaff(env, { eventId: ev.id, account: 'XMAS-01', holder: '王小明' });
@@ -423,5 +423,70 @@ describe('GET /api/checkin/passed', () => {
     await seedScan(env, { eventId: ev.id, stationId: checkin, empNo: '001023', rehearsal: true });
     const res = await call<PassedSnapshot>(env, 'GET', '/api/checkin/passed', { cookie: staff.cookie });
     expect(res.json).toMatchObject({ rehearsal: true, items: [[checkin, '001023']] });
+  });
+});
+
+describe('後台帳號直接掃描：/api/events/:id/checkin', () => {
+  const base = (eventId: string) => `/api/events/${eventId}/checkin`;
+  const requests = (stationId: string) => [
+    ['GET', 'context', undefined],
+    ['GET', 'people', undefined],
+    ['GET', 'passed', undefined],
+    ['POST', 'scan', { stationId, code: '001023' }],
+    ['POST', 'void', { scanId: 'x' }],
+  ] as const;
+
+  it('承辦人掃描自己的活動：紀錄的掃描人是後台帳號與姓名，撤銷人是後台帳號', async () => {
+    const { env, ev, owner, checkin, gift } = await setup();
+    const ctx = await call<CheckinContext>(env, 'GET', `${base(ev.id)}/context`, { cookie: owner.cookie });
+    expect(ctx.status).toBe(200);
+    expect(ctx.json).toMatchObject({ event: { id: ev.id, name: '聖誕晚會' }, phase: 'live', stations: [{ id: checkin }, { id: gift }], scopeTotal: 2 });
+
+    const res = await call<ScanResponse>(env, 'POST', `${base(ev.id)}/scan`, { body: { stationId: checkin, code: '001023' }, cookie: owner.cookie });
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ status: 'ok', employee: WANG, scan: { byAccount: 'amy', byHolder: '林承辦' }, passedCount: 1 });
+    expect((await scanRows(env))[0]).toMatchObject({ event_id: ev.id, station_id: checkin, emp_no: '001023', by_account: 'amy', by_holder: '林承辦' });
+
+    const voided = await call(env, 'POST', `${base(ev.id)}/void`, { body: { scanId: res.json.scan!.id }, cookie: owner.cookie });
+    expect(voided.status).toBe(200);
+    expect(voided.json).toEqual({ passedCount: 0 });
+    expect((await scanRows(env))[0]).toMatchObject({ voided_at: expect.any(Number), voided_by: 'amy' });
+  });
+
+  it('名單與已通過清單回傳該活動的資料', async () => {
+    const { env, ev, owner, checkin } = await setup();
+    await seedScan(env, { eventId: ev.id, stationId: checkin, empNo: '001023' });
+    expect((await call<CheckinPerson[]>(env, 'GET', `${base(ev.id)}/people`, { cookie: owner.cookie })).json).toEqual([WANG, LEE]);
+    expect((await call<PassedSnapshot>(env, 'GET', `${base(ev.id)}/passed`, { cookie: owner.cookie })).json.items).toEqual([[checkin, '001023']]);
+  });
+
+  it('管理員可以掃描別人的活動', async () => {
+    const { env, ev, checkin } = await setup();
+    const admin = await seedUser(env, { username: 'root', name: '系統管理員', role: 'admin' });
+    const res = await call<ScanResponse>(env, 'POST', `${base(ev.id)}/scan`, { body: { stationId: checkin, code: '001023' }, cookie: admin.cookie });
+    expect(res.json).toMatchObject({ status: 'ok', scan: { byAccount: 'root', byHolder: '系統管理員' } });
+    expect((await scanRows(env))[0]).toMatchObject({ by_account: 'root', by_holder: '系統管理員' });
+  });
+
+  it('別人的活動或不存在的活動回 404，不寫入', async () => {
+    const { env, ev, owner, checkin } = await setup();
+    const stranger = await seedUser(env, { username: 'bob' });
+    for (const [eventId, cookie] of [[ev.id, stranger.cookie], ['no-such-event', owner.cookie]]) {
+      for (const [method, path, body] of requests(checkin)) {
+        const res = await call(env, method, `${base(eventId)}/${path}`, { body, cookie });
+        expect(res.status, path).toBe(404);
+        expect(res.json).toEqual({ error: { code: 'not_found', message: '找不到這個活動' } });
+      }
+    }
+    expect(await scanRows(env)).toHaveLength(0);
+  });
+
+  it('未登入回 401，報到人員帳號回 403', async () => {
+    const { env, ev, checkin, staff } = await setup();
+    for (const [method, path, body] of requests(checkin)) {
+      expect((await call(env, method, `${base(ev.id)}/${path}`, { body })).status, path).toBe(401);
+      expect((await call(env, method, `${base(ev.id)}/${path}`, { body, cookie: staff.cookie })).status, path).toBe(403);
+    }
+    expect(await scanRows(env)).toHaveLength(0);
   });
 });

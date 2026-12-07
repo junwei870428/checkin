@@ -23,10 +23,7 @@ function cachedStaff(): Me | null {
 }
 function clearOfflineCache() {
   try {
-    const m = cachedStaff();
-    localStorage.removeItem(ME_KEY);
-    localStorage.removeItem('ck.off.ctx');
-    if (m) for (const k of ['people', 'passed']) localStorage.removeItem(`ck.off.${m.id}.${k}`);
+    for (const k of Object.keys(localStorage)) if (k.startsWith('ck.off.') && !k.endsWith('.queue')) localStorage.removeItem(k);
   } catch {
   }
 }

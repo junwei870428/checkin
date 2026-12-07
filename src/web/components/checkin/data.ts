@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { CheckinContext, CheckinPerson } from '../../../shared/checkin';
 import { api, ApiError } from '../../api';
+import type { CheckinSession } from './session';
 
-const CTX_KEY = 'ck.off.ctx';
-const peopleKey = (staffId: string) => `ck.off.${staffId}.people`;
+const ctxKey = (cacheKey: string) => `ck.off.${cacheKey}.ctx`;
+const peopleKey = (cacheKey: string) => `ck.off.${cacheKey}.people`;
 function stored<T>(key: string): T | null {
   try {
     const v = localStorage.getItem(key);
@@ -48,25 +49,26 @@ export function useLoad<T>(load: () => Promise<T>) {
   return { state, retry };
 }
 
-export function updateCachedCount(stationId: string, passedCount: number) {
-  const c = stored<CheckinContext>(CTX_KEY);
+export function updateCachedCount(cacheKey: string, stationId: string, passedCount: number) {
+  const c = stored<CheckinContext>(ctxKey(cacheKey));
   const s = c?.stations.find(x => x.id === stationId);
   if (!c || !s) return;
   s.passedCount = passedCount;
-  store(CTX_KEY, c);
+  store(ctxKey(cacheKey), c);
 }
 
-export const loadCheckinContext = () =>
-  api.get<CheckinContext>('/checkin/context').then(c => { store(CTX_KEY, c); return c; }, offlineFallback<CheckinContext>(CTX_KEY));
+export const loadCheckinContext = ({ apiBase, cacheKey }: CheckinSession) =>
+  api.get<CheckinContext>(`${apiBase}/context`)
+    .then(c => { store(ctxKey(cacheKey), c); return c; }, offlineFallback<CheckinContext>(ctxKey(cacheKey)));
 
 const peopleCache = new Map<string, Promise<CheckinPerson[]>>();
 
-export function loadPeople(staffId: string): Promise<CheckinPerson[]> {
-  const cached = peopleCache.get(staffId);
+export function loadPeople({ apiBase, cacheKey }: CheckinSession): Promise<CheckinPerson[]> {
+  const cached = peopleCache.get(cacheKey);
   if (cached) return cached;
-  const p = api.get<CheckinPerson[]>('/checkin/people')
-    .then(list => { store(peopleKey(staffId), list); return list; }, offlineFallback<CheckinPerson[]>(peopleKey(staffId)));
-  peopleCache.set(staffId, p);
-  p.catch(() => { if (peopleCache.get(staffId) === p) peopleCache.delete(staffId); });
+  const p = api.get<CheckinPerson[]>(`${apiBase}/people`)
+    .then(list => { store(peopleKey(cacheKey), list); return list; }, offlineFallback<CheckinPerson[]>(peopleKey(cacheKey)));
+  peopleCache.set(cacheKey, p);
+  p.catch(() => { if (peopleCache.get(cacheKey) === p) peopleCache.delete(cacheKey); });
   return p;
 }

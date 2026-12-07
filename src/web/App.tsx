@@ -1,7 +1,8 @@
 import { CssBaseline, ThemeProvider, useMediaQuery } from '@mui/material';
 import { lazy, Suspense, useMemo, type ReactNode } from 'react';
-import { Navigate, Outlet, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
+import { CheckinSessionRoute } from './components/checkin/session';
 import { Loading } from './components/Loading';
 import { NotifyProvider } from './components/notify';
 import AdminLayout from './pages/admin/AdminLayout';
@@ -66,7 +67,11 @@ function AppRoutes() {
           <Route path="audit" element={<AdminOnly><AuditPage /></AdminOnly>} />
           <Route path="*" element={<Navigate to="/admin/events" replace />} />
         </Route>
-        <Route path="/checkin" element={<Guard type="staff"><Outlet /></Guard>}>
+        <Route path="/admin/events/:id/checkin" element={<Guard type="user"><CheckinSessionRoute /></Guard>}>
+          <Route index element={<ScanPage />} />
+          <Route path="stations" element={<StationsPage />} />
+        </Route>
+        <Route path="/checkin" element={<Guard type="staff"><CheckinSessionRoute /></Guard>}>
           <Route index element={<ScanPage />} />
           <Route path="stations" element={<StationsPage />} />
           <Route path="*" element={<Navigate to="/checkin/stations" replace />} />

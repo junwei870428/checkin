@@ -1,4 +1,5 @@
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import { Alert, Button, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -48,15 +49,27 @@ export default function EventDetailPage() {
   if (!event) return error ? <>{back}<Alert severity="error">{error}</Alert></> : <Loading />;
 
   const tab = TABS.find(t => t.value === params.get('tab')) ?? TABS[0];
+  const ended = eventPhase(event, Date.now()) === 'ended';
   return (
     <>
       {back}
       <Stack direction="row" spacing={1.5} sx={{ mb: 1, alignItems: 'center', flexWrap: 'wrap' }}>
         <Typography variant="h5" sx={{ fontWeight: 700 }}>{event.name}</Typography>
         <EventStatusChip event={event} />
+        {!ended && (
+          <Button
+            component={Link}
+            to={`/admin/events/${encodeURIComponent(event.id)}/checkin/stations`}
+            variant="outlined"
+            size="small"
+            startIcon={<QrCodeScannerIcon />}
+          >
+            掃描報到
+          </Button>
+        )}
       </Stack>
       <Typography variant="body2" color="text.secondary">{fmtDT(event.startAt)} 到 {fmtDT(event.endAt)}</Typography>
-      {eventPhase(event, Date.now()) === 'ended' && (
+      {ended && (
         <Alert severity="warning" sx={{ mt: 2 }}>
           活動已結束，報到人員帳號已失效。資料將於 {fmtDate(event.deleteAt)} 自動刪除，需要的話請先匯出報表。
         </Alert>

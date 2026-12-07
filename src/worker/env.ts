@@ -8,12 +8,18 @@ export interface Bindings {
 }
 
 export type AuthInfo =
-  | { t: 'u'; id: string; role: 'admin' | 'organizer' }
-  | { t: 's'; id: string; eventId: string };
+  | { t: 'u'; id: string; role: 'admin' | 'organizer'; username: string; name: string }
+  | { t: 's'; id: string; eventId: string; account: string; holder: string };
+
+export interface Scanner {
+  eventId: string;
+  account: string;
+  holder: string;
+}
 
 export interface AppEnv {
   Bindings: Bindings;
-  Variables: { auth: AuthInfo };
+  Variables: { auth: AuthInfo; scanner: Scanner };
 }
 
 export function apiError(c: Context, status: ContentfulStatusCode, code: string, message: string) {
