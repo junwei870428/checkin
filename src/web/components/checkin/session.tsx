@@ -25,7 +25,7 @@ export function CheckinSessionRoute() {
     return {
       apiBase: `/events/${encodeURIComponent(id)}/checkin`,
       cacheKey: `u.${me.id}.${id}`,
-      label: me.username,
+      label: me.name,
       stationsPath: `${page}/checkin/stations`,
       scanPath: `${page}/checkin`,
       backTo: page,

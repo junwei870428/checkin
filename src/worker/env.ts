@@ -8,7 +8,7 @@ export interface Bindings {
 }
 
 export type AuthInfo =
-  | { t: 'u'; id: string; role: 'admin' | 'organizer'; username: string; name: string }
+  | { t: 'u'; id: string; role: 'admin' | 'organizer'; name: string }
   | { t: 's'; id: string; eventId: string; account: string; holder: string };
 
 export interface Scanner {

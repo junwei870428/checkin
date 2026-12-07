@@ -444,13 +444,13 @@ describe('後台帳號直接掃描：/api/events/:id/checkin', () => {
 
     const res = await call<ScanResponse>(env, 'POST', `${base(ev.id)}/scan`, { body: { stationId: checkin, code: '001023' }, cookie: owner.cookie });
     expect(res.status).toBe(200);
-    expect(res.json).toMatchObject({ status: 'ok', employee: WANG, scan: { byAccount: 'amy', byHolder: '林承辦' }, passedCount: 1 });
-    expect((await scanRows(env))[0]).toMatchObject({ event_id: ev.id, station_id: checkin, emp_no: '001023', by_account: 'amy', by_holder: '林承辦' });
+    expect(res.json).toMatchObject({ status: 'ok', employee: WANG, scan: { byAccount: '林承辦', byHolder: '' }, passedCount: 1 });
+    expect((await scanRows(env))[0]).toMatchObject({ event_id: ev.id, station_id: checkin, emp_no: '001023', by_account: '林承辦', by_holder: '' });
 
     const voided = await call(env, 'POST', `${base(ev.id)}/void`, { body: { scanId: res.json.scan!.id }, cookie: owner.cookie });
     expect(voided.status).toBe(200);
     expect(voided.json).toEqual({ passedCount: 0 });
-    expect((await scanRows(env))[0]).toMatchObject({ voided_at: expect.any(Number), voided_by: 'amy' });
+    expect((await scanRows(env))[0]).toMatchObject({ voided_at: expect.any(Number), voided_by: '林承辦' });
   });
 
   it('名單與已通過清單回傳該活動的資料', async () => {
@@ -464,8 +464,8 @@ describe('後台帳號直接掃描：/api/events/:id/checkin', () => {
     const { env, ev, checkin } = await setup();
     const admin = await seedUser(env, { username: 'root', name: '系統管理員', role: 'admin' });
     const res = await call<ScanResponse>(env, 'POST', `${base(ev.id)}/scan`, { body: { stationId: checkin, code: '001023' }, cookie: admin.cookie });
-    expect(res.json).toMatchObject({ status: 'ok', scan: { byAccount: 'root', byHolder: '系統管理員' } });
-    expect((await scanRows(env))[0]).toMatchObject({ by_account: 'root', by_holder: '系統管理員' });
+    expect(res.json).toMatchObject({ status: 'ok', scan: { byAccount: '系統管理員', byHolder: '' } });
+    expect((await scanRows(env))[0]).toMatchObject({ by_account: '系統管理員', by_holder: '' });
   });
 
   it('別人的活動或不存在的活動回 404，不寫入', async () => {

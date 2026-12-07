@@ -64,8 +64,24 @@ export const userRoutes = new Hono<AppEnv>()
   })
   .patch('/users/:id', requireAuth, requireUser(['admin']), async c => {
     const b = await c.req.json().catch(() => null);
-    if (typeof b?.disabled !== 'boolean') return apiError(c, 400, 'bad_request', '請指定停用或啟用');
     const id = c.req.param('id');
+    if (b && typeof b === 'object' && !('disabled' in b)) {
+      const username = typeof b.username === 'string' ? b.username.trim() : '';
+      const name = typeof b.name === 'string' ? b.name.trim() : '';
+      if (!USERNAME_PATTERN.test(username)) return apiError(c, 400, 'bad_request', `登入帳號需為 ${USERNAME_HINT}`);
+      if (!name || name.length > 64) return apiError(c, 400, 'bad_request', '名稱需為 1 到 64 字');
+      const row = await c.env.DB.prepare(
+        `UPDATE users SET name = ?, username = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM users WHERE username = ? AND id <> ?)
+         RETURNING ${USER_COLUMNS}`,
+      ).bind(name, username, id, username, id).first<UserRow>();
+      if (!row) {
+        const exists = await c.env.DB.prepare('SELECT 1 FROM users WHERE id = ?').bind(id).first();
+        return exists ? apiError(c, 409, 'username_taken', '這個帳號已存在') : apiError(c, 404, 'not_found', '找不到這個帳號');
+      }
+      await audit(c, 'user_update', userLabel(row));
+      return c.json(toAccount(row));
+    }
+    if (typeof b?.disabled !== 'boolean') return apiError(c, 400, 'bad_request', '請指定停用或啟用');
     if (b.disabled && id === c.get('auth').id) return apiError(c, 400, 'cannot_disable_self', '不能停用自己的帳號');
     const row = await c.env.DB.prepare(
       b.disabled

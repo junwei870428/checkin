@@ -1,6 +1,7 @@
 export const AUDIT_LABELS = {
   login: '登入',
   user_create: '新增承辦人',
+  user_update: '修改帳號資料',
   user_reset_password: '重設密碼',
   password_change: '修改自己的密碼',
   user_disable: '停用帳號',

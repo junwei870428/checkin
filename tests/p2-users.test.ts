@@ -138,6 +138,30 @@ describe('PATCH /api/users/:id', () => {
     expect(missing.status).toBe(404);
   });
 
+  it('修改名稱與登入帳號後，用新帳號登入，已登入的裝置不受影響', async () => {
+    const { env, admin, organizer } = await setup();
+    const res = await call<UserAccount>(env, 'PATCH', `/api/users/${organizer.id}`, { cookie: admin.cookie, body: { name: ' 管理部-怡利 ', username: 'Elead2026' } });
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ id: organizer.id, name: '管理部-怡利', username: 'Elead2026', disabled: false });
+    expect((await login(env, 'Elead2026', organizer.password)).status).toBe(200);
+    expect((await login(env, 'xmas', organizer.password)).status).toBe(401);
+    expect((await call(env, 'GET', '/api/me', { cookie: organizer.cookie })).status).toBe(200);
+    const audit = await env.DB.prepare("SELECT target FROM audit_logs WHERE action = 'user_update'").first<{ target: string }>();
+    expect(audit?.target).toBe('管理部-怡利（Elead2026）');
+  });
+
+  it('修改資料：帳號重複回 409，格式不合回 400，找不到回 404', async () => {
+    const { env, admin, organizer } = await setup();
+    const taken = await call(env, 'PATCH', `/api/users/${organizer.id}`, { cookie: admin.cookie, body: { name: '福委會', username: 'boss' } });
+    expect(taken.status).toBe(409);
+    expect(taken.json.error.code).toBe('username_taken');
+    expect((await call(env, 'PATCH', `/api/users/${organizer.id}`, { cookie: admin.cookie, body: { name: '', username: 'xmas' } })).status).toBe(400);
+    expect((await call(env, 'PATCH', `/api/users/${organizer.id}`, { cookie: admin.cookie, body: { name: '福委會', username: 'a b' } })).status).toBe(400);
+    expect((await call(env, 'PATCH', '/api/users/no-such-user', { cookie: admin.cookie, body: { name: '福委會', username: 'new1' } })).status).toBe(404);
+    const same = await call<UserAccount>(env, 'PATCH', `/api/users/${admin.id}`, { cookie: admin.cookie, body: { name: '總管理員', username: 'boss' } });
+    expect(same.json).toMatchObject({ name: '總管理員', username: 'boss' });
+  });
+
   it('承辦人回 403', async () => {
     const { env, admin, organizer } = await setup();
     const res = await call(env, 'PATCH', `/api/users/${admin.id}`, { cookie: organizer.cookie, body: { disabled: true } });

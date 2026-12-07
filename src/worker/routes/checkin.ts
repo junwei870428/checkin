@@ -28,7 +28,7 @@ const userScanner: MiddlewareHandler<AppEnv, '/events/:id/checkin/*'> = async (c
   if (a.t !== 'u') return apiError(c, 403, 'forbidden', '沒有權限');
   const r = await loadEventFor(c, c.req.param('id'));
   if (!r.ok) return r.response;
-  c.set('scanner', { eventId: r.event.id, account: a.username, holder: a.name });
+  c.set('scanner', { eventId: r.event.id, account: a.name, holder: '' });
   await next();
 };
 
