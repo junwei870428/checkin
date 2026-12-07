@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import type { EmployeeList, ImportBody, ImportLog, ImportPreview, ImportResult, ImportRow } from '../src/shared/employees';
+import { describe, expect, it, vi } from 'vitest';
+import type { AuditLog } from '../src/shared/audit';
+import type { Employee, EmployeeList, ImportBody, ImportLog, ImportPreview, ImportResult, ImportRow, PatchEmployeeBody } from '../src/shared/employees';
 import type { Bindings } from '../src/worker/env';
 import { call, makeEnv, seedEmployees, seedEvent, seedScan, seedUser } from './helpers/d1';
 
@@ -279,5 +280,185 @@ describe('GET /api/employees/import-logs', () => {
   it('承辦人回 403', async () => {
     const { env, organizer } = await setup();
     expect((await call(env, 'GET', '/api/employees/import-logs', { cookie: organizer.cookie })).status).toBe(403);
+  });
+});
+
+const auditOf = async (env: Bindings, cookie: string) =>
+  (await call<AuditLog[]>(env, 'GET', '/api/audit-logs', { cookie })).json.map(l => [l.action, l.target]);
+
+const passedOf = (env: Bindings, stationId: string) =>
+  env.DB.prepare('SELECT passed_count FROM stations WHERE id = ?').bind(stationId).first('passed_count');
+
+describe('POST /api/employees', () => {
+  it('新增在職員工，欄位去除前後空白，並記錄操作', async () => {
+    const { env, admin } = await setup();
+    const res = await call<Employee>(env, 'POST', '/api/employees', {
+      cookie: admin.cookie,
+      body: { empNo: ' 000777 ', name: ' 新同事', dept: '資訊室 ', plant: '台中廠' },
+    });
+    expect(res.status).toBe(201);
+    expect(res.json).toEqual({ empNo: '000777', name: '新同事', dept: '資訊室', plant: '台中廠', active: true, updatedAt: expect.any(Number) });
+    expect((await employeesInDb(env)).map(e => [e.emp_no, e.name, e.dept, e.plant, e.active])).toEqual([['000777', '新同事', '資訊室', '台中廠', 1]]);
+    expect(await auditOf(env, admin.cookie)).toEqual([['employee_create', '新同事（000777）']]);
+  });
+
+  it('用和匯入相同的規則檢查欄位，不合格回 400 且不寫入', async () => {
+    const { env, admin } = await setup();
+    const cases: Array<[unknown, string]> = [
+      [{ empNo: '', name: '沒工號', dept: '', plant: '台中廠' }, '工號空白、部門空白'],
+      [{ ...emp('008'), name: 'x'.repeat(65) }, '姓名超過 64 字'],
+      [{ ...emp('008'), plant: undefined }, '廠別空白'],
+      [{ ...emp('008'), empNo: 8 }, '員工資料格式不正確'],
+      ['x', '員工資料格式不正確'],
+    ];
+    for (const [body, message] of cases) {
+      const res = await call(env, 'POST', '/api/employees', { cookie: admin.cookie, body });
+      expect(res.status).toBe(400);
+      expect(res.json.error).toEqual({ code: 'bad_request', message });
+    }
+    expect(await employeesInDb(env)).toEqual([]);
+    expect(await auditOf(env, admin.cookie)).toEqual([]);
+  });
+
+  it('工號重複回 409，已停用的工號提示改用啟用，原資料不變', async () => {
+    const { env, admin } = await setup();
+    await seedEmployees(env, [{ empNo: '001', name: '王小明' }, { empNo: '002', name: '李小華', active: false }]);
+    const before = await employeesInDb(env);
+    const active = await call(env, 'POST', '/api/employees', { cookie: admin.cookie, body: emp('001') });
+    expect(active.status).toBe(409);
+    expect(active.json.error).toEqual({ code: 'emp_no_taken', message: '這個工號已存在' });
+    const inactive = await call(env, 'POST', '/api/employees', { cookie: admin.cookie, body: emp('002') });
+    expect(inactive.status).toBe(409);
+    expect(inactive.json.error.message).toContain('這個工號已存在');
+    expect(inactive.json.error.message).toContain('停用');
+    expect(inactive.json.error.message).toContain('啟用');
+    expect(await employeesInDb(env)).toEqual(before);
+  });
+
+  it('新增員工走和匯入相同的重新計算，未結束活動的人數與實際一致', async () => {
+    const { env, admin, organizer } = await setup();
+    await seedEmployees(env, [{ empNo: '001' }]);
+    const live = await seedEvent(env, { ownerId: organizer.id });
+    await seedScan(env, { eventId: live.id, stationId: live.stationIds[0], empNo: '001' });
+    await seedScan(env, { eventId: live.id, stationId: live.stationIds[0], empNo: '002' });
+    expect(await passedOf(env, live.stationIds[0])).toBe(2);
+    await call(env, 'POST', '/api/employees', { cookie: admin.cookie, body: emp('003') });
+    expect(await passedOf(env, live.stationIds[0])).toBe(1);
+    await call(env, 'POST', '/api/employees', { cookie: admin.cookie, body: emp('002') });
+    expect(await passedOf(env, live.stationIds[0])).toBe(2);
+  });
+
+  it('承辦人回 403，不寫入', async () => {
+    const { env, organizer } = await setup();
+    expect((await call(env, 'POST', '/api/employees', { cookie: organizer.cookie, body: emp('001') })).status).toBe(403);
+    expect(await employeesInDb(env)).toEqual([]);
+  });
+});
+
+describe('PATCH /api/employees/:empNo', () => {
+  it('修改姓名、部門、廠別，沒有帶的欄位不變，工號不能改', async () => {
+    const { env, admin } = await setup();
+    await seedEmployees(env, [{ empNo: '001', name: '王小明', dept: '資訊室', plant: '台中廠' }]);
+    const res = await call<Employee>(env, 'PATCH', '/api/employees/001', {
+      cookie: admin.cookie,
+      body: { empNo: '999', name: ' 王大明 ', dept: '總務室' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({ empNo: '001', name: '王大明', dept: '總務室', plant: '台中廠', active: true, updatedAt: expect.any(Number) });
+    expect((await employeesInDb(env)).map(e => [e.emp_no, e.name, e.dept, e.plant, e.active])).toEqual([['001', '王大明', '總務室', '台中廠', 1]]);
+    expect(await auditOf(env, admin.cookie)).toEqual([['employee_update', '王大明（001）']]);
+  });
+
+  it('停用與啟用，並記錄操作', async () => {
+    const { env, admin } = await setup();
+    await seedEmployees(env, [{ empNo: '001', name: '王小明' }]);
+    const off = await call<Employee>(env, 'PATCH', '/api/employees/001', { cookie: admin.cookie, body: { active: false } });
+    expect(off.json).toMatchObject({ empNo: '001', name: '王小明', active: false });
+    expect((await employeesInDb(env))[0].active).toBe(0);
+    const on = await call<Employee>(env, 'PATCH', '/api/employees/001', { cookie: admin.cookie, body: { active: true } });
+    expect(on.json.active).toBe(true);
+    expect((await employeesInDb(env))[0].active).toBe(1);
+    expect(await auditOf(env, admin.cookie)).toEqual([['employee_enable', '王小明（001）'], ['employee_disable', '王小明（001）']]);
+  });
+
+  it('停用、啟用、改廠別後重新計算未結束活動的關卡人數，已結束的活動不動', async () => {
+    const { env, admin, organizer } = await setup();
+    await seedEmployees(env, [{ empNo: '001', plant: '台中廠' }, { empNo: '002', plant: '台中廠' }]);
+    const scope = { type: 'plants' as const, plants: ['台中廠'] };
+    const live = await seedEvent(env, { ownerId: organizer.id, scope });
+    const ended = await seedEvent(env, { ownerId: organizer.id, scope, startAt: Date.now() - 7200_000, endAt: Date.now() - 1 });
+    for (const ev of [live, ended]) {
+      await seedScan(env, { eventId: ev.id, stationId: ev.stationIds[0], empNo: '001' });
+      await seedScan(env, { eventId: ev.id, stationId: ev.stationIds[0], empNo: '002' });
+    }
+    const patch = (body: PatchEmployeeBody) => call(env, 'PATCH', '/api/employees/001', { cookie: admin.cookie, body });
+
+    await patch({ active: false });
+    expect(await passedOf(env, live.stationIds[0])).toBe(1);
+    await patch({ active: true });
+    expect(await passedOf(env, live.stationIds[0])).toBe(2);
+    await patch({ plant: '高雄廠' });
+    expect(await passedOf(env, live.stationIds[0])).toBe(1);
+    await patch({ plant: '台中廠' });
+    expect(await passedOf(env, live.stationIds[0])).toBe(2);
+    expect(await passedOf(env, ended.stationIds[0])).toBe(2);
+  });
+
+  it('修改停用中的員工資料不會把他重新啟用，未結束活動的人數不變', async () => {
+    const { env, admin, organizer } = await setup();
+    await seedEmployees(env, [{ empNo: '001' }, { empNo: '002', name: '李小華', dept: '資訊室', plant: '台中廠', active: false }]);
+    const live = await seedEvent(env, { ownerId: organizer.id });
+    await seedScan(env, { eventId: live.id, stationId: live.stationIds[0], empNo: '001' });
+    await seedScan(env, { eventId: live.id, stationId: live.stationIds[0], empNo: '002' });
+    await env.DB.prepare('UPDATE stations SET passed_count = 1 WHERE id = ?').bind(live.stationIds[0]).run();
+
+    const res = await call<Employee>(env, 'PATCH', '/api/employees/002', { cookie: admin.cookie, body: { name: '李大華', dept: '總務室', plant: '高雄廠' } });
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({ empNo: '002', name: '李大華', dept: '總務室', plant: '高雄廠', active: false, updatedAt: expect.any(Number) });
+    expect((await employeesInDb(env)).map(e => [e.emp_no, e.name, e.dept, e.plant, e.active])[1]).toEqual(['002', '李大華', '總務室', '高雄廠', 0]);
+    expect(await passedOf(env, live.stationIds[0])).toBe(1);
+  });
+
+  it('只寫入請求有帶的欄位：寫入前被別人停用或改了廠別時，不會把別人的修改寫回舊值', async () => {
+    const { env, admin } = await setup();
+    await seedEmployees(env, [{ empNo: '001', name: '王小明', dept: '資訊室', plant: '台中廠' }]);
+    const prepare = env.DB.prepare.bind(env.DB);
+    vi.spyOn(env.DB, 'prepare').mockImplementation(sql => {
+      if (sql.startsWith('UPDATE employees SET name')) void prepare("UPDATE employees SET active = 0, plant = '高雄廠' WHERE emp_no = '001'").run();
+      return prepare(sql);
+    });
+    const res = await call<Employee>(env, 'PATCH', '/api/employees/001', { cookie: admin.cookie, body: { name: '王大明' } });
+    expect(res.json).toMatchObject({ empNo: '001', name: '王大明', dept: '資訊室', plant: '高雄廠', active: false });
+    expect((await employeesInDb(env)).map(e => [e.emp_no, e.name, e.dept, e.plant, e.active])).toEqual([['001', '王大明', '資訊室', '高雄廠', 0]]);
+    expect(await auditOf(env, admin.cookie)).toEqual([['employee_update', '王大明（001）']]);
+  });
+
+  it('不合格的內容回 400，找不到工號回 404，都不寫入也不記錄', async () => {
+    const { env, admin } = await setup();
+    await seedEmployees(env, [{ empNo: '001' }]);
+    await ageEmployees(env);
+    const before = await employeesInDb(env);
+    const bad: Array<[unknown, string]> = [
+      [{}, '沒有要修改的資料'],
+      [{ name: '' }, '姓名空白'],
+      [{ dept: 'x'.repeat(101) }, '部門超過 100 字'],
+      [{ plant: 3 }, '員工資料格式不正確'],
+      [{ active: 'yes' }, '請指定停用或啟用'],
+    ];
+    for (const [body, message] of bad) {
+      const res = await call(env, 'PATCH', '/api/employees/001', { cookie: admin.cookie, body });
+      expect(res.status).toBe(400);
+      expect(res.json.error).toEqual({ code: 'bad_request', message });
+    }
+    expect((await call(env, 'PATCH', '/api/employees/nope', { cookie: admin.cookie, body: { active: false } })).status).toBe(404);
+    expect(await employeesInDb(env)).toEqual(before);
+    expect(await auditOf(env, admin.cookie)).toEqual([]);
+  });
+
+  it('承辦人回 403，不寫入', async () => {
+    const { env, organizer } = await setup();
+    await seedEmployees(env, [{ empNo: '001' }]);
+    expect((await call(env, 'PATCH', '/api/employees/001', { cookie: organizer.cookie, body: { active: false } })).status).toBe(403);
+    expect((await employeesInDb(env))[0].active).toBe(1);
   });
 });

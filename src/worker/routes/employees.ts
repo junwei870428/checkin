@@ -6,6 +6,7 @@ import {
   EMPLOYEE_PAGE_SIZE,
   FILE_NAME_MAX_LEN,
   IMPORT_MAX_ROWS,
+  type EmpField,
   type Employee,
   type EmployeeData,
   type EmployeeList,
@@ -16,6 +17,7 @@ import {
   type ImportRow,
   type PreviewRow,
 } from '../../shared/employees';
+import { audit } from '../audit';
 import { requireAuth, requireUser } from '../auth';
 import { recalcStatements } from '../counts';
 import { newId } from '../crypto';
@@ -26,15 +28,39 @@ export interface ExistingEmployee extends EmployeeData {
   active: number;
 }
 
+function readFields<F extends EmpField>(x: Record<string, unknown>, fields: readonly F[]): Record<F, string> | null {
+  const out = {} as Record<F, string>;
+  for (const f of fields) {
+    const v = x[f];
+    if (typeof v === 'string') out[f] = v.trim();
+    else if (v === undefined || v === null) out[f] = '';
+    else return null;
+  }
+  return out;
+}
+
+function fieldErrors(row: Partial<EmployeeData>, fields: readonly EmpField[]): string[] {
+  const errors: string[] = [];
+  for (const f of fields) {
+    const v = row[f] ?? '';
+    if (!v) errors.push(`${EMP_FIELD_LABEL[f]}空白`);
+    else if (v.length > EMP_MAX_LEN[f]) errors.push(`${EMP_FIELD_LABEL[f]}超過 ${EMP_MAX_LEN[f]} 字`);
+  }
+  return errors;
+}
+
+function parseFields<F extends EmpField>(b: unknown, fields: readonly F[]): { ok: true; value: Record<F, string> } | { ok: false; message: string } {
+  const value = b && typeof b === 'object' ? readFields(b as Record<string, unknown>, fields) : null;
+  if (!value) return { ok: false, message: '員工資料格式不正確' };
+  const errors = fieldErrors(value, fields);
+  return errors.length ? { ok: false, message: errors.join('、') } : { ok: true, value };
+}
+
 export function classifyImport(rows: ImportRow[], existing: ExistingEmployee[]): ImportPreview {
   const byNo = new Map(existing.map(e => [e.empNo, e]));
   const firstRow = new Map<string, number>();
   const out: PreviewRow[] = rows.map(row => {
-    const errors: string[] = [];
-    for (const f of EMP_FIELDS) {
-      if (!row[f]) errors.push(`${EMP_FIELD_LABEL[f]}空白`);
-      else if (row[f].length > EMP_MAX_LEN[f]) errors.push(`${EMP_FIELD_LABEL[f]}超過 ${EMP_MAX_LEN[f]} 字`);
-    }
+    const errors = fieldErrors(row, EMP_FIELDS);
     if (row.empNo) {
       const first = firstRow.get(row.empNo);
       if (first === undefined) firstRow.set(row.empNo, row.r);
@@ -65,13 +91,9 @@ export function parseImportBody(b: unknown): { ok: true; body: ImportBody } | { 
   for (const raw of o.rows as unknown[]) {
     const x = raw as Record<string, unknown> | null;
     if (!x || typeof x !== 'object' || !Number.isInteger(x.r) || (x.r as number) < 1) return { ok: false, message: '匯入資料格式不正確' };
-    const row: ImportRow = { r: x.r as number, empNo: '', name: '', dept: '', plant: '' };
-    for (const f of EMP_FIELDS) {
-      const v = x[f];
-      if (typeof v === 'string') row[f] = v.trim();
-      else if (v !== undefined && v !== null) return { ok: false, message: '匯入資料格式不正確' };
-    }
-    rows.push(row);
+    const fields = readFields(x, EMP_FIELDS);
+    if (!fields) return { ok: false, message: '匯入資料格式不正確' };
+    rows.push({ r: x.r as number, ...fields });
   }
   return { ok: true, body: { fileName, rows } };
 }
@@ -79,6 +101,22 @@ export function parseImportBody(b: unknown): { ok: true; body: ImportBody } | { 
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, m => `\\${m}`);
 
 const SELECT_ALL_EMPLOYEES = 'SELECT emp_no AS empNo, name, dept, plant, active FROM employees';
+
+const PATCH_FIELDS = ['name', 'dept', 'plant'] as const;
+
+const empLabel = (e: EmployeeData) => `${e.name}（${e.empNo}）`;
+
+interface RunningEvent {
+  id: string;
+  scope_type: string;
+  scope_values: string;
+}
+
+const runningEventsStmt = (db: D1Database, now: number) =>
+  db.prepare('SELECT id, scope_type, scope_values FROM events WHERE end_at > ?').bind(now);
+
+const recalcRunning = (db: D1Database, events: D1Result) =>
+  (events.results as unknown as RunningEvent[]).flatMap(e => recalcStatements(db, e.id, parseScope(e.scope_type, e.scope_values)));
 
 export const employeeRoutes = new Hono<AppEnv>()
   .get('/employees', requireAuth, requireUser(['admin']), async c => {
@@ -144,7 +182,7 @@ export const employeeRoutes = new Hono<AppEnv>()
     const now = Date.now();
     const [emps, events] = await db.batch([
       db.prepare(SELECT_ALL_EMPLOYEES),
-      db.prepare('SELECT id, scope_type, scope_values FROM events WHERE end_at > ?').bind(now),
+      runningEventsStmt(db, now),
     ]);
     const preview = classifyImport(p.body.rows, emps.results as ExistingEmployee[]);
     if (preview.counts.error) {
@@ -164,9 +202,59 @@ export const employeeRoutes = new Hono<AppEnv>()
         .bind(now, JSON.stringify(preview.deactivate.map(e => e.empNo))),
       db.prepare('INSERT INTO import_logs (id, created_at, user_id, file_name, added, updated, deactivated) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .bind(newId(), now, c.get('auth').id, p.body.fileName, result.added, result.updated, result.deactivated),
-      ...(events.results as Array<{ id: string; scope_type: string; scope_values: string }>).flatMap(e =>
-        recalcStatements(db, e.id, parseScope(e.scope_type, e.scope_values)),
-      ),
+      ...recalcRunning(db, events),
     ]);
     return c.json(result);
+  })
+  .post('/employees', requireAuth, requireUser(['admin']), async c => {
+    const p = parseFields(await c.req.json().catch(() => null), EMP_FIELDS);
+    if (!p.ok) return apiError(c, 400, 'bad_request', p.message);
+    const emp = p.value;
+    const db = c.env.DB;
+    const now = Date.now();
+    const [existing, events] = await db.batch([
+      db.prepare('SELECT active FROM employees WHERE emp_no = ?').bind(emp.empNo),
+      runningEventsStmt(db, now),
+    ]);
+    const taken = (inactive: boolean) => apiError(
+      c, 409, 'emp_no_taken',
+      inactive ? '這個工號已存在，但目前是停用狀態。請打開「顯示停用人員」找到這位員工，再按「啟用」' : '這個工號已存在',
+    );
+    const ex = existing.results[0] as { active: number } | undefined;
+    if (ex) return taken(ex.active !== 1);
+    const [ins] = await db.batch([
+      db.prepare('INSERT INTO employees (emp_no, name, dept, plant, active, updated_at) VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT(emp_no) DO NOTHING')
+        .bind(emp.empNo, emp.name, emp.dept, emp.plant, now),
+      ...recalcRunning(db, events),
+    ]);
+    if (!ins.meta.changes) return taken(false);
+    await audit(c, 'employee_create', empLabel(emp));
+    const res: Employee = { ...emp, active: true, updatedAt: now };
+    return c.json(res, 201);
+  })
+  .patch('/employees/:empNo', requireAuth, requireUser(['admin']), async c => {
+    const b = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    const present = PATCH_FIELDS.filter(f => b?.[f] !== undefined);
+    const p = parseFields(b, present);
+    if (!p.ok) return apiError(c, 400, 'bad_request', p.message);
+    const active = b?.active;
+    if (active !== undefined && typeof active !== 'boolean') return apiError(c, 400, 'bad_request', '請指定停用或啟用');
+    if (!present.length && active === undefined) return apiError(c, 400, 'bad_request', '沒有要修改的資料');
+    const fields: Partial<Record<(typeof PATCH_FIELDS)[number], string>> = p.value;
+    const db = c.env.DB;
+    const now = Date.now();
+    const events = await runningEventsStmt(db, now).all();
+    const [updated] = await db.batch([
+      db.prepare(
+        `UPDATE employees SET name = COALESCE(?, name), dept = COALESCE(?, dept), plant = COALESCE(?, plant), active = COALESCE(?, active), updated_at = ?
+          WHERE emp_no = ? RETURNING emp_no AS empNo, name, dept, plant, active`,
+      ).bind(fields.name ?? null, fields.dept ?? null, fields.plant ?? null, active === undefined ? null : active ? 1 : 0, now, c.req.param('empNo')),
+      ...recalcRunning(db, events),
+    ]);
+    const row = updated.results[0] as ExistingEmployee | undefined;
+    if (!row) return apiError(c, 404, 'not_found', '找不到這位員工');
+    const next: Employee = { ...row, active: row.active === 1, updatedAt: now };
+    if (present.length) await audit(c, 'employee_update', empLabel(next));
+    if (active !== undefined) await audit(c, active ? 'employee_enable' : 'employee_disable', empLabel(next));
+    return c.json(next);
   });

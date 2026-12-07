@@ -56,6 +56,8 @@ export interface Employee extends EmployeeData {
   updatedAt: number;
 }
 
+export type PatchEmployeeBody = Partial<Pick<Employee, 'name' | 'dept' | 'plant' | 'active'>>;
+
 export interface EmployeeList {
   rows: Employee[];
   total: number;
