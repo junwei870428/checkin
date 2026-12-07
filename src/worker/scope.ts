@@ -34,35 +34,54 @@ export function serializeScope(scope: Scope): { scope_type: Scope['type']; scope
   }
 }
 
-export function scopeSql(scope: Scope, eventId: string): { sql: string; binds: unknown[] } {
+interface SqlPart {
+  sql: string;
+  binds: unknown[];
+}
+
+const ADHOC_SQL = 'EXISTS (SELECT 1 FROM event_adhoc_members a WHERE a.event_id = ? AND a.emp_no = e.emp_no)';
+
+function ruleSql(scope: Exclude<Scope, { type: 'all' }>, eventId: string): SqlPart {
   switch (scope.type) {
-    case 'all':
-      return { sql: '(e.active = 1)', binds: [] };
     case 'plants':
-      return { sql: '(e.active = 1 AND e.plant IN (SELECT value FROM json_each(?)))', binds: [JSON.stringify(scope.plants)] };
+      return { sql: 'e.plant IN (SELECT value FROM json_each(?))', binds: [JSON.stringify(scope.plants)] };
     case 'depts':
       return {
-        sql: "(e.active = 1 AND EXISTS (SELECT 1 FROM json_each(?) d WHERE json_extract(d.value, '$[0]') = e.plant AND json_extract(d.value, '$[1]') = e.dept))",
+        sql: "EXISTS (SELECT 1 FROM json_each(?) d WHERE json_extract(d.value, '$[0]') = e.plant AND json_extract(d.value, '$[1]') = e.dept)",
         binds: [JSON.stringify(scope.depts)],
       };
     case 'list':
-      return {
-        sql: '(e.active = 1 AND EXISTS (SELECT 1 FROM event_members m WHERE m.event_id = ? AND m.emp_no = e.emp_no))',
-        binds: [eventId],
-      };
+      return { sql: 'EXISTS (SELECT 1 FROM event_members m WHERE m.event_id = ? AND m.emp_no = e.emp_no)', binds: [eventId] };
   }
 }
 
-export function matchesScope(scope: Scope, emp: { plant: string; dept: string; active: number }, isMember: boolean): boolean {
+export function scopeSql(scope: Scope, eventId: string): SqlPart {
+  if (scope.type === 'all') return { sql: '(e.active = 1)', binds: [] };
+  const rule = ruleSql(scope, eventId);
+  return { sql: `(e.active = 1 AND (${rule.sql} OR ${ADHOC_SQL}))`, binds: [...rule.binds, eventId] };
+}
+
+export function adhocOnlySql(scope: Scope, eventId: string): SqlPart {
+  if (scope.type === 'all') return { sql: '0', binds: [] };
+  const rule = ruleSql(scope, eventId);
+  return { sql: `(${ADHOC_SQL} AND NOT ${rule.sql})`, binds: [eventId, ...rule.binds] };
+}
+
+export function matchesScope(
+  scope: Scope,
+  emp: { plant: string; dept: string; active: number },
+  isMember: boolean,
+  isAdhoc: boolean,
+): boolean {
   if (emp.active !== 1) return false;
   switch (scope.type) {
     case 'all':
       return true;
     case 'plants':
-      return scope.plants.includes(emp.plant);
+      return isAdhoc || scope.plants.includes(emp.plant);
     case 'depts':
-      return scope.depts.some(([plant, dept]) => plant === emp.plant && dept === emp.dept);
+      return isAdhoc || scope.depts.some(([plant, dept]) => plant === emp.plant && dept === emp.dept);
     case 'list':
-      return isMember;
+      return isAdhoc || isMember;
   }
 }

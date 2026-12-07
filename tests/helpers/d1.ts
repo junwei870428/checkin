@@ -183,6 +183,7 @@ export async function seedEvent(
     rehearsal?: boolean;
     scope?: Scope;
     members?: string[];
+    adhoc?: string[];
     stations?: SeedStation[];
   },
 ) {
@@ -197,6 +198,7 @@ export async function seedEvent(
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(id, o.name ?? `活動 ${code}`, code, o.ownerId, o.startAt ?? now - 3600_000, o.endAt ?? now + 3600_000, o.rehearsal ? 1 : 0, scope_type, scope_values, now),
     ...(o.members ?? []).map(empNo => env.DB.prepare('INSERT INTO event_members (event_id, emp_no) VALUES (?, ?)').bind(id, empNo)),
+    ...(o.adhoc ?? []).map(empNo => env.DB.prepare('INSERT INTO event_adhoc_members (event_id, emp_no) VALUES (?, ?)').bind(id, empNo)),
     ...stations.map(s =>
       env.DB.prepare('INSERT INTO stations (id, event_id, name, kind, require_checkin, sort_order) VALUES (?, ?, ?, ?, ?, ?)')
         .bind(s.id, id, s.name, s.kind, s.requireCheckin ? 1 : 0, s.sortOrder),

@@ -17,6 +17,7 @@ export interface ScanSnapshot {
   station: { id: string; kind: StationKind; requireCheckin: boolean };
   employee: SnapshotEmployee | null;
   isMember: boolean;
+  isAdhoc: boolean;
   activeScans: ActiveScan[];
 }
 
@@ -36,7 +37,7 @@ export function decideScan(s: ScanSnapshot, now: number, receivedAt = now, opts:
   if (!emp) return { kind: 'reject', reason: 'not_found', rehearsal };
   const employee: CheckinPerson = { empNo: emp.empNo, name: emp.name, dept: emp.dept, plant: emp.plant };
   if (emp.active !== 1) return { kind: 'reject', reason: 'inactive', rehearsal, employee };
-  if (!matchesScope(s.event.scope, emp, s.isMember)) return { kind: 'reject', reason: 'out_of_scope', rehearsal, employee };
+  if (!matchesScope(s.event.scope, emp, s.isMember, s.isAdhoc)) return { kind: 'reject', reason: 'out_of_scope', rehearsal, employee };
 
   const mine = s.activeScans.filter(x => x.rehearsal === rehearsal);
   const prev = mine.find(x => x.stationId === s.station.id);
