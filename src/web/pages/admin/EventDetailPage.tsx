@@ -7,7 +7,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { eventPhase, STAFF_GRACE_MS, type EventDetail } from '../../../shared/event';
 import { api, ApiError } from '../../api';
 import { useAuth } from '../../auth';
-import { pendingCount } from '../../components/checkin/offline';
+import { pendingCount } from '../../components/checkin/offlineStorage';
 import { rehearsalWarning } from '../../components/checkin/PhaseAlert';
 import { userCacheKey } from '../../components/checkin/session';
 import { ConfirmDialog } from '../../components/ConfirmDialog';

@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ScanResponse } from '../src/shared/checkin';
 import { ApiError } from '../src/web/apiError';
+import { clearOfflineCache, offlineKey, pendingCount, queuedOnDevice } from '../src/web/components/checkin/offlineStorage';
 import {
   classifyUploadError, judgeUpload, replaySummary, settleUpload, uploadQueue,
   type FailedItem, type OfflineStore, type QueueItem, type ReplayOutcome, type StoredResponse, type UploadResult,
@@ -183,6 +184,60 @@ describe('uploadQueue', () => {
     await run();
     expect(sentCodes).toEqual([a.code]);
     expect(dev.store.queue).toEqual([e]);
+  });
+});
+
+describe('這台裝置上留著的離線資料', () => {
+  function fakeStorage(init: Record<string, unknown>) {
+    const data: Record<string, string> = Object.fromEntries(Object.entries(init).map(([k, v]) => [k, JSON.stringify(v)]));
+    Object.defineProperties(data, {
+      getItem: { value: (k: string) => (Object.hasOwn(data, k) ? data[k] : null) },
+      setItem: { value: (k: string, v: string) => { data[k] = v; } },
+      removeItem: { value: (k: string) => { delete data[k]; } },
+    });
+    vi.stubGlobal('localStorage', data);
+    return data;
+  }
+  const failedItem: FailedItem = { ...item('c-f'), message: '查無此工號', name: null };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('登出時清掉名單與已通過快取，待上傳與上傳失敗的紀錄留著', () => {
+    const data = fakeStorage({
+      'ck.off.me': { type: 'staff' },
+      [offlineKey('s1', 'queue')]: [item('c-a')],
+      [offlineKey('s1', 'failed')]: [failedItem],
+      [offlineKey('s1', 'people')]: [WANG],
+      [offlineKey('s1', 'passed')]: { cursor: 3, rehearsal: false, items: [] },
+      'ck.off.s1.ctx': {},
+      'other.setting': 1,
+    });
+    clearOfflineCache();
+    expect(Object.keys(data).sort()).toEqual(['ck.off.s1.failed', 'ck.off.s1.queue', 'other.setting']);
+  });
+
+  it('pendingCount 是這個帳號待上傳加上上傳失敗的筆數，沒有資料時是 0', () => {
+    fakeStorage({
+      [offlineKey('u.amy.ev1', 'queue')]: [item('c-a'), item('c-b')],
+      [offlineKey('u.amy.ev1', 'failed')]: [failedItem],
+      [offlineKey('u.amy.ev2', 'queue')]: [item('c-c')],
+    });
+    expect(pendingCount('u.amy.ev1')).toBe(3);
+    expect(pendingCount('u.amy.ev2')).toBe(1);
+    expect(pendingCount('u.bob.ev1')).toBe(0);
+  });
+
+  it('queuedOnDevice 加總這台裝置所有帳號的待上傳筆數，不算上傳失敗與其他快取', () => {
+    fakeStorage({
+      [offlineKey('s1', 'queue')]: [item('c-a'), item('c-b')],
+      [offlineKey('u.amy.ev1', 'queue')]: [item('c-c')],
+      [offlineKey('s1', 'failed')]: [failedItem],
+      [offlineKey('s1', 'people')]: [WANG, WANG],
+      [offlineKey('s2', 'queue')]: [],
+    });
+    expect(queuedOnDevice()).toBe(3);
   });
 });
 

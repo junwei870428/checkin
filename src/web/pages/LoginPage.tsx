@@ -5,7 +5,7 @@ import { Alert, Box, Button, Container, Divider, Paper, Stack, Tab, Tabs, TextFi
 import { useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api';
 import { useAuth } from '../auth';
-import { queuedOnDevice } from '../components/checkin/offline';
+import { queuedOnDevice } from '../components/checkin/offlineStorage';
 
 export default function LoginPage() {
   const { refresh, notice } = useAuth();
