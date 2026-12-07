@@ -98,9 +98,7 @@ export interface CreateUserBody {
   name: string;
 }
 
-export interface PatchUserBody {
-  disabled: boolean;
-}
+export type PatchUserBody = { disabled: boolean } | CreateUserBody;
 
 export interface PasswordIssued {
   user: UserAccount;
