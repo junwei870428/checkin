@@ -29,6 +29,18 @@ export function writeStored(key: string, v: unknown) {
   }
 }
 
+const storedLength = (key: string) => readStored<unknown[]>(key)?.length ?? 0;
+
+export const pendingCount = (cacheKey: string) => storedLength(offlineKey(cacheKey, 'queue')) + storedLength(offlineKey(cacheKey, 'failed'));
+
+export function queuedOnDevice(): number {
+  try {
+    return Object.keys(localStorage).filter(k => /^ck\.off\..+\.queue$/.test(k)).reduce((n, k) => n + storedLength(k), 0);
+  } catch {
+    return 0;
+  }
+}
+
 export const isNetworkError = (e: unknown) => e instanceof ApiError && e.status === 0;
 
 export function newClientId(): string {
