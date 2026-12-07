@@ -210,10 +210,24 @@ describe('登入期限自動延長', () => {
   it('被停用或版本不符的登入不會被延長', async () => {
     const env = makeEnv();
     const u = await seedUser(env);
-    const cookie = await cookieFor(env, { t: 'u', id: u.id, ver: 9, exp: Date.now() + HOUR });
-    const res = await call(env, 'GET', '/api/me', { cookie });
-    expect(res.status).toBe(401);
-    expect(res.headers.get('set-cookie')).toMatch(/^ck_session=;/);
+    const off = await seedUser(env, { disabled: true });
+    for (const p of [{ id: u.id, ver: 9 }, { id: off.id, ver: 0 }]) {
+      const cookie = await cookieFor(env, { t: 'u', ...p, exp: Date.now() + HOUR });
+      const res = await call(env, 'GET', '/api/me', { cookie });
+      expect(res.status).toBe(401);
+      expect(res.headers.getSetCookie()).toEqual([expect.stringMatching(/^ck_session=;/)]);
+    }
+  });
+
+  it('登入剩不到一半時改密碼：只發一個 Cookie，而且是新版本的', async () => {
+    const env = makeEnv();
+    const u = await seedUser(env);
+    const cookie = await cookieFor(env, { t: 'u', id: u.id, ver: 0, exp: Date.now() + HOUR });
+    const res = await call(env, 'POST', '/api/auth/password', { cookie, body: { current: u.password, next: 'new-pass-123' } });
+    expect(res.status).toBe(200);
+    const cookies = res.headers.getSetCookie();
+    expect(cookies).toHaveLength(1);
+    expect(await session(env, cookies[0])).toMatchObject({ t: 'u', id: u.id, ver: 1 });
   });
 
   it('報到人員的登入期限跟著活動結束時間：承辦人延長活動後重發 Cookie，沒有變動時不重發', async () => {
