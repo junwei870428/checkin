@@ -147,7 +147,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         const body: ScanRequest = { stationId: station.id, code, manual, device: DEVICE, clientId };
         const res = await api.post<ScanResponse>(`${session.apiBase}/scan`, body, { timeoutMs: SCAN_TIMEOUT_MS });
         setCount(res.passedCount);
-        setPhase(p => phaseAfterScan(res, p));
+        setPhase(p => phaseAfterScan(res, p, event.endAt));
         if (res.employee && res.status !== 'error') off.notePassed(station.id, res.employee.empNo, res.rehearsal);
         record = recordFromResponse(res, attempt, station, ctx.stations);
       } catch (e) {
