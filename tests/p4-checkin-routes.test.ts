@@ -436,6 +436,17 @@ describe('GET /api/checkin/passed', () => {
     const res = await call<PassedSnapshot>(env, 'GET', '/api/checkin/passed', { cookie: staff.cookie });
     expect(res.json).toMatchObject({ rehearsal: true, items: [[checkin, '001023']] });
   });
+
+  it('回傳活動目前的開始、結束時間與演練模式，提早開放報到後跟著更新', async () => {
+    const startAt = Date.now() + HOUR;
+    const endAt = startAt + 2 * HOUR;
+    const { env, owner, ev, staff } = await setup({ startAt, endAt, rehearsal: true });
+    const before = await call<PassedSnapshot>(env, 'GET', '/api/checkin/passed', { cookie: staff.cookie });
+    expect(before.json.event).toEqual({ startAt, endAt, rehearsal: true });
+    const opened = await call<{ startAt: number }>(env, 'POST', `/api/events/${ev.id}/open-now`, { cookie: owner.cookie });
+    const after = await call<PassedSnapshot>(env, 'GET', '/api/checkin/passed', { cookie: staff.cookie });
+    expect(after.json).toMatchObject({ rehearsal: false, event: { startAt: opened.json.startAt, endAt, rehearsal: false } });
+  });
 });
 
 describe('後台帳號直接掃描：/api/events/:id/checkin', () => {

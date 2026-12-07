@@ -107,7 +107,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     const extra = [dup && `其中 ${dup} 筆別台已刷過`, failed && `${failed} 筆被拒絕`].filter(Boolean).join('，');
     notify(`已補送 ${outcomes.length} 筆離線紀錄${extra ? `，${extra}，請看最近紀錄` : ''}`, extra ? 'warning' : 'success');
   }, [update, station, ctx.stations, phase, notify]);
-  const off = useOffline(session, onReplay);
+  const off = useOffline(session, ctx.event, onReplay);
   const pendingHere = off.queue.filter(q => q.stationId === station.id).length;
 
   useEffect(() => {
@@ -120,21 +120,24 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     };
   }, []);
 
-  const startAt = ctx.event.startAt;
+  const syncContext = useCallback(() => {
+    loadCheckinContext(session)
+      .then(c => {
+        setPhase(c.phase);
+        const s = c.stations.find(x => x.id === station.id);
+        if (s) setCount(s.passedCount);
+      })
+      .catch(() => {});
+  }, [session, station.id, setCount]);
+
+  const { event } = off;
   useEffect(() => {
-    const delay = startAt + 1000 - Date.now();
+    if (event !== ctx.event) syncContext();
+    const delay = event.startAt + 1000 - Date.now();
     if (delay <= 0 || delay > DAY_MS) return;
-    const t = setTimeout(() => {
-      loadCheckinContext(session)
-        .then(c => {
-          setPhase(c.phase);
-          const s = c.stations.find(x => x.id === station.id);
-          if (s) setCount(s.passedCount);
-        })
-        .catch(() => {});
-    }, delay);
+    const t = setTimeout(syncContext, delay);
     return () => clearTimeout(t);
-  }, [startAt, station.id]);
+  }, [event, ctx.event, syncContext]);
 
   const handleCode = useCallback(async (raw: string, manual = false) => {
     const code = raw.trim();
@@ -158,7 +161,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     }
     if (!record) {
       const now = off.now();
-      const d = decideOffline(ctx.event, station, ctx.stations, code, off.data, now);
+      const d = decideOffline(event, station, ctx.stations, code, off.data, now);
       const base = { ...attempt, id: clientId, clientId, at: now, rehearsal: d.rehearsal, employee: d.employee, scanId: null, voided: false };
       if (d.kind === 'queue') {
         off.enqueue({ clientId, stationId: station.id, code, manual, device: DEVICE, scannedAt: now }, d.employee.empNo);
@@ -174,7 +177,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     feedback(record.status);
     setOverlay(record);
     add(record);
-  }, [session.apiBase, station, ctx.stations, ctx.event, add, off]);
+  }, [session.apiBase, station, ctx.stations, event, add, off]);
 
   const voidScan = async (r: ScanRecord) => {
     if (r.status === 'queued' && r.clientId) {
@@ -230,7 +233,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
       </AppBar>
 
       <Container maxWidth="sm" sx={{ py: 2 }}>
-        <PhaseAlert phase={phase} startAt={startAt} backend={!!session.backTo} />
+        <PhaseAlert phase={phase} startAt={event.startAt} backend={!!session.backTo} />
         {(!off.online || off.queue.length > 0) && (
           <Alert severity={off.online ? 'info' : 'warning'} sx={{ mb: 2 }}>
             {off.online

@@ -143,6 +143,7 @@ const scanRoutes = new Hono<AppEnv>()
     const body: PassedSnapshot = {
       cursor: rows.reduce((m, x) => Math.max(m, x.r), after),
       rehearsal: rehearsal === 1,
+      event: { startAt: ev.startAt, endAt: ev.endAt, rehearsal: ev.rehearsal },
       serverNow: now,
       items: rows.map(x => [x.s, x.e]),
     };
