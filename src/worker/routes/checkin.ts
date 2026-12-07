@@ -246,6 +246,7 @@ const scanRoutes = new Hono<AppEnv>()
     if (!scan) return apiError(c, 404, 'not_found', '找不到這筆紀錄');
     if (scan.voided_at !== null) return apiError(c, 400, 'already_voided', '此紀錄已撤銷');
     const ev = toEventRecord(first<EventRow>(evRes)!);
+    if (!a.allowEnded && eventPhase(ev, Date.now()) === 'ended') return apiError(c, 400, 'ended', '活動已結束，不能再撤銷紀錄');
     const rehearsal = scan.rehearsal === 1;
     const results = await db.batch([
       db.prepare('UPDATE scans SET voided_at = ?, voided_by = ? WHERE id = ? AND voided_at IS NULL')

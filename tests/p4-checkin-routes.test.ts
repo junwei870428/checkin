@@ -336,9 +336,9 @@ describe('登入與權限', () => {
     }
   });
 
-  it('活動剛結束的寬限時間內報到人員仍是登入狀態：可以讀資料、上傳活動期間的離線紀錄，新的掃描被拒絕', async () => {
+  it('活動剛結束的寬限時間內報到人員仍是登入狀態：可以讀資料、上傳活動期間的離線紀錄，新的掃描與撤銷被拒絕', async () => {
     const endAt = Date.now() - 1000;
-    const { env, checkin, staff, scan } = await setup({ startAt: endAt - 2 * HOUR, endAt });
+    const { env, ev, owner, checkin, staff, scan, voidScan } = await setup({ startAt: endAt - 2 * HOUR, endAt });
     const ctx = await call<CheckinContext>(env, 'GET', '/api/checkin/context', { cookie: staff.cookie });
     expect(ctx.status).toBe(200);
     expect(ctx.json.phase).toBe('ended');
@@ -352,7 +352,16 @@ describe('登入與權限', () => {
 
     const replay = await scan({ stationId: checkin, code: '001023', clientId: 'offline-0001-abcd', scannedAt: endAt - 60_000 });
     expect(replay.json).toMatchObject({ status: 'ok', rehearsal: false, scan: { scannedAt: endAt - 60_000 }, passedCount: 1 });
-    expect((await call(env, 'POST', '/api/checkin/void', { body: { scanId: 'offline-0001-abcd' }, cookie: staff.cookie })).status).toBe(200);
+
+    const voided = await voidScan('offline-0001-abcd');
+    expect(voided.status).toBe(400);
+    expect(voided.json).toEqual({ error: { code: 'ended', message: '活動已結束，不能再撤銷紀錄' } });
+    expect((await scanRows(env))[0]!.voided_at).toBeNull();
+    expect(await passedCount(env, checkin)).toBe(1);
+
+    const byOwner = await call(env, 'POST', `/api/events/${ev.id}/checkin/void`, { body: { scanId: 'offline-0001-abcd' }, cookie: owner.cookie });
+    expect(byOwner.status).toBe(200);
+    expect(byOwner.json).toEqual({ passedCount: 0 });
   });
 
   it('未登入回 401，後台帳號回 403', async () => {

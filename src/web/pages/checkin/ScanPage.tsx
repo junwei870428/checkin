@@ -278,7 +278,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         {mode === 'manual' && <ManualPanel session={session} onCode={handleCode} />}
 
         <FailedList items={off.failed} stations={ctx.stations} onResolve={off.resolveFailed} />
-        <RecentList records={list} stationName={station.name} onVoid={voidScan} />
+        <RecentList records={list} stationName={station.name} canRescan={!!session.backTo || phase !== 'ended'} onVoid={voidScan} />
       </Container>
 
       {overlay && <ResultOverlay key={overlay.id} record={overlay} onClose={closeOverlay} />}

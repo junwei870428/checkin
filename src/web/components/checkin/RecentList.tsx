@@ -13,9 +13,10 @@ function summary(r: ScanRecord): string {
   return [fmtTime(r.at), label, r.manual && '手動', r.rehearsal && '演練'].filter(Boolean).join('｜');
 }
 
-export function RecentList({ records, stationName, onVoid }: {
+export function RecentList({ records, stationName, canRescan, onVoid }: {
   records: ScanRecord[];
   stationName: string;
+  canRescan: boolean;
   onVoid: (r: ScanRecord) => void;
 }) {
   const [pending, setPending] = useState<ScanRecord | null>(null);
@@ -38,7 +39,7 @@ export function RecentList({ records, stationName, onVoid }: {
                   </Typography>
                   <Typography variant="body2" color="text.secondary" noWrap>{summary(r)}</Typography>
                 </Box>
-                {(r.scanId || r.status === 'queued') && !r.voided && (
+                {((r.scanId && canRescan) || r.status === 'queued') && !r.voided && (
                   <Button size="small" color="inherit" onClick={() => setPending(r)}>撤銷</Button>
                 )}
               </Stack>
@@ -51,7 +52,7 @@ export function RecentList({ records, stationName, onVoid }: {
         title="撤銷這筆紀錄？"
         danger
         confirmText="撤銷"
-        body={pending ? `撤銷 ${who(pending)} 的${stationName}紀錄後，可以重新掃描。撤銷會留下紀錄。` : ''}
+        body={pending ? `撤銷 ${who(pending)} 的${stationName}紀錄後，${canRescan ? '可以重新掃描' : '因為活動已結束，不能再重新掃描'}。撤銷會留下紀錄。` : ''}
         onClose={() => setPending(null)}
         onConfirm={() => { if (pending) onVoid(pending); }}
       />
