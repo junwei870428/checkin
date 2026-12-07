@@ -1,7 +1,9 @@
 import { Hono } from 'hono';
+import { PASSWORD_MAX, PASSWORD_MIN } from '../../shared/employees';
 import type { Me } from '../../shared/types';
-import { writeAudit } from '../audit';
-import { adminLogin, clearCookie, issueCookie, requireAuth, staffLogin } from '../auth';
+import { audit, writeAudit } from '../audit';
+import { adminLogin, checkCredential, clearCookie, issueCookie, requireAuth, requireUser, staffLogin, USER_SESSION_MS } from '../auth';
+import { hashSecret, newSalt } from '../crypto';
 import { apiError, type AppEnv } from '../env';
 
 const LOGIN_STATUS = { invalid: 401, locked: 401, disabled: 401, ended: 401 } as const;
@@ -30,6 +32,30 @@ export const authRoutes = new Hono<AppEnv>()
     const r = await staffLogin(c.env, account, pin, Date.now());
     if (!r.ok) return apiError(c, LOGIN_STATUS[r.code], r.code, r.message);
     await issueCookie(c, r.payload);
+    return c.json({ ok: true });
+  })
+  .post('/auth/password', requireAuth, requireUser(), async c => {
+    const b = await c.req.json().catch(() => null);
+    const current = str(b?.current, PASSWORD_MAX);
+    const next = typeof b?.next === 'string' ? b.next : '';
+    if (!current) return apiError(c, 400, 'bad_request', '請輸入目前的密碼');
+    if (next.length < PASSWORD_MIN || next.length > PASSWORD_MAX) {
+      return apiError(c, 400, 'bad_request', `新密碼需為 ${PASSWORD_MIN} 到 ${PASSWORD_MAX} 個字元`);
+    }
+    if (next === current) return apiError(c, 400, 'same_password', '新密碼不能和目前的密碼相同');
+    const id = c.get('auth').id;
+    const now = Date.now();
+    const row = await c.env.DB.prepare(
+      'SELECT id, pwd_salt AS salt, pwd_hash AS hash, disabled, fails, lock_until, session_ver FROM users WHERE id = ?',
+    ).bind(id).first<Parameters<typeof checkCredential>[2]>();
+    const r = await checkCredential(c.env, 'users', row, current, now, '目前的密碼不正確');
+    if (!r.ok) return apiError(c, 400, r.code === 'invalid' ? 'wrong_password' : r.code, r.message);
+    const salt = newSalt();
+    const u = await c.env.DB.prepare(
+      'UPDATE users SET pwd_salt = ?, pwd_hash = ?, session_ver = session_ver + 1 WHERE id = ? RETURNING session_ver, name, username',
+    ).bind(salt, await hashSecret(c.env.PEPPER, salt, next), id).first<{ session_ver: number; name: string; username: string }>();
+    await audit(c, 'password_change', `${u!.name}（${u!.username}）`);
+    await issueCookie(c, { t: 'u', id, ver: u!.session_ver, exp: now + USER_SESSION_MS });
     return c.json({ ok: true });
   })
   .post('/auth/logout', c => {
