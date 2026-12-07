@@ -110,7 +110,7 @@ export default function EventDetailPage() {
       {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
       <Tabs
         value={tab.value}
-        onChange={(_, v: string) => setParams({ tab: v }, { replace: true })}
+        onChange={(_, v: string) => { setParams({ tab: v }, { replace: true }); reload(); }}
         variant="scrollable"
         sx={{ mt: 2, mb: 3, borderBottom: 1, borderColor: 'divider' }}
       >
