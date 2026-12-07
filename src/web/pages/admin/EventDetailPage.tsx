@@ -81,17 +81,15 @@ export default function EventDetailPage() {
       <Stack direction="row" spacing={1.5} sx={{ mb: 1, alignItems: 'center', flexWrap: 'wrap' }}>
         <Typography variant="h5" sx={{ fontWeight: 700 }}>{event.name}</Typography>
         <EventStatusChip event={event} />
-        {!ended && (
-          <Button
-            component={Link}
-            to={`/admin/events/${encodeURIComponent(event.id)}/checkin/stations`}
-            variant="outlined"
-            size="small"
-            startIcon={<QrCodeScannerIcon />}
-          >
-            掃描報到
-          </Button>
-        )}
+        <Button
+          component={Link}
+          to={`/admin/events/${encodeURIComponent(event.id)}/checkin/stations`}
+          variant="outlined"
+          size="small"
+          startIcon={<QrCodeScannerIcon />}
+        >
+          {ended ? '補登／上傳離線紀錄' : '掃描報到'}
+        </Button>
         {(phase === 'not_started' || phase === 'rehearsal') && (
           <Button variant="contained" color="warning" size="small" startIcon={<LockOpenIcon />} disabled={busy} onClick={() => setOpenAsk(true)}>
             提早開放報到
@@ -104,7 +102,7 @@ export default function EventDetailPage() {
       )}
       {ended && (
         <Alert severity="warning" sx={{ mt: 2 }}>
-          活動已結束，報到人員不能再刷新的紀錄，{fmtDT(event.endAt + STAFF_GRACE_MS)} 前還可以登入上傳離線紀錄。資料將於 {fmtDate(event.deleteAt)} 自動刪除，需要的話請先匯出報表。
+          活動已結束，報到人員不能再刷新的紀錄，{fmtDT(event.endAt + STAFF_GRACE_MS)} 前還可以登入上傳離線紀錄。漏刷的人請按「補登／上傳離線紀錄」補登，紀錄的時間是補登當下的時間。資料將於 {fmtDate(event.deleteAt)} 自動刪除，需要的話請先匯出報表。
         </Alert>
       )}
       {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}

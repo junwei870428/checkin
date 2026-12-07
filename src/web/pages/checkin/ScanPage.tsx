@@ -160,7 +160,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     }
     if (!record) {
       const now = off.now();
-      const d = decideOffline(event, station, ctx.stations, code, off.data, now);
+      const d = decideOffline(event, station, ctx.stations, code, off.data, now, { allowEnded: !!session.backTo });
       const base = { ...attempt, id: clientId, clientId, at: now, rehearsal: d.rehearsal, employee: d.employee, scanId: null, voided: false };
       if (d.kind === 'queue') {
         off.enqueue({ clientId, stationId: station.id, code, manual, device: DEVICE, scannedAt: now }, d.employee.empNo);
@@ -176,7 +176,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     feedback(record.status);
     setOverlay(record);
     add(record);
-  }, [session.apiBase, station, ctx.stations, event, add, off]);
+  }, [session.apiBase, session.backTo, station, ctx.stations, event, add, off]);
 
   const voidScan = async (r: ScanRecord) => {
     if (r.status === 'queued' && r.clientId) {
@@ -288,7 +288,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         confirmText={session.backTo ? '仍要離開' : '仍要登出'}
         danger
         body={session.backTo
-          ? `這台裝置還有 ${off.queue.length} 筆離線紀錄沒有上傳。離開後紀錄會留在這台裝置，之後用同一個帳號回到這個活動的掃描畫面、恢復連線後會繼續上傳。`
+          ? `這台裝置還有 ${off.queue.length} 筆離線紀錄沒有上傳。離開後紀錄會留在這台裝置，之後用同一個帳號回到這個活動的掃描畫面、恢復連線後會繼續上傳，活動結束後也可以回來上傳。`
           : `這台手機還有 ${off.queue.length} 筆離線紀錄沒有上傳。登出後紀錄會留在這台手機，用同一個帳號重新登入、恢復連線後會繼續上傳。活動結束後 ${STAFF_GRACE_HOURS} 小時內還可以登入上傳，超過就只能請活動承辦人補登。`}
         onClose={() => setLeaveAsk(false)}
         onConfirm={leave}

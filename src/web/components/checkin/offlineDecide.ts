@@ -19,9 +19,10 @@ export function decideOffline(
   code: string,
   data: OfflineData,
   now: number,
+  opts: { allowEnded?: boolean } = {},
 ): OfflineDecision {
   const phase = eventPhase(event, now);
-  if (phase === 'ended') return { kind: 'error', reason: 'ended', employee: null, rehearsal: false };
+  if (phase === 'ended' && !opts.allowEnded) return { kind: 'error', reason: 'ended', employee: null, rehearsal: false };
   if (phase === 'not_started') return { kind: 'error', reason: 'not_started', employee: null, rehearsal: false };
   const rehearsal = phase === 'rehearsal';
   const employee = data.people.get(code) ?? null;

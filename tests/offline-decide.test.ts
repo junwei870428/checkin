@@ -40,6 +40,17 @@ describe('decideOffline', () => {
     expect(decide(CHECKIN, '001023', data(), { ...LIVE, startAt: NOW + 1 })).toMatchObject({ kind: 'error', reason: 'not_started' });
   });
 
+  it('補登（allowEnded）：活動結束後照樣記錄成正式紀錄，其他檢核不變，尚未開始仍不記錄', () => {
+    const ended = { ...LIVE, endAt: NOW };
+    const decideEnded = (station: CheckinStation, code: string, d: OfflineData, event = ended) =>
+      decideOffline(event, station, [CHECKIN, GIFT], code, d, NOW, { allowEnded: true });
+    expect(decideEnded(CHECKIN, '001023', data())).toEqual({ kind: 'queue', employee: WANG, rehearsal: false });
+    expect(decideEnded(CHECKIN, '001023', data({ ck: ['001023'] }))).toMatchObject({ kind: 'dup' });
+    expect(decideEnded(CHECKIN, '999', data())).toMatchObject({ kind: 'error', reason: 'not_in_list' });
+    expect(decideEnded(GIFT, '001023', data())).toMatchObject({ kind: 'error', reason: 'need_checkin' });
+    expect(decideEnded(CHECKIN, '001023', data(), { ...LIVE, startAt: NOW + 1 })).toMatchObject({ kind: 'error', reason: 'not_started' });
+  });
+
   it('演練期間記成演練；存下的若是正式紀錄則不拿來比對', () => {
     const ev = { startAt: NOW + HOUR, endAt: NOW + 2 * HOUR, rehearsal: true };
     expect(decide(CHECKIN, '001023', data({ ck: ['001023'] }, true), ev)).toMatchObject({ kind: 'dup', rehearsal: true });
