@@ -141,10 +141,10 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   };
   if (!p) return unauth();
   if (p.t === 'u') {
-    const u = await c.env.DB.prepare('SELECT role, username, name, disabled, session_ver FROM users WHERE id = ?')
-      .bind(p.id).first<{ role: 'admin' | 'organizer'; username: string; name: string; disabled: number; session_ver: number }>();
+    const u = await c.env.DB.prepare('SELECT role, name, disabled, session_ver FROM users WHERE id = ?')
+      .bind(p.id).first<{ role: 'admin' | 'organizer'; name: string; disabled: number; session_ver: number }>();
     if (!u || u.disabled || u.session_ver !== p.ver) return unauth();
-    c.set('auth', { t: 'u', id: p.id, role: u.role, username: u.username, name: u.name });
+    c.set('auth', { t: 'u', id: p.id, role: u.role, name: u.name });
   } else {
     const s = await c.env.DB.prepare(
       'SELECT s.event_id, s.account, s.holder, s.disabled, s.session_ver, e.end_at FROM staff_accounts s JOIN events e ON e.id = s.event_id WHERE s.id = ?',
