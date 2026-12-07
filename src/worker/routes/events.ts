@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { eventPhase, RETAIN_MS, type EventDetail, type Scope, type StationKind } from '../../shared/event';
 import {
-  CODE_RE, MAX_MEMBERS, MAX_STATIONS, NAME_MAX, STATION_NAME_MAX,
+  CODE_RE, END_IN_PAST, MAX_MEMBERS, MAX_STATIONS, NAME_MAX, STATION_NAME_MAX,
   type CreateEventBody, type EventListItem, type MembersResult, type ScopeGroup, type ScopeOptions, type StationInput, type UpdateEventBody,
 } from '../../shared/events-admin';
 import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRow } from '../access';
@@ -253,8 +253,11 @@ export const eventRoutes = new Hono<AppEnv>()
     const ev = r.event;
     const u = parseUpdate(await readJson(c));
     if (typeof u === 'string') return bad(c, u);
-    if (eventPhase(ev, Date.now()) === 'ended' && (u.startAt !== ev.startAt || u.endAt !== ev.endAt)) {
-      return bad(c, '活動已結束，開始與結束時間不能再修改');
+    const now = Date.now();
+    if (eventPhase(ev, now) === 'ended') {
+      if (u.startAt !== ev.startAt || u.endAt !== ev.endAt) return bad(c, '活動已結束，開始與結束時間不能再修改');
+    } else if (u.endAt <= now) {
+      return bad(c, END_IN_PAST);
     }
     const db = c.env.DB;
     const { results: current } = await db.prepare(

@@ -233,6 +233,21 @@ describe('PUT /api/events/:id', () => {
     expect(d.stations.map(x => x.name)).toEqual(['進場', '禮品']);
   });
 
+  it('活動還沒結束時，結束時間不能改到現在之前', async () => {
+    const s = await setup();
+    const now = Date.now();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt: now - 3 * HOUR, endAt: now + HOUR });
+    const res = await call(s.env, 'PUT', `/api/events/${ev.id}`, {
+      cookie: s.owner.cookie,
+      body: await putBody(s, ev.id, { name: '不該被存', endAt: now - HOUR }),
+    });
+    expect(res.status).toBe(400);
+    expect(res.json.error.message).toBe('結束時間必須晚於現在。要提早結束請用「立即結束活動」');
+    const d = await detail(s, ev.id);
+    expect(d.name).not.toBe('不該被存');
+    expect(d.endAt).toBe(now + HOUR);
+  });
+
   it.each([
     ['範圍類型不明', { scope: { type: 'company' } }],
     ['指定廠別但沒選', { scope: { type: 'plants', plants: [] } }],

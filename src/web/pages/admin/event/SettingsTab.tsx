@@ -2,7 +2,7 @@ import SaveIcon from '@mui/icons-material/Save';
 import { Alert, Box, Button, FormControlLabel, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useRef, useState } from 'react';
 import { eventPhase, type EventDetail, type Scope } from '../../../../shared/event';
-import { NAME_MAX, type UpdateEventBody } from '../../../../shared/events-admin';
+import { END_IN_PAST, NAME_MAX, type UpdateEventBody } from '../../../../shared/events-admin';
 import { api, ApiError } from '../../../api';
 import { useNotify } from '../../../components/notify';
 import { fromLocalInput, toLocalInput } from '../../../format';
@@ -50,7 +50,8 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
   const startAt = ended ? event.startAt : fromLocalInput(draft.start);
   const endAt = ended ? event.endAt : fromLocalInput(draft.end);
   const scopeEmpty = (draft.scope.type === 'plants' && !draft.scope.plants.length) || (draft.scope.type === 'depts' && !draft.scope.depts.length);
-  const valid = !!draft.name.trim() && endAt > startAt && !scopeEmpty && draft.stations.every(s => s.name.trim());
+  const endPast = !ended && endAt <= Date.now();
+  const valid = !!draft.name.trim() && endAt > startAt && !endPast && !scopeEmpty && draft.stations.every(s => s.name.trim());
 
   const save = async () => {
     setBusy(true);
@@ -84,7 +85,7 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
             <TextField label="開始時間" type="datetime-local" fullWidth disabled={ended} value={draft.start}
               onChange={e => setDraft({ ...draft, start: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
             <TextField label="結束時間" type="datetime-local" fullWidth disabled={ended} value={draft.end}
-              onChange={e => setDraft({ ...draft, end: e.target.value })} error={!ended && endAt <= startAt}
+              onChange={e => setDraft({ ...draft, end: e.target.value })} error={endPast || (!ended && endAt <= startAt)}
               slotProps={{ inputLabel: { shrink: true } }} />
           </Stack>
           {ended && <Typography variant="body2" color="text.secondary">活動已結束，開始與結束時間不能再修改。</Typography>}
@@ -97,6 +98,7 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
 
       <Stack spacing={1.5}>
         {error && <Alert severity="error">{error}</Alert>}
+        {endPast && <Alert severity="warning">{END_IN_PAST}</Alert>}
         <Stack direction="row" spacing={1.5}>
           <Button variant="contained" size="large" startIcon={<SaveIcon />} disabled={!valid || busy} onClick={save}>儲存設定</Button>
           <Button size="large" disabled={busy} onClick={() => { setDraft(toDraft(event)); setError(''); }}>還原</Button>

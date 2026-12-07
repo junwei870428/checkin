@@ -6,6 +6,7 @@ export const STATION_NAME_MAX = 30;
 export const MAX_STATIONS = 10;
 export const MAX_MEMBERS = 5000;
 export const STAFF_BATCH_MAX = 50;
+export const END_IN_PAST = '結束時間必須晚於現在。要提早結束請用「立即結束活動」';
 
 export interface EventListItem {
   id: string;
