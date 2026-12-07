@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STAFF_GRACE_MS } from '../src/shared/event';
 import type { Me } from '../src/shared/types';
-import { USER_SESSION_MS, verifySession } from '../src/worker/auth';
+import { LOCK_MS, USER_SESSION_MS, verifySession } from '../src/worker/auth';
 import type { Bindings } from '../src/worker/env';
 import { call, cookieFor, makeEnv, seedEvent, seedStaff, seedUser } from './helpers/d1';
 
@@ -113,6 +113,71 @@ describe('POST /api/auth/staff-login', () => {
     expect(res.status).toBe(401);
     expect(res.json.error).toEqual({ code: 'ended', message: '活動已結束，報到帳號已失效' });
     expect(res.headers.get('set-cookie')).toBeNull();
+  });
+});
+
+describe('登入鎖定', () => {
+  async function setup() {
+    const env = makeEnv();
+    const admin = await seedUser(env, { username: 'boss', role: 'admin' });
+    const ev = await seedEvent(env, { ownerId: admin.id });
+    const staff = await seedStaff(env, { eventId: ev.id, account: 'XMAS-01' });
+    return { env, admin, staff };
+  }
+  const adminLogin = (env: Bindings, password: string) => call(env, 'POST', '/api/auth/admin-login', { body: { username: 'boss', password } });
+  const staffLogin = (env: Bindings, pin: string) => call(env, 'POST', '/api/auth/staff-login', { body: { account: 'XMAS-01', pin } });
+
+  it('後台帳號連續輸錯 5 次鎖定 15 分鐘，鎖定中輸入正確的密碼也不能登入，到期後可以', async () => {
+    const { env, admin } = await setup();
+    for (let i = 0; i < 4; i++) expect((await adminLogin(env, 'wrong')).json.error).toEqual({ code: 'invalid', message: '帳號或密碼錯誤' });
+    const fifth = await adminLogin(env, 'wrong');
+    expect(fifth.status).toBe(401);
+    expect(fifth.json.error.code).toBe('locked');
+    expect(fifth.json.error.message).toMatch(/^輸入錯誤次數過多，此帳號已鎖定至 \d\d:\d\d$/);
+    const lockUntil = (await env.DB.prepare('SELECT lock_until FROM users WHERE id = ?').bind(admin.id).first<number>('lock_until'))!;
+    expect(Math.abs(lockUntil - (Date.now() + LOCK_MS))).toBeLessThan(5000);
+
+    const refused = await adminLogin(env, admin.password);
+    expect(refused.status).toBe(401);
+    expect(refused.json.error.code).toBe('locked');
+    expect(refused.json.error.message).toMatch(/^此帳號已鎖定，請於 \d\d:\d\d 後再試$/);
+    expect(refused.headers.get('set-cookie')).toBeNull();
+
+    await env.DB.prepare('UPDATE users SET lock_until = ? WHERE id = ?').bind(Date.now() - 1, admin.id).run();
+    for (let i = 0; i < 4; i++) expect((await adminLogin(env, 'wrong')).json.error.code).toBe('invalid');
+    expect((await adminLogin(env, admin.password)).status).toBe(200);
+  });
+
+  it('後台帳號同時送出 20 次錯誤的密碼：帳號被鎖定，之後正確的密碼也不能登入', async () => {
+    const { env, admin } = await setup();
+    const codes = (await Promise.all(Array.from({ length: 20 }, () => adminLogin(env, 'wrong')))).map(r => r.json.error.code);
+    expect(codes.filter(c => c === 'invalid')).toHaveLength(4);
+    expect(codes.filter(c => c === 'locked')).toHaveLength(16);
+    const res = await adminLogin(env, admin.password);
+    expect(res.status).toBe(401);
+    expect(res.json.error.code).toBe('locked');
+    expect(res.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('報到帳號同時送出 20 次錯誤的 PIN 碼：帳號被鎖定，之後正確的 PIN 碼也不能登入，訊息提示可請承辦人解鎖', async () => {
+    const { env, staff } = await setup();
+    const codes = (await Promise.all(Array.from({ length: 20 }, () => staffLogin(env, '000000')))).map(r => r.json.error.code);
+    expect(codes.filter(c => c === 'invalid')).toHaveLength(4);
+    expect(codes.filter(c => c === 'locked')).toHaveLength(16);
+    const res = await staffLogin(env, staff.pin);
+    expect(res.status).toBe(401);
+    expect(res.json.error.code).toBe('locked');
+    expect(res.json.error.message).toMatch(/^此帳號已鎖定，請於 \d\d:\d\d 後再試，或請活動承辦人解鎖$/);
+  });
+
+  it('改密碼時同時送出 20 次錯誤的目前密碼：帳號被鎖定，之後正確的目前密碼也被拒絕', async () => {
+    const { env, admin } = await setup();
+    const change = (current: string) => call(env, 'POST', '/api/auth/password', { cookie: admin.cookie, body: { current, next: 'new-pass-123' } });
+    const codes = (await Promise.all(Array.from({ length: 20 }, () => change('wrong-pass')))).map(r => r.json.error.code);
+    expect(codes.filter(c => c === 'wrong_password')).toHaveLength(4);
+    expect(codes.filter(c => c === 'locked')).toHaveLength(16);
+    expect((await change(admin.password)).json.error.code).toBe('locked');
+    expect((await adminLogin(env, admin.password)).json.error.code).toBe('locked');
   });
 });
 
