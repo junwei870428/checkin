@@ -15,6 +15,7 @@ import { api, ApiError } from '../../api';
 import { useAuth } from '../../auth';
 import { CameraPanel } from '../../components/checkin/CameraPanel';
 import { errorMessage, loadCheckinContext, updateCachedCount, useLoad } from '../../components/checkin/data';
+import { FailedList } from '../../components/checkin/FailedList';
 import { feedback, primeAudio } from '../../components/checkin/feedback';
 import { ManualPanel } from '../../components/checkin/ManualPanel';
 import { PhaseAlert } from '../../components/checkin/PhaseAlert';
@@ -24,8 +25,9 @@ import { phaseAfterScan, recordFromError, recordFromResponse, useRecent, type Sc
 import { ScannerPanel } from '../../components/checkin/ScannerPanel';
 import { useCheckinSession, type CheckinSession } from '../../components/checkin/session';
 import { useWakeLock } from '../../components/checkin/wakeLock';
-import { isNetworkError, newClientId, useOffline, type ReplayOutcome } from '../../components/checkin/offline';
+import { isNetworkError, newClientId, useOffline } from '../../components/checkin/offline';
 import { decideOffline } from '../../components/checkin/offlineDecide';
+import { replaySummary, type ReplayOutcome } from '../../components/checkin/offlineQueue';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Loading } from '../../components/Loading';
 import { useNotify } from '../../components/notify';
@@ -86,12 +88,9 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
   const [leaveAsk, setLeaveAsk] = useState(false);
 
   const onReplay = useCallback((outcomes: ReplayOutcome[]) => {
-    let dup = 0;
-    let failed = 0;
     for (const o of outcomes) {
       if ('error' in o) {
-        failed++;
-        update(o.item.clientId, { status: 'error', title: `補送失敗：${o.error.message}`, detail: null });
+        update(o.item.clientId, { status: 'error', title: `上傳失敗：${o.error}`, detail: null });
         continue;
       }
       const r = recordFromResponse(o.res, { code: o.item.code, manual: o.item.manual }, station, ctx.stations);
@@ -99,13 +98,11 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         update(o.item.clientId, { status: 'ok', title: r.title, detail: '已補送', scanId: r.scanId });
         if (o.item.stationId === station.id && o.res.rehearsal === (phase === 'rehearsal')) setCount(o.res.passedCount);
       } else {
-        if (o.res.status === 'dup') dup++;
-        else failed++;
         update(o.item.clientId, { status: o.res.status, title: `補送時發現：${r.title}`, detail: r.detail });
       }
     }
-    const extra = [dup && `其中 ${dup} 筆別台已刷過`, failed && `${failed} 筆被拒絕`].filter(Boolean).join('，');
-    notify(`已補送 ${outcomes.length} 筆離線紀錄${extra ? `，${extra}，請看最近紀錄` : ''}`, extra ? 'warning' : 'success');
+    const summary = replaySummary(outcomes);
+    notify(summary.message, summary.severity);
   }, [update, station, ctx.stations, phase, notify]);
   const off = useOffline(session, ctx.event, onReplay);
   const pendingHere = off.queue.filter(q => q.stationId === station.id).length;
@@ -274,6 +271,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         {mode === 'camera' && <CameraPanel onCode={handleCode} />}
         {mode === 'manual' && <ManualPanel session={session} onCode={handleCode} />}
 
+        <FailedList items={off.failed} stations={ctx.stations} onResolve={off.resolveFailed} />
         <RecentList records={list} stationName={station.name} onVoid={voidScan} />
       </Container>
 

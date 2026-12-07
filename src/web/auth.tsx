@@ -23,7 +23,7 @@ function cachedStaff(): Me | null {
 }
 function clearOfflineCache() {
   try {
-    for (const k of Object.keys(localStorage)) if (k.startsWith('ck.off.') && !k.endsWith('.queue')) localStorage.removeItem(k);
+    for (const k of Object.keys(localStorage)) if (k.startsWith('ck.off.') && !/\.(queue|failed)$/.test(k)) localStorage.removeItem(k);
   } catch {
   }
 }
