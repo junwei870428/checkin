@@ -409,13 +409,23 @@ describe('離線補送', () => {
 
   it.each([
     ['刷卡時間比伺服器快超過 1 分鐘', { scannedAt: Date.now() + 5 * 60_000 }],
-    ['刷卡時間超過 1 天前', { scannedAt: Date.now() - 2 * 86_400_000 }],
+    ['刷卡時間超過 1 天前，也早於活動開始', { scannedAt: Date.now() - 2 * 86_400_000 }],
     ['刷卡時間不是數字', { scannedAt: '123' }],
     ['clientId 格式不對', { clientId: 'bad id!' }],
   ])('%s 回 400', async (_, extra) => {
     const { env, checkin, scan } = await setup();
     expect((await scan({ stationId: checkin, code: '001023', ...extra })).status).toBe(400);
     expect(await rows(env)).toHaveLength(0);
+  });
+
+  it('活動開始之後刷的紀錄，超過 1 天才上傳也收下，保留刷卡當下的時間', async () => {
+    const startAt = Date.now() - 30 * HOUR;
+    const { env, checkin, scan } = await setup({ startAt, endAt: Date.now() + HOUR });
+    const res = await scan({ stationId: checkin, code: '001023', clientId: CID, scannedAt: startAt + HOUR });
+    expect(res.json).toMatchObject({ status: 'ok', rehearsal: false, scan: { id: CID, scannedAt: startAt + HOUR } });
+    const early = await scan({ stationId: checkin, code: '002001', clientId: 'offline-0002-abcd', scannedAt: startAt - HOUR });
+    expect(early.status).toBe(400);
+    expect(await rows(env)).toEqual([{ id: CID, scanned_at: startAt + HOUR }]);
   });
 });
 
@@ -511,6 +521,17 @@ describe('後台帳號直接掃描：/api/events/:id/checkin', () => {
       body: { stationId: checkin, code: '001023', clientId: 'offline-0001-abcd', scannedAt: endAt - 60_000 }, cookie: owner.cookie,
     });
     expect(res.json).toMatchObject({ status: 'ok', rehearsal: false, scan: { id: 'offline-0001-abcd', scannedAt: endAt - 60_000 } });
+  });
+
+  it('活動結束 2 天後，後台帳號仍可上傳活動期間離線刷的紀錄，不會因為超過 1 天被拒收', async () => {
+    const endAt = Date.now() - 48 * HOUR;
+    const { env, ev, owner, checkin } = await setup({ startAt: endAt - 2 * HOUR, endAt });
+    const res = await call<ScanResponse>(env, 'POST', `${base(ev.id)}/scan`, {
+      body: { stationId: checkin, code: '001023', clientId: 'offline-0001-abcd', scannedAt: endAt - 60_000 }, cookie: owner.cookie,
+    });
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ status: 'ok', rehearsal: false, scan: { id: 'offline-0001-abcd', scannedAt: endAt - 60_000 }, passedCount: 1 });
+    expect(await scanRows(env)).toEqual([expect.objectContaining({ emp_no: '001023', rehearsal: 0, scanned_at: endAt - 60_000 })]);
   });
 
   it('名單與已通過清單回傳該活動的資料', async () => {
