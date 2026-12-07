@@ -74,6 +74,14 @@ export interface ImportLog {
 }
 
 export const USERNAME_PATTERN = /^[A-Za-z0-9._-]{2,64}$/;
+export const PASSWORD_MIN = 8;
+export const PASSWORD_MAX = 128;
+
+export interface ChangePasswordBody {
+  current: string;
+  next: string;
+}
+
 export const USERNAME_HINT = '2 到 64 個英文字母、數字或 . _ -';
 
 export interface UserAccount {

@@ -68,7 +68,7 @@ interface Credential {
 
 const DUMMY_SALT = '00000000000000000000000000000000';
 
-async function checkCredential(
+export async function checkCredential(
   env: Bindings,
   table: 'users' | 'staff_accounts',
   row: Credential | null,
