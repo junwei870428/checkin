@@ -1,4 +1,4 @@
-import type { Device, ScanResponse } from '../../../shared/checkin';
+import { SCAN_REASON_TEXT, type Device, type ScanResponse } from '../../../shared/checkin';
 import { ApiError } from '../../apiError';
 
 export interface QueueItem {
@@ -29,39 +29,41 @@ export function classifyUploadError(e: unknown): UploadError {
   return retry ? { kind: 'transient' } : { kind: 'permanent', message: e.message };
 }
 
-export type UploadResult = { ok: true } | { ok: false; error: unknown; name: string | null };
+export type StoredResponse = Exclude<ScanResponse, { status: 'error' }>;
+
+export type UploadResult = { ok: true; res: ScanResponse } | { ok: false; error: unknown };
+
+export type UploadVerdict = { kind: 'stored'; res: StoredResponse } | UploadError;
+
+export function judgeUpload(r: UploadResult): UploadVerdict {
+  if (!r.ok) return classifyUploadError(r.error);
+  return r.res.status === 'error' ? { kind: 'permanent', message: SCAN_REASON_TEXT[r.res.reason] } : { kind: 'stored', res: r.res };
+}
+
+export type ReplayOutcome = { item: QueueItem; res: StoredResponse } | { item: QueueItem; error: string };
 
 export interface UploadStep {
   store: OfflineStore;
   next: 'continue' | 'stop';
-  failed: FailedItem | null;
+  outcome: ReplayOutcome | null;
 }
 
-export function settleUpload(store: OfflineStore, item: QueueItem, r: UploadResult): UploadStep {
+export function settleUpload(store: OfflineStore, item: QueueItem, r: UploadResult, name: string | null): UploadStep {
+  const v = judgeUpload(r);
+  if (v.kind === 'transient' || v.kind === 'auth') return { store, next: 'stop', outcome: null };
   const queue = store.queue.filter(q => q.clientId !== item.clientId);
-  if (r.ok) return { store: { ...store, queue }, next: 'continue', failed: null };
-  const e = classifyUploadError(r.error);
-  if (e.kind !== 'permanent') return { store, next: 'stop', failed: null };
-  const failed: FailedItem = { ...item, message: e.message, name: r.name };
-  return { store: { queue, failed: [...store.failed, failed] }, next: 'continue', failed };
+  if (v.kind === 'stored') return { store: { ...store, queue }, next: 'continue', outcome: { item, res: v.res } };
+  const failed: FailedItem = { ...item, message: v.message, name };
+  return { store: { queue, failed: [...store.failed, failed] }, next: 'continue', outcome: { item, error: v.message } };
 }
-
-export type ReplayOutcome = { item: QueueItem; res: ScanResponse } | { item: QueueItem; error: string };
 
 export function replaySummary(outcomes: ReplayOutcome[]): { message: string; severity: 'success' | 'warning' } {
-  let dup = 0;
-  let rejected = 0;
-  let failed = 0;
-  for (const o of outcomes) {
-    if ('error' in o) failed++;
-    else if (o.res.status === 'dup') dup++;
-    else if (o.res.status === 'error') rejected++;
-  }
+  const failed = outcomes.filter(o => 'error' in o).length;
+  const dup = outcomes.filter(o => 'res' in o && o.res.status === 'dup').length;
   const sent = outcomes.length - failed;
-  const notes = [dup && `其中 ${dup} 筆別台已刷過`, rejected && `${rejected} 筆被拒絕`].filter(Boolean).join('，');
   const message = [
-    sent && `已補送 ${sent} 筆離線紀錄${notes ? `，${notes}，請看最近紀錄` : ''}`,
+    sent && `已補送 ${sent} 筆離線紀錄${dup ? `，其中 ${dup} 筆別台已刷過，請看最近紀錄` : ''}`,
     failed && `${failed} 筆上傳失敗，請看「上傳失敗的紀錄」`,
   ].filter(Boolean).join('；');
-  return { message, severity: notes || failed ? 'warning' : 'success' };
+  return { message, severity: dup || failed ? 'warning' : 'success' };
 }

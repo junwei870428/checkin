@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { staffLabel, type CheckinPerson, type CheckinStation, type ScanReason, type ScanResponse } from '../../../shared/checkin';
+import { SCAN_REASON_TEXT, staffLabel, type CheckinPerson, type CheckinStation, type ScanResponse } from '../../../shared/checkin';
 import type { EventPhase } from '../../../shared/event';
 import { fmtDate, fmtTime } from '../../format';
 
@@ -25,15 +25,6 @@ export interface ScanAttempt {
   manual: boolean;
 }
 
-const REASON_TITLE: Record<ScanReason, string> = {
-  ended: '活動已結束',
-  not_started: '活動尚未開始',
-  not_found: '查無此工號',
-  inactive: '此工號已停用',
-  out_of_scope: '不在本活動名單',
-  need_checkin: '尚未完成入場報到',
-};
-
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 export function recordFromResponse(
@@ -56,7 +47,7 @@ export function recordFromResponse(
         const checkin = stations.find(s => s.kind === 'checkin');
         if (checkin) detail = `請先到「${checkin.name}」報到`;
       }
-      return { ...base, status: 'error', title: REASON_TITLE[res.reason], detail };
+      return { ...base, status: 'error', title: SCAN_REASON_TEXT[res.reason], detail };
     }
   }
 }

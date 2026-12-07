@@ -128,16 +128,15 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
         const body: ScanRequest = { stationId: item.stationId, code: item.code, manual: item.manual, device: item.device, clientId: item.clientId, scannedAt: item.scannedAt };
         let result: UploadResult;
         try {
-          outcomes.push({ item, res: await api.post<ScanResponse>(`${apiBase}/scan`, body, { timeoutMs: REPLAY_TIMEOUT_MS }) });
-          result = { ok: true };
+          result = { ok: true, res: await api.post<ScanResponse>(`${apiBase}/scan`, body, { timeoutMs: REPLAY_TIMEOUT_MS }) };
         } catch (error) {
-          result = { ok: false, error, name: data.current.people.get(item.code)?.name ?? null };
+          result = { ok: false, error };
         }
-        const step = settleUpload(storeRef.current, item, result);
+        const step = settleUpload(storeRef.current, item, result, data.current.people.get(item.code)?.name ?? null);
         setStore(step.store);
-        if (step.failed) {
-          removePassed(item.stationId, item.code);
-          outcomes.push({ item, error: step.failed.message });
+        if (step.outcome) {
+          outcomes.push(step.outcome);
+          if ('error' in step.outcome) removePassed(item.stationId, item.code);
         }
         if (step.next === 'stop') {
           if (!result.ok && isNetworkError(result.error)) setOn(false);
