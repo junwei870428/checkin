@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ScanResponse } from '../src/shared/checkin';
 import { ApiError } from '../src/web/apiError';
 import {
-  classifyUploadError, judgeUpload, replaySummary, settleUpload,
+  classifyUploadError, judgeUpload, replaySummary, settleUpload, uploadQueue,
   type FailedItem, type OfflineStore, type QueueItem, type ReplayOutcome, type StoredResponse, type UploadResult,
 } from '../src/web/components/checkin/offlineQueue';
 
@@ -101,21 +101,88 @@ describe('settleUpload', () => {
     expect(settleUpload(store, b, fail(http(404, '找不到這個活動')), null).store.failed[1]).toMatchObject({ code: '002001', name: null, message: '找不到這個活動' });
   });
 
-  it('一輪補送：成功的移除、沒被收下的進失敗清單、遇到暫時性錯誤就停，沒有任何一筆消失', () => {
-    const c = item('c-c', '003001');
-    const d = item('c-d', '004001');
-    const e = item('c-e', '005001');
-    const results: UploadResult[] = [sent(OK), fail(http(400, '這個關卡不屬於本活動')), sent(NEED_CHECKIN), fail(http(503)), sent(OK)];
-    let s: OfflineStore = { queue: [a, b, c, d, e], failed: [] };
-    for (const [i, q] of [a, b, c, d, e].entries()) {
-      const step = settleUpload(s, q, results[i], '李小華');
-      s = step.store;
-      if (step.next === 'stop') break;
-    }
-    expect(s).toEqual({
-      queue: [d, e],
-      failed: [{ ...b, message: '這個關卡不屬於本活動', name: '李小華' }, { ...c, message: '尚未完成入場報到', name: '李小華' }],
+  it('上傳途中被使用者撤銷的那一筆被伺服器拒收：已經不在待上傳，不放進上傳失敗清單', () => {
+    const voided: OfflineStore = { queue: [b], failed: [old] };
+    const step = settleUpload(voided, a, fail(http(400, '這個關卡不屬於本活動')), '王小明');
+    expect(step.store).toBe(voided);
+    expect(step).toMatchObject({ next: 'continue', outcome: null });
+  });
+});
+
+describe('uploadQueue', () => {
+  const [a, b, c, d, e] = ['001023', '002001', '003001', '004001', '005001'].map((code, i) => item(`c-${i}`, code));
+  const NAMES: Record<string, string> = { '002001': '李小華' };
+
+  function device(queue: QueueItem[], reply: (q: QueueItem, dev: { store: OfflineStore }) => ScanResponse | Error) {
+    const dev: { store: OfflineStore } = { store: { queue, failed: [] } };
+    const sentCodes: string[] = [];
+    const run = () => uploadQueue({
+      store: () => dev.store,
+      save: next => { dev.store = next; },
+      send: async q => {
+        sentCodes.push(q.code);
+        const r = reply(q, dev);
+        if (r instanceof Error) throw r;
+        return r;
+      },
+      nameOf: code => NAMES[code] ?? null,
     });
+    return { dev, sentCodes, run };
+  }
+
+  it('一輪補送：成功的移除、沒被收下的進失敗清單、遇到暫時性錯誤就停，後面的不送，沒有任何一筆消失', async () => {
+    const busy = http(503);
+    const replies: Record<string, ScanResponse | Error> = { [a.code]: OK, [b.code]: http(400, '這個關卡不屬於本活動'), [c.code]: NEED_CHECKIN, [d.code]: busy };
+    const { dev, sentCodes, run } = device([a, b, c, d, e], q => replies[q.code]);
+    const round = await run();
+    expect(sentCodes).toEqual([a.code, b.code, c.code, d.code]);
+    expect(dev.store).toEqual({
+      queue: [d, e],
+      failed: [{ ...b, message: '這個關卡不屬於本活動', name: '李小華' }, { ...c, message: '尚未完成入場報到', name: null }],
+    });
+    expect(round.outcomes).toEqual([{ item: a, res: OK }, { item: b, error: '這個關卡不屬於本活動' }, { item: c, error: '尚未完成入場報到' }]);
+    expect(round.stoppedBy).toBe(busy);
+  });
+
+  it('全部送達時待上傳清空，沒有被中斷', async () => {
+    const { dev, run } = device([a, b], () => OK);
+    expect(await run()).toEqual({ outcomes: [{ item: a, res: OK }, { item: b, res: OK }], stoppedBy: null });
+    expect(dev.store).toEqual({ queue: [], failed: [] });
+  });
+
+  it.each([
+    ['連不上', http(0)],
+    ['登入失效', http(401)],
+    ['程式例外', new TypeError('boom')],
+  ])('第一筆就遇到%s：整個待上傳原封不動，回報是什麼錯誤讓這一輪停下來', async (_, error) => {
+    const { dev, sentCodes, run } = device([a, b], () => error);
+    const before = dev.store;
+    const round = await run();
+    expect(round.outcomes).toEqual([]);
+    expect(round.stoppedBy).toBe(error);
+    expect(dev.store).toBe(before);
+    expect(sentCodes).toEqual([a.code]);
+  });
+
+  it('前面幾筆上傳時被使用者撤銷的紀錄不會送出，也不會出現在結果裡', async () => {
+    const { dev, sentCodes, run } = device([a, b, c], (q, x) => {
+      if (q === a) x.store = { ...x.store, queue: x.store.queue.filter(i => i !== c) };
+      return OK;
+    });
+    const round = await run();
+    expect(sentCodes).toEqual([a.code, b.code]);
+    expect(round.outcomes.map(o => o.item)).toEqual([a, b]);
+    expect(dev.store).toEqual({ queue: [], failed: [] });
+  });
+
+  it('上傳途中新刷進來的紀錄留到下一輪', async () => {
+    const { dev, sentCodes, run } = device([a], (_, x) => {
+      x.store = { ...x.store, queue: [...x.store.queue, e] };
+      return OK;
+    });
+    await run();
+    expect(sentCodes).toEqual([a.code]);
+    expect(dev.store.queue).toEqual([e]);
   });
 });
 

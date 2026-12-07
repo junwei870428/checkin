@@ -53,8 +53,34 @@ export function settleUpload(store: OfflineStore, item: QueueItem, r: UploadResu
   if (v.kind === 'transient' || v.kind === 'auth') return { store, next: 'stop', outcome: null };
   const queue = store.queue.filter(q => q.clientId !== item.clientId);
   if (v.kind === 'stored') return { store: { ...store, queue }, next: 'continue', outcome: { item, res: v.res } };
+  if (queue.length === store.queue.length) return { store, next: 'continue', outcome: null };
   const failed: FailedItem = { ...item, message: v.message, name };
   return { store: { queue, failed: [...store.failed, failed] }, next: 'continue', outcome: { item, error: v.message } };
+}
+
+export interface UploadIO {
+  store: () => OfflineStore;
+  save: (next: OfflineStore) => void;
+  send: (item: QueueItem) => Promise<ScanResponse>;
+  nameOf: (code: string) => string | null;
+}
+
+export async function uploadQueue(io: UploadIO): Promise<{ outcomes: ReplayOutcome[]; stoppedBy: unknown }> {
+  const outcomes: ReplayOutcome[] = [];
+  for (const item of [...io.store().queue]) {
+    if (!io.store().queue.some(q => q.clientId === item.clientId)) continue;
+    let result: UploadResult;
+    try {
+      result = { ok: true, res: await io.send(item) };
+    } catch (error) {
+      result = { ok: false, error };
+    }
+    const step = settleUpload(io.store(), item, result, io.nameOf(item.code));
+    io.save(step.store);
+    if (step.outcome) outcomes.push(step.outcome);
+    if (step.next === 'stop') return { outcomes, stoppedBy: result.ok ? null : result.error };
+  }
+  return { outcomes, stoppedBy: null };
 }
 
 export function replaySummary(outcomes: ReplayOutcome[]): { message: string; severity: 'success' | 'warning' } {

@@ -3,7 +3,7 @@ import type { PassedSnapshot, ScanRequest, ScanResponse } from '../../../shared/
 import { api, ApiError } from '../../api';
 import { loadPeople } from './data';
 import type { OfflineData } from './offlineDecide';
-import { settleUpload, type FailedItem, type OfflineStore, type QueueItem, type ReplayOutcome, type UploadResult } from './offlineQueue';
+import { uploadQueue, type FailedItem, type OfflineStore, type QueueItem, type ReplayOutcome } from './offlineQueue';
 import type { CheckinSession } from './session';
 
 const PROBE_MS = 10_000;
@@ -134,27 +134,20 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
   const flush = useCallback(async () => {
     if (flushing.current || !storeRef.current.queue.length) return;
     flushing.current = true;
-    const outcomes: ReplayOutcome[] = [];
+    let outcomes: ReplayOutcome[] = [];
     try {
-      for (const item of [...storeRef.current.queue]) {
-        const body: ScanRequest = { stationId: item.stationId, code: item.code, manual: item.manual, device: item.device, clientId: item.clientId, scannedAt: item.scannedAt };
-        let result: UploadResult;
-        try {
-          result = { ok: true, res: await api.post<ScanResponse>(`${apiBase}/scan`, body, { timeoutMs: REPLAY_TIMEOUT_MS }) };
-        } catch (error) {
-          result = { ok: false, error };
-        }
-        const step = settleUpload(storeRef.current, item, result, data.current.people.get(item.code)?.name ?? null);
-        setStore(step.store);
-        if (step.outcome) {
-          outcomes.push(step.outcome);
-          if ('error' in step.outcome) removePassed(item.stationId, item.code);
-        }
-        if (step.next === 'stop') {
-          if (!result.ok && isNetworkError(result.error)) setOn(false);
-          break;
-        }
-      }
+      const round = await uploadQueue({
+        store: () => storeRef.current,
+        save: setStore,
+        send: item => {
+          const body: ScanRequest = { stationId: item.stationId, code: item.code, manual: item.manual, device: item.device, clientId: item.clientId, scannedAt: item.scannedAt };
+          return api.post<ScanResponse>(`${apiBase}/scan`, body, { timeoutMs: REPLAY_TIMEOUT_MS });
+        },
+        nameOf: code => data.current.people.get(code)?.name ?? null,
+      });
+      outcomes = round.outcomes;
+      for (const o of outcomes) if ('error' in o) removePassed(o.item.stationId, o.item.code);
+      if (isNetworkError(round.stoppedBy)) setOn(false);
       if (!storeRef.current.queue.length) {
         setOn(true);
         await refresh().catch(() => {});

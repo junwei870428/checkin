@@ -96,7 +96,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
       }
       const r = recordFromResponse(o.res, { code: o.item.code, manual: o.item.manual }, station, ctx.stations);
       if (o.res.status === 'ok') {
-        update(o.item.clientId, { status: 'ok', title: r.title, detail: '已補送', scanId: r.scanId });
+        update(o.item.clientId, { status: 'ok', title: r.title, detail: '已補送', scanId: r.scanId, voided: false });
         if (o.item.stationId === station.id && o.res.rehearsal === (phase === 'rehearsal')) setCount(o.res.passedCount);
       } else {
         update(o.item.clientId, { status: o.res.status, title: `補送時發現：${r.title}`, detail: r.detail });
