@@ -481,6 +481,38 @@ describe('後台帳號直接掃描：/api/events/:id/checkin', () => {
     expect((await scanRows(env))[0]).toMatchObject({ voided_at: expect.any(Number), voided_by: '林承辦' });
   });
 
+  it('活動結束後是補登：後台帳號的掃描存成正式紀錄，時間是補登當下；報到人員帳號照樣被拒絕', async () => {
+    const endAt = Date.now() - HOUR;
+    const { env, ev, owner, checkin, gift, scan } = await setup({ startAt: endAt - 2 * HOUR, endAt });
+    const ctx = await call<CheckinContext>(env, 'GET', `${base(ev.id)}/context`, { cookie: owner.cookie });
+    expect(ctx.json.phase).toBe('ended');
+
+    const before = Date.now();
+    const res = await call<ScanResponse>(env, 'POST', `${base(ev.id)}/scan`, { body: { stationId: checkin, code: '001023', manual: true }, cookie: owner.cookie });
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ status: 'ok', rehearsal: false, employee: WANG, scan: { byAccount: '林承辦' }, passedCount: 1 });
+    expect(res.json.scan!.scannedAt).toBeGreaterThanOrEqual(before);
+    expect(await scanRows(env)).toEqual([expect.objectContaining({ emp_no: '001023', station_id: checkin, rehearsal: 0, manual: 1, scanned_at: res.json.scan!.scannedAt })]);
+    expect(await passedCount(env, checkin)).toBe(1);
+
+    const again = await call<ScanResponse>(env, 'POST', `${base(ev.id)}/scan`, { body: { stationId: checkin, code: '001023' }, cookie: owner.cookie });
+    expect(again.json).toMatchObject({ status: 'dup', rehearsal: false });
+    const needCheckin = await call<ScanResponse>(env, 'POST', `${base(ev.id)}/scan`, { body: { stationId: gift, code: '002001' }, cookie: owner.cookie });
+    expect(needCheckin.json).toMatchObject({ status: 'error', reason: 'need_checkin' });
+
+    expect((await scan({ stationId: checkin, code: '002001' })).json).toMatchObject({ status: 'error', reason: 'ended' });
+    expect(await scanRows(env)).toHaveLength(1);
+  });
+
+  it('活動結束後，後台帳號上傳活動期間離線刷的紀錄：保留刷卡當下的時間', async () => {
+    const endAt = Date.now() - HOUR;
+    const { env, ev, owner, checkin } = await setup({ startAt: endAt - 2 * HOUR, endAt });
+    const res = await call<ScanResponse>(env, 'POST', `${base(ev.id)}/scan`, {
+      body: { stationId: checkin, code: '001023', clientId: 'offline-0001-abcd', scannedAt: endAt - 60_000 }, cookie: owner.cookie,
+    });
+    expect(res.json).toMatchObject({ status: 'ok', rehearsal: false, scan: { id: 'offline-0001-abcd', scannedAt: endAt - 60_000 } });
+  });
+
   it('名單與已通過清單回傳該活動的資料', async () => {
     const { env, ev, owner, checkin } = await setup();
     await seedScan(env, { eventId: ev.id, stationId: checkin, empNo: '001023' });

@@ -19,7 +19,7 @@ const first = <T>(r: D1Result) => r.results[0] as T | undefined;
 const staffScanner: MiddlewareHandler<AppEnv> = async (c, next) => {
   const a = c.get('auth');
   if (a.t !== 's') return apiError(c, 403, 'forbidden', '沒有權限');
-  c.set('scanner', { eventId: a.eventId, account: a.account, holder: a.holder });
+  c.set('scanner', { eventId: a.eventId, account: a.account, holder: a.holder, allowEnded: false });
   await next();
 };
 
@@ -28,7 +28,7 @@ const userScanner: MiddlewareHandler<AppEnv, '/events/:id/checkin/*'> = async (c
   if (a.t !== 'u') return apiError(c, 403, 'forbidden', '沒有權限');
   const r = await loadEventFor(c, c.req.param('id'));
   if (!r.ok) return r.response;
-  c.set('scanner', { eventId: r.event.id, account: a.name, holder: '' });
+  c.set('scanner', { eventId: r.event.id, account: a.name, holder: '', allowEnded: true });
   await next();
 };
 
@@ -199,7 +199,7 @@ const scanRoutes = new Hono<AppEnv>()
         byAccount: x.by_account,
         byHolder: x.by_holder,
       })),
-    }, at, now);
+    }, at, now, { allowEnded: a.allowEnded });
 
     if (d.kind !== 'insert') {
       const passedCount = d.rehearsal ? (await countStmt(db, stationId, true).first<number>('n'))! : station.passed_count;

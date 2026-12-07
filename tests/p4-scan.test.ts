@@ -37,6 +37,23 @@ describe('decideScan', () => {
     expect(decideScan(s, NOW)).toEqual({ kind: 'reject', reason: 'ended', rehearsal: false });
   });
 
+  it('補登（allowEnded）：活動結束後仍寫入正式紀錄，其他檢核照常', () => {
+    const END = NOW + HOUR;
+    const opts = { allowEnded: true };
+    expect(decideScan(snap(), END, END, opts)).toEqual({ kind: 'insert', rehearsal: false, employee: EMP });
+    expect(decideScan(snap({ event: { rehearsal: true } }), END, END, opts)).toEqual({ kind: 'insert', rehearsal: false, employee: EMP });
+    expect(decideScan(snap({ employee: null }), END, END, opts)).toEqual({ kind: 'reject', reason: 'not_found', rehearsal: false });
+    expect(decideScan(snap({ activeScans: [scan()] }), END, END, opts)).toMatchObject({ kind: 'dup', rehearsal: false });
+    expect(decideScan(snap({ station: GIFT }), END, END, opts)).toMatchObject({ kind: 'reject', reason: 'need_checkin' });
+    expect(decideScan(snap({ station: GIFT, activeScans: [scan({ rehearsal: true })] }), END, END, opts)).toMatchObject({ kind: 'reject', reason: 'need_checkin' });
+  });
+
+  it('補登不影響開始前的判斷：尚未開始仍拒絕，演練中仍是演練紀錄', () => {
+    const opts = { allowEnded: true };
+    expect(decideScan(snap({ event: PRE_START }), NOW, NOW, opts)).toEqual({ kind: 'reject', reason: 'not_started', rehearsal: false });
+    expect(decideScan(snap({ event: { ...PRE_START, rehearsal: true } }), NOW, NOW, opts)).toEqual({ kind: 'insert', rehearsal: true, employee: EMP });
+  });
+
   it('尚未開始且沒開演練模式時拒絕，比查無此工號優先', () => {
     const s = snap({ event: PRE_START, employee: null });
     expect(decideScan(s, NOW)).toEqual({ kind: 'reject', reason: 'not_started', rehearsal: false });
