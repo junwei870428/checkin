@@ -15,6 +15,7 @@ export interface Scanner {
   eventId: string;
   account: string;
   holder: string;
+  userId: string | null;
   allowEnded: boolean;
 }
 

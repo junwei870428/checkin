@@ -52,7 +52,7 @@ describe('POST /api/checkin/scan', () => {
     });
     const rows = await scanRows(env);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ id: res.json.scan!.id, emp_no: '001023', station_id: checkin, rehearsal: 0, by_account: 'XMAS-01', by_holder: '王小明', device: 'desktop', manual: 0, voided_at: null });
+    expect(rows[0]).toMatchObject({ id: res.json.scan!.id, emp_no: '001023', station_id: checkin, rehearsal: 0, by_account: 'XMAS-01', by_holder: '王小明', by_user_id: null, device: 'desktop', manual: 0, voided_at: null });
     expect(await passedCount(env, checkin)).toBe(1);
   });
 
@@ -208,14 +208,14 @@ describe('POST /api/checkin/scan', () => {
 });
 
 describe('POST /api/checkin/void', () => {
-  it('撤銷後人數重算、留下撤銷人與時間，同一人可重新通過', async () => {
+  it('撤銷後人數重算、留下撤銷的帳號、使用人與時間，同一人可重新通過', async () => {
     const { env, checkin, scan, voidScan } = await setup();
     const first = await scan({ stationId: checkin, code: '001023' });
     const res = await voidScan(first.json.scan!.id);
     expect(res.status).toBe(200);
     expect(res.json).toEqual({ passedCount: 0 });
     expect(await passedCount(env, checkin)).toBe(0);
-    expect((await scanRows(env))[0]).toMatchObject({ voided_at: expect.any(Number), voided_by: 'XMAS-01' });
+    expect((await scanRows(env))[0]).toMatchObject({ voided_at: expect.any(Number), voided_by: 'XMAS-01', voided_by_holder: '王小明', voided_by_user_id: null });
 
     const again = await scan({ stationId: checkin, code: '001023' });
     expect(again.json).toMatchObject({ status: 'ok', passedCount: 1 });
@@ -233,10 +233,10 @@ describe('POST /api/checkin/void', () => {
 
   it('可撤銷同一活動其他帳號的紀錄', async () => {
     const { env, ev, checkin, scan, voidScan } = await setup();
-    const other = await seedStaff(env, { eventId: ev.id, account: 'XMAS-02' });
+    const other = await seedStaff(env, { eventId: ev.id, account: 'XMAS-02', holder: '李小華' });
     const id = (await scan({ stationId: checkin, code: '001023' }, other.cookie)).json.scan!.id;
     expect((await voidScan(id)).status).toBe(200);
-    expect((await scanRows(env))[0]).toMatchObject({ by_account: 'XMAS-02', voided_by: 'XMAS-01' });
+    expect((await scanRows(env))[0]).toMatchObject({ by_account: 'XMAS-02', by_holder: '李小華', voided_by: 'XMAS-01', voided_by_holder: '王小明' });
   });
 
   it('撤銷入場報到不連動撤銷領取紀錄', async () => {
@@ -539,7 +539,7 @@ describe('後台帳號直接掃描：/api/events/:id/checkin', () => {
     ['POST', 'void', { scanId: 'x' }],
   ] as const;
 
-  it('承辦人掃描自己的活動：紀錄的掃描人是後台帳號與姓名，撤銷人是後台帳號', async () => {
+  it('承辦人掃描自己的活動：畫面拿到的處理人只有名稱，紀錄另外存下掃描與撤銷的帳號編號', async () => {
     const { env, ev, owner, checkin, gift } = await setup();
     const ctx = await call<CheckinContext>(env, 'GET', `${base(ev.id)}/context`, { cookie: owner.cookie });
     expect(ctx.status).toBe(200);
@@ -548,12 +548,27 @@ describe('後台帳號直接掃描：/api/events/:id/checkin', () => {
     const res = await call<ScanResponse>(env, 'POST', `${base(ev.id)}/scan`, { body: { stationId: checkin, code: '001023' }, cookie: owner.cookie });
     expect(res.status).toBe(200);
     expect(res.json).toMatchObject({ status: 'ok', employee: WANG, scan: { byAccount: '林承辦', byHolder: '' }, passedCount: 1 });
-    expect((await scanRows(env))[0]).toMatchObject({ event_id: ev.id, station_id: checkin, emp_no: '001023', by_account: '林承辦', by_holder: '' });
+    expect(res.json.scan).toEqual({ id: expect.any(String), scannedAt: expect.any(Number), byAccount: '林承辦', byHolder: '' });
+    expect((await scanRows(env))[0]).toMatchObject({ event_id: ev.id, station_id: checkin, emp_no: '001023', by_account: '林承辦', by_holder: '', by_user_id: owner.id });
+
+    const dup = await call<ScanResponse>(env, 'POST', `${base(ev.id)}/scan`, { body: { stationId: checkin, code: '001023' }, cookie: owner.cookie });
+    expect(dup.json.previous).toEqual({ scannedAt: res.json.scan!.scannedAt, byAccount: '林承辦', byHolder: '' });
 
     const voided = await call(env, 'POST', `${base(ev.id)}/void`, { body: { scanId: res.json.scan!.id }, cookie: owner.cookie });
     expect(voided.status).toBe(200);
     expect(voided.json).toEqual({ passedCount: 0 });
-    expect((await scanRows(env))[0]).toMatchObject({ voided_at: expect.any(Number), voided_by: '林承辦' });
+    expect((await scanRows(env))[0]).toMatchObject({ voided_at: expect.any(Number), voided_by: '林承辦', voided_by_holder: '', voided_by_user_id: owner.id });
+  });
+
+  it('後台帳號撤銷報到人員刷的紀錄、報到人員撤銷後台帳號刷的紀錄：各自記下撤銷的人，原本的掃描人不變', async () => {
+    const { env, ev, owner, checkin, gift, scan, voidScan } = await setup();
+    const byStaff = (await scan({ stationId: checkin, code: '001023' })).json.scan!.id;
+    const byUser = (await call<ScanResponse>(env, 'POST', `${base(ev.id)}/scan`, { body: { stationId: gift, code: '001023' }, cookie: owner.cookie })).json.scan!.id;
+    expect((await call(env, 'POST', `${base(ev.id)}/void`, { body: { scanId: byStaff }, cookie: owner.cookie })).status).toBe(200);
+    expect((await voidScan(byUser)).status).toBe(200);
+    const rows = Object.fromEntries((await scanRows(env)).map(r => [r.id, r]));
+    expect(rows[byStaff]).toMatchObject({ by_account: 'XMAS-01', by_holder: '王小明', by_user_id: null, voided_by: '林承辦', voided_by_holder: '', voided_by_user_id: owner.id });
+    expect(rows[byUser]).toMatchObject({ by_account: '林承辦', by_holder: '', by_user_id: owner.id, voided_by: 'XMAS-01', voided_by_holder: '王小明', voided_by_user_id: null });
   });
 
   it('活動結束後是補登：後台帳號的掃描存成正式紀錄，時間是補登當下；報到人員帳號照樣被拒絕', async () => {
@@ -611,7 +626,7 @@ describe('後台帳號直接掃描：/api/events/:id/checkin', () => {
     const admin = await seedUser(env, { username: 'root', name: '系統管理員', role: 'admin' });
     const res = await call<ScanResponse>(env, 'POST', `${base(ev.id)}/scan`, { body: { stationId: checkin, code: '001023' }, cookie: admin.cookie });
     expect(res.json).toMatchObject({ status: 'ok', scan: { byAccount: '系統管理員', byHolder: '' } });
-    expect((await scanRows(env))[0]).toMatchObject({ by_account: '系統管理員', by_holder: '' });
+    expect((await scanRows(env))[0]).toMatchObject({ by_account: '系統管理員', by_holder: '', by_user_id: admin.id });
   });
 
   it('別人的活動或不存在的活動回 404，不寫入', async () => {
