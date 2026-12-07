@@ -1,3 +1,4 @@
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import KeyboardIcon from '@mui/icons-material/Keyboard';
 import LogoutIcon from '@mui/icons-material/Logout';
 import PersonSearchIcon from '@mui/icons-material/PersonSearch';
@@ -10,7 +11,6 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import type { CheckinContext, CheckinStation, Device, ScanRequest, ScanResponse, VoidRequest, VoidResponse } from '../../../shared/checkin';
-import type { StaffMe } from '../../../shared/types';
 import { api, ApiError } from '../../api';
 import { useAuth } from '../../auth';
 import { CameraPanel } from '../../components/checkin/CameraPanel';
@@ -22,6 +22,7 @@ import { RecentList } from '../../components/checkin/RecentList';
 import { ResultOverlay } from '../../components/checkin/ResultOverlay';
 import { phaseAfterScan, recordFromError, recordFromResponse, useRecent, type ScanRecord } from '../../components/checkin/scanRecord';
 import { ScannerPanel } from '../../components/checkin/ScannerPanel';
+import { useCheckinSession, type CheckinSession } from '../../components/checkin/session';
 import { useWakeLock } from '../../components/checkin/wakeLock';
 import { isNetworkError, newClientId, useOffline, type ReplayOutcome } from '../../components/checkin/offline';
 import { decideOffline } from '../../components/checkin/offlineDecide';
@@ -45,13 +46,12 @@ const OFFLINE_TITLE: Record<'ended' | 'not_started' | 'not_in_list' | 'need_chec
 type Mode = 'scanner' | 'camera' | 'manual';
 
 export default function ScanPage() {
-  const { me } = useAuth();
+  const session = useCheckinSession();
   const [params] = useSearchParams();
   const stationId = params.get('station');
-  const { state, retry } = useLoad(loadCheckinContext);
+  const { state, retry } = useLoad(() => loadCheckinContext(session));
 
-  if (me?.type !== 'staff') return null;
-  if (!stationId) return <Navigate to="/checkin/stations" replace />;
+  if (!stationId) return <Navigate to={session.stationsPath} replace />;
   if (state.status === 'loading') return <Loading />;
   if (state.status === 'error') {
     return (
@@ -63,11 +63,11 @@ export default function ScanPage() {
     );
   }
   const station = state.data.stations.find(s => s.id === stationId);
-  if (!station) return <Navigate to="/checkin/stations" replace />;
-  return <ScanScreen key={station.id} ctx={state.data} station={station} me={me} />;
+  if (!station) return <Navigate to={session.stationsPath} replace />;
+  return <ScanScreen key={station.id} ctx={state.data} station={station} session={session} />;
 }
 
-function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: CheckinStation; me: StaffMe }) {
+function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: CheckinStation; session: CheckinSession }) {
   const navigate = useNavigate();
   const notify = useNotify();
   const { logout } = useAuth();
@@ -77,13 +77,13 @@ function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: Checki
   const [count, setCountState] = useState(station.passedCount);
   const setCount = useCallback((n: number) => {
     setCountState(n);
-    updateCachedCount(station.id, n);
-  }, [station.id]);
+    updateCachedCount(session.cacheKey, station.id, n);
+  }, [session.cacheKey, station.id]);
   const [overlay, setOverlay] = useState<ScanRecord | null>(null);
   const { list, add, markVoided, update } = useRecent(station.id);
   const closeOverlay = useCallback(() => setOverlay(null), []);
   useWakeLock();
-  const [logoutAsk, setLogoutAsk] = useState(false);
+  const [leaveAsk, setLeaveAsk] = useState(false);
 
   const onReplay = useCallback((outcomes: ReplayOutcome[]) => {
     let dup = 0;
@@ -107,7 +107,7 @@ function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: Checki
     const extra = [dup && `其中 ${dup} 筆別台已刷過`, failed && `${failed} 筆被拒絕`].filter(Boolean).join('，');
     notify(`已補送 ${outcomes.length} 筆離線紀錄${extra ? `，${extra}，請看最近紀錄` : ''}`, extra ? 'warning' : 'success');
   }, [update, station, ctx.stations, phase, notify]);
-  const off = useOffline(me.id, onReplay);
+  const off = useOffline(session, onReplay);
   const pendingHere = off.queue.filter(q => q.stationId === station.id).length;
 
   useEffect(() => {
@@ -125,7 +125,7 @@ function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: Checki
     const delay = startAt + 1000 - Date.now();
     if (delay <= 0 || delay > DAY_MS) return;
     const t = setTimeout(() => {
-      loadCheckinContext()
+      loadCheckinContext(session)
         .then(c => {
           setPhase(c.phase);
           const s = c.stations.find(x => x.id === station.id);
@@ -145,7 +145,7 @@ function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: Checki
     if (off.online) {
       try {
         const body: ScanRequest = { stationId: station.id, code, manual, device: DEVICE, clientId };
-        const res = await api.post<ScanResponse>('/checkin/scan', body, { timeoutMs: SCAN_TIMEOUT_MS });
+        const res = await api.post<ScanResponse>(`${session.apiBase}/scan`, body, { timeoutMs: SCAN_TIMEOUT_MS });
         setCount(res.passedCount);
         setPhase(phaseAfterScan(res));
         if (res.employee && res.status !== 'error') off.notePassed(station.id, res.employee.empNo, res.rehearsal);
@@ -174,7 +174,7 @@ function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: Checki
     feedback(record.status);
     setOverlay(record);
     add(record);
-  }, [station, ctx.stations, ctx.event, add, off]);
+  }, [session.apiBase, station, ctx.stations, ctx.event, add, off]);
 
   const voidScan = async (r: ScanRecord) => {
     if (r.status === 'queued' && r.clientId) {
@@ -186,7 +186,7 @@ function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: Checki
     if (!scanId) return;
     const body: VoidRequest = { scanId };
     try {
-      const res = await api.post<VoidResponse>('/checkin/void', body);
+      const res = await api.post<VoidResponse>(`${session.apiBase}/void`, body);
       markVoided(scanId);
       if (r.rehearsal === (phase === 'rehearsal')) setCount(res.passedCount);
       notify(`已撤銷 ${r.employee?.name ?? r.code} 的${station.name}`, 'info');
@@ -196,6 +196,11 @@ function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: Checki
       if (already) markVoided(scanId);
       notify(errorMessage(e), already ? 'info' : 'error');
     }
+  };
+
+  const leave = () => {
+    if (session.backTo) navigate(session.backTo);
+    else void logout();
   };
 
   const rehearsal = phase === 'rehearsal';
@@ -210,14 +215,16 @@ function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: Checki
             <Typography variant="h6" noWrap sx={{ fontWeight: 700 }}>{station.name}</Typography>
           </Box>
           {rehearsal && <Chip size="small" color="warning" label="演練" sx={{ fontWeight: 700 }} />}
-          <Chip size="small" label={me.account} sx={{ bgcolor: 'rgba(255,255,255,.18)', color: 'inherit' }} />
+          <Chip size="small" label={session.label} sx={{ bgcolor: 'rgba(255,255,255,.18)', color: 'inherit' }} />
           {ctx.stations.length > 1 && (
             <Tooltip title="切換關卡">
-              <IconButton color="inherit" onClick={() => navigate('/checkin/stations')}><SwapHorizIcon /></IconButton>
+              <IconButton color="inherit" onClick={() => navigate(session.stationsPath)}><SwapHorizIcon /></IconButton>
             </Tooltip>
           )}
-          <Tooltip title="登出">
-            <IconButton color="inherit" onClick={() => (off.queue.length ? setLogoutAsk(true) : void logout())}><LogoutIcon /></IconButton>
+          <Tooltip title={session.backTo ? '回後台' : '登出'}>
+            <IconButton color="inherit" onClick={() => (off.queue.length ? setLeaveAsk(true) : leave())}>
+              {session.backTo ? <ArrowBackIcon /> : <LogoutIcon />}
+            </IconButton>
           </Tooltip>
         </Toolbar>
       </AppBar>
@@ -262,20 +269,22 @@ function ScanScreen({ ctx, station, me }: { ctx: CheckinContext; station: Checki
 
         {mode === 'scanner' && <ScannerPanel onCode={handleCode} />}
         {mode === 'camera' && <CameraPanel onCode={handleCode} />}
-        {mode === 'manual' && <ManualPanel staffId={me.id} onCode={handleCode} />}
+        {mode === 'manual' && <ManualPanel session={session} onCode={handleCode} />}
 
         <RecentList records={list} stationName={station.name} onVoid={voidScan} />
       </Container>
 
       {overlay && <ResultOverlay key={overlay.id} record={overlay} onClose={closeOverlay} />}
       <ConfirmDialog
-        open={logoutAsk}
+        open={leaveAsk}
         title="還有紀錄沒有上傳"
-        confirmText="仍要登出"
+        confirmText={session.backTo ? '仍要離開' : '仍要登出'}
         danger
-        body={`這台手機還有 ${off.queue.length} 筆離線紀錄沒有上傳。登出後紀錄會留在這台手機，用同一個帳號重新登入、恢復連線後會繼續上傳。`}
-        onClose={() => setLogoutAsk(false)}
-        onConfirm={() => void logout()}
+        body={session.backTo
+          ? `這台裝置還有 ${off.queue.length} 筆離線紀錄沒有上傳。離開後紀錄會留在這台裝置，之後用同一個帳號回到這個活動的掃描畫面、恢復連線後會繼續上傳。`
+          : `這台手機還有 ${off.queue.length} 筆離線紀錄沒有上傳。登出後紀錄會留在這台手機，用同一個帳號重新登入、恢復連線後會繼續上傳。`}
+        onClose={() => setLeaveAsk(false)}
+        onConfirm={leave}
       />
     </Box>
   );

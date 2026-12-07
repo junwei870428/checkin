@@ -2,11 +2,12 @@ import { Alert, Autocomplete, Box, Button, CircularProgress, Paper, TextField, T
 import { useState } from 'react';
 import type { CheckinPerson } from '../../../shared/checkin';
 import { loadPeople, useLoad } from './data';
+import type { CheckinSession } from './session';
 
 const filterOptions = createFilterOptions<CheckinPerson>({ limit: 50, stringify: o => `${o.name} ${o.empNo}` });
 
-export function ManualPanel({ staffId, onCode }: { staffId: string; onCode: (code: string, manual: boolean) => void }) {
-  const { state, retry } = useLoad(() => loadPeople(staffId));
+export function ManualPanel({ session, onCode }: { session: CheckinSession; onCode: (code: string, manual: boolean) => void }) {
+  const { state, retry } = useLoad(() => loadPeople(session));
   const [value, setValue] = useState<CheckinPerson | null>(null);
 
   return (

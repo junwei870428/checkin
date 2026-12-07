@@ -3,12 +3,13 @@ import type { Device, PassedSnapshot, ScanRequest, ScanResponse } from '../../..
 import { api, ApiError } from '../../api';
 import { loadPeople } from './data';
 import type { OfflineData } from './offlineDecide';
+import type { CheckinSession } from './session';
 
 const PROBE_MS = 10_000;
 const POLL_MS = 30_000;
 const REPLAY_TIMEOUT_MS = 8_000;
 
-export const offlineKey = (staffId: string, name: 'queue' | 'people' | 'passed') => `ck.off.${staffId}.${name}`;
+export const offlineKey = (cacheKey: string, name: 'queue' | 'people' | 'passed') => `ck.off.${cacheKey}.${name}`;
 
 export function readStored<T>(key: string): T | null {
   try {
@@ -61,9 +62,10 @@ function toPassed(items: Array<[string, string]>): Map<string, Set<string>> {
   return m;
 }
 
-export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]) => void) {
+export function useOffline(session: CheckinSession, onReplay: (outcomes: ReplayOutcome[]) => void) {
+  const { apiBase, cacheKey } = session;
   const [online, setOnline] = useState(true);
-  const [queue, setQueue] = useState<QueueItem[]>(() => readStored<QueueItem[]>(offlineKey(staffId, 'queue')) ?? []);
+  const [queue, setQueue] = useState<QueueItem[]>(() => readStored<QueueItem[]>(offlineKey(cacheKey, 'queue')) ?? []);
   const queueRef = useRef(queue);
   const onlineRef = useRef(online);
   const offsetRef = useRef(0);
@@ -72,7 +74,7 @@ export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]
   const onReplayRef = useRef(onReplay);
   onReplayRef.current = onReplay;
 
-  const [stored] = useState(() => readStored<StoredPassed>(offlineKey(staffId, 'passed')));
+  const [stored] = useState(() => readStored<StoredPassed>(offlineKey(cacheKey, 'passed')));
   const cursor = useRef(stored?.cursor ?? 0);
   const passedItems = useRef<Array<[string, string]>>(stored?.items ?? []);
   const data = useRef<OfflineData>({ people: new Map(), passed: toPassed(passedItems.current), rehearsal: stored?.rehearsal ?? false });
@@ -80,8 +82,8 @@ export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]
   const setQ = useCallback((next: QueueItem[]) => {
     queueRef.current = next;
     setQueue(next);
-    writeStored(offlineKey(staffId, 'queue'), next);
-  }, [staffId]);
+    writeStored(offlineKey(cacheKey, 'queue'), next);
+  }, [cacheKey]);
 
   const setOn = useCallback((v: boolean) => {
     onlineRef.current = v;
@@ -89,8 +91,8 @@ export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]
   }, []);
 
   const savePassed = useCallback(() => {
-    writeStored(offlineKey(staffId, 'passed'), { cursor: cursor.current, rehearsal: data.current.rehearsal, items: passedItems.current });
-  }, [staffId]);
+    writeStored(offlineKey(cacheKey, 'passed'), { cursor: cursor.current, rehearsal: data.current.rehearsal, items: passedItems.current });
+  }, [cacheKey]);
 
   const addPassed = useCallback((stationId: string, empNo: string) => {
     const set = data.current.passed.get(stationId) ?? new Set<string>();
@@ -108,7 +110,7 @@ export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]
   }, [savePassed]);
 
   const refresh = useCallback(async (full = false) => {
-    const s = await api.get<PassedSnapshot>(`/checkin/passed?after=${full ? 0 : cursor.current}`);
+    const s = await api.get<PassedSnapshot>(`${apiBase}/passed?after=${full ? 0 : cursor.current}`);
     offsetRef.current = s.serverNow - Date.now();
     if (!full && s.rehearsal !== data.current.rehearsal) return refresh(true);
     if (full) passedItems.current = [];
@@ -118,7 +120,7 @@ export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]
     cursor.current = s.cursor;
     lastPoll.current = Date.now();
     savePassed();
-  }, [savePassed]);
+  }, [apiBase, savePassed]);
 
   const flush = useCallback(async () => {
     if (flushing.current || !queueRef.current.length) return;
@@ -128,7 +130,7 @@ export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]
       for (const item of [...queueRef.current]) {
         const body: ScanRequest = { stationId: item.stationId, code: item.code, manual: item.manual, device: item.device, clientId: item.clientId, scannedAt: item.scannedAt };
         try {
-          outcomes.push({ item, res: await api.post<ScanResponse>('/checkin/scan', body, { timeoutMs: REPLAY_TIMEOUT_MS }) });
+          outcomes.push({ item, res: await api.post<ScanResponse>(`${apiBase}/scan`, body, { timeoutMs: REPLAY_TIMEOUT_MS }) });
         } catch (e) {
           if (isNetworkError(e)) {
             setOn(false);
@@ -147,12 +149,12 @@ export function useOffline(staffId: string, onReplay: (outcomes: ReplayOutcome[]
       flushing.current = false;
       if (outcomes.length) onReplayRef.current(outcomes);
     }
-  }, [refresh, setOn, setQ]);
+  }, [apiBase, refresh, setOn, setQ]);
 
   useEffect(() => {
-    loadPeople(staffId).then(list => { data.current.people = new Map(list.map(p => [p.empNo, p])); }).catch(() => {});
+    loadPeople(session).then(list => { data.current.people = new Map(list.map(p => [p.empNo, p])); }).catch(() => {});
     refresh(true).catch(e => { if (isNetworkError(e)) setOn(false); });
-  }, [staffId, refresh, setOn]);
+  }, [session, refresh, setOn]);
 
   useEffect(() => {
     const tick = () => {
