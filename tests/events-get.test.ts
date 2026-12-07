@@ -19,6 +19,8 @@ async function setup() {
     members: ['001', '002', '999'],
   });
   await seedScan(env, { eventId: ev.id, stationId: ev.stationIds[0], empNo: '001' });
+  await seedScan(env, { eventId: ev.id, stationId: ev.stationIds[0], empNo: '001', rehearsal: true });
+  await seedScan(env, { eventId: ev.id, stationId: ev.stationIds[0], empNo: '002', rehearsal: true, voided: true });
   return { env, owner, ev };
 }
 
@@ -43,7 +45,7 @@ describe('GET /api/events/:id', () => {
         { id: ev.stationIds[1], name: '領取禮品', kind: 'gift', requireCheckin: true, sortOrder: 1, passedCount: 0 },
       ],
       deleteAt: END + 10 * 86_400_000,
-      rehearsalScans: 0,
+      rehearsalScans: 1,
     });
   });
 
