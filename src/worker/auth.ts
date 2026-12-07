@@ -141,17 +141,17 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   };
   if (!p) return unauth();
   if (p.t === 'u') {
-    const u = await c.env.DB.prepare('SELECT role, disabled, session_ver FROM users WHERE id = ?')
-      .bind(p.id).first<{ role: 'admin' | 'organizer'; disabled: number; session_ver: number }>();
+    const u = await c.env.DB.prepare('SELECT role, username, name, disabled, session_ver FROM users WHERE id = ?')
+      .bind(p.id).first<{ role: 'admin' | 'organizer'; username: string; name: string; disabled: number; session_ver: number }>();
     if (!u || u.disabled || u.session_ver !== p.ver) return unauth();
-    c.set('auth', { t: 'u', id: p.id, role: u.role });
+    c.set('auth', { t: 'u', id: p.id, role: u.role, username: u.username, name: u.name });
   } else {
     const s = await c.env.DB.prepare(
-      'SELECT s.event_id, s.disabled, s.session_ver, e.end_at FROM staff_accounts s JOIN events e ON e.id = s.event_id WHERE s.id = ?',
-    ).bind(p.id).first<{ event_id: string; disabled: number; session_ver: number; end_at: number }>();
+      'SELECT s.event_id, s.account, s.holder, s.disabled, s.session_ver, e.end_at FROM staff_accounts s JOIN events e ON e.id = s.event_id WHERE s.id = ?',
+    ).bind(p.id).first<{ event_id: string; account: string; holder: string; disabled: number; session_ver: number; end_at: number }>();
     if (!s || s.disabled || s.session_ver !== p.ver) return unauth();
     if (s.end_at + STAFF_GRACE_MS <= now || (s.end_at <= now && c.req.path !== REPLAY_PATH)) return unauth('活動已結束，報到帳號已失效');
-    c.set('auth', { t: 's', id: p.id, eventId: s.event_id });
+    c.set('auth', { t: 's', id: p.id, eventId: s.event_id, account: s.account, holder: s.holder });
   }
   await next();
 };
@@ -163,8 +163,3 @@ export function requireUser(roles: Array<'admin' | 'organizer'> = ['admin', 'org
     await next();
   };
 }
-
-export const requireStaff: MiddlewareHandler<AppEnv> = async (c, next) => {
-  if (c.get('auth').t !== 's') return apiError(c, 403, 'forbidden', '沒有權限');
-  await next();
-};
