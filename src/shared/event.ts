@@ -38,4 +38,5 @@ export interface EventDetail {
   memberCount: number;
   stations: StationDetail[];
   deleteAt: number;
+  rehearsalScans: number;
 }

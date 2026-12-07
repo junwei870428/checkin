@@ -43,6 +43,7 @@ describe('GET /api/events/:id', () => {
         { id: ev.stationIds[1], name: '領取禮品', kind: 'gift', requireCheckin: true, sortOrder: 1, passedCount: 0 },
       ],
       deleteAt: END + 10 * 86_400_000,
+      rehearsalScans: 0,
     });
   });
 

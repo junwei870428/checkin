@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AuditLog } from '../src/shared/audit';
 import type { CheckinContext, ScanResponse } from '../src/shared/checkin';
-import type { EventDetail } from '../src/shared/event';
-import { scopeCount, type EventListItem, type MembersResult, type ScopeOptions } from '../src/shared/events-admin';
+import type { EventDetail, Scope } from '../src/shared/event';
+import { scopeCount, type EventListItem, type MembersResult, type PromoteResult, type ScopeOptions } from '../src/shared/events-admin';
 import { call, makeEnv, seedEmployees, seedEvent, seedScan, seedStaff, seedUser } from './helpers/d1';
 
 const HOUR = 3600_000;
@@ -531,6 +531,71 @@ describe('POST /api/events/:id/clear-rehearsal', () => {
     await seedScan(s.env, { eventId: ev.id, stationId: ev.stationIds[0], empNo: '001', rehearsal: true });
     expect((await call(s.env, 'POST', `/api/events/${ev.id}/clear-rehearsal`, { cookie: s.other.cookie })).status).toBe(404);
     expect((await detail(s, ev.id)).rehearsal).toBe(true);
+  });
+});
+
+describe('POST /api/events/:id/promote-rehearsal', () => {
+  const HOME: Scope = { type: 'plants', plants: ['台中廠'] };
+
+  async function seedRehearsalScans(s: Setup, ev: { id: string; stationIds: string[] }) {
+    const [checkin, gift] = ev.stationIds;
+    const scan = (stationId: string, empNo: string, o: { rehearsal?: boolean; voided?: boolean } = {}) =>
+      seedScan(s.env, { eventId: ev.id, stationId, empNo, ...o });
+    await scan(checkin, '001', { rehearsal: true });
+    await scan(gift, '001', { rehearsal: true });
+    await scan(checkin, '002', { rehearsal: true });
+    await scan(checkin, '002');
+    await scan(gift, '002', { voided: true });
+    await scan(gift, '002', { rehearsal: true });
+    await scan(checkin, '003', { rehearsal: true });
+    await scan(checkin, '005', { rehearsal: true, voided: true });
+  }
+
+  const rehearsalRows = async (s: Setup, eventId: string) => (await s.env.DB.prepare(
+    `SELECT s.emp_no AS empNo, st.name AS station, s.voided_at IS NOT NULL AS voided
+       FROM scans s JOIN stations st ON st.id = s.station_id
+      WHERE s.event_id = ? AND s.rehearsal = 1 ORDER BY s.emp_no`,
+  ).bind(eventId).all()).results;
+
+  it('未撤銷的演練紀錄轉為正式，同關卡同一人已有正式紀錄的保留為演練，並重新計算已通過人數', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, name: '尾牙', code: 'PROMO', scope: HOME });
+    await seedRehearsalScans(s, ev);
+    expect(await detail(s, ev.id)).toMatchObject({ rehearsalScans: 5, stations: [{ passedCount: 1 }, { passedCount: 0 }] });
+
+    const res = await call<PromoteResult>(s.env, 'POST', `/api/events/${ev.id}/promote-rehearsal`, { cookie: s.owner.cookie });
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({ promoted: 4, skipped: 1 });
+    expect(await rehearsalRows(s, ev.id)).toEqual([
+      { empNo: '002', station: '入場報到', voided: 0 },
+      { empNo: '005', station: '入場報到', voided: 1 },
+    ]);
+    expect(await detail(s, ev.id)).toMatchObject({ rehearsalScans: 1, stations: [{ passedCount: 2 }, { passedCount: 2 }] });
+    expect(await auditLogs(s)).toMatchObject([{ action: 'event_promote_rehearsal', target: '尾牙（PROMO）：轉正式 4 筆，略過 1 筆' }]);
+
+    const again = await call<PromoteResult>(s.env, 'POST', `/api/events/${ev.id}/promote-rehearsal`, { cookie: s.owner.cookie });
+    expect(again.json).toEqual({ promoted: 0, skipped: 1 });
+    expect(await passed(s, ev.id)).toEqual([2, 2]);
+  });
+
+  it('尚未開始、演練中或已結束時回 400，其他承辦人的活動回 404，紀錄都不變', async () => {
+    const s = await setup();
+    const now = Date.now();
+    const future = { startAt: now + DAY, endAt: now + DAY + HOUR };
+    const cases = [
+      [await seedEvent(s.env, { ownerId: s.owner.id, ...future }), s.owner.cookie, 400],
+      [await seedEvent(s.env, { ownerId: s.owner.id, ...future, rehearsal: true }), s.owner.cookie, 400],
+      [await seedEvent(s.env, { ownerId: s.owner.id, startAt: now - 2 * HOUR, endAt: now - HOUR }), s.owner.cookie, 400],
+      [await seedEvent(s.env, { ownerId: s.owner.id }), s.other.cookie, 404],
+    ] as const;
+    for (const [ev, cookie, status] of cases) {
+      await seedRehearsalScans(s, ev);
+      const before = await detail(s, ev.id);
+      expect((await call(s.env, 'POST', `/api/events/${ev.id}/promote-rehearsal`, { cookie })).status).toBe(status);
+      expect(await detail(s, ev.id)).toEqual(before);
+      expect(await rehearsalRows(s, ev.id)).toHaveLength(6);
+    }
+    expect(await auditLogs(s)).toEqual([]);
   });
 });
 

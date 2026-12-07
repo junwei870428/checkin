@@ -13,6 +13,7 @@ export const AUDIT_LABELS = {
   event_rehearsal_off: '關閉演練模式',
   event_open_now: '提早開放報到',
   event_close: '結束活動',
+  event_promote_rehearsal: '演練紀錄轉為正式',
   event_clear_rehearsal: '清除演練紀錄',
   event_delete: '刪除活動',
   staff_create: '產生報到帳號',

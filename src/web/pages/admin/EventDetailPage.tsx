@@ -111,7 +111,7 @@ export default function EventDetailPage() {
       </Tabs>
       <tab.Panel event={event} reload={reload} />
       <ConfirmDialog open={openAsk} title="提早開放報到？" confirmText="立即開放"
-        body="正式報到立即開始，演練模式關閉；已有的演練紀錄不會自動變成正式紀錄。開始時間會改成現在，結束時間不變。"
+        body="正式報到立即開始，演練模式關閉；已有的演練紀錄不會自動變成正式紀錄。開始時間會改成現在，結束時間不變。需要的話，開放後可以到「活動設定」的進階操作把演練紀錄轉為正式。"
         onClose={() => setOpenAsk(false)} onConfirm={() => void openNow()} />
     </>
   );

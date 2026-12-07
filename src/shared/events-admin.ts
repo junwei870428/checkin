@@ -49,6 +49,11 @@ export interface MembersResult {
   active: number;
 }
 
+export interface PromoteResult {
+  promoted: number;
+  skipped: number;
+}
+
 export interface ScopeGroup {
   plant: string;
   dept: string;
