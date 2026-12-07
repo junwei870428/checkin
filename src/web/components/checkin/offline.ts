@@ -201,6 +201,9 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
     notePassed: (stationId: string, empNo: string, rehearsal: boolean) => {
       if (rehearsal === data.current.rehearsal) addPassed(stationId, empNo);
     },
+    removePassed: (stationId: string, empNo: string, rehearsal: boolean) => {
+      if (rehearsal === data.current.rehearsal) removePassed(stationId, empNo);
+    },
     enqueue,
     dequeue,
     resolveFailed,

@@ -27,7 +27,7 @@ import { useCheckinSession, type CheckinSession } from '../../components/checkin
 import { useWakeLock } from '../../components/checkin/wakeLock';
 import { isNetworkError, newClientId, useOffline } from '../../components/checkin/offline';
 import { decideOffline } from '../../components/checkin/offlineDecide';
-import { replaySummary, type ReplayOutcome } from '../../components/checkin/offlineQueue';
+import { classifyUploadError, replaySummary, type ReplayOutcome } from '../../components/checkin/offlineQueue';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Loading } from '../../components/Loading';
 import { useNotify } from '../../components/notify';
@@ -142,6 +142,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     const attempt = { code, manual };
     const clientId = newClientId();
     let record: ScanRecord | null = null;
+    let serverBusy = false;
     if (off.online) {
       try {
         const body: ScanRequest = { stationId: station.id, code, manual, device: DEVICE, clientId };
@@ -151,9 +152,11 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         if (res.employee && res.status !== 'error') off.notePassed(station.id, res.employee.empNo, res.rehearsal);
         record = recordFromResponse(res, attempt, station, ctx.stations);
       } catch (e) {
-        if (e instanceof ApiError && e.status === 401) return;
-        if (isNetworkError(e)) off.markOffline();
-        else record = recordFromError(errorMessage(e), attempt);
+        const err = classifyUploadError(e);
+        if (err.kind === 'auth') return;
+        if (err.kind === 'permanent') record = recordFromError(err.message, attempt);
+        else if (isNetworkError(e)) off.markOffline();
+        else serverBusy = true;
       }
     }
     if (!record) {
@@ -162,7 +165,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
       const base = { ...attempt, id: clientId, clientId, at: now, rehearsal: d.rehearsal, employee: d.employee, scanId: null, voided: false };
       if (d.kind === 'queue') {
         off.enqueue({ clientId, stationId: station.id, code, manual, device: DEVICE, scannedAt: now }, d.employee.empNo);
-        record = { ...base, status: 'queued', title: `${station.name}已記錄（待上傳）`, detail: '離線中，恢復連線後自動上傳' };
+        record = { ...base, status: 'queued', title: `${station.name}已記錄（待上傳）`, detail: serverBusy ? '伺服器暫時沒有回應，稍後會自動上傳' : '離線中，恢復連線後自動上傳' };
       } else if (d.kind === 'dup') {
         record = { ...base, status: 'dup', title: `此人已${station.name}`, detail: '離線判斷：這台手機的紀錄顯示已通過' };
       } else {
@@ -185,15 +188,19 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     const scanId = r.scanId;
     if (!scanId) return;
     const body: VoidRequest = { scanId };
+    const forget = () => {
+      markVoided(scanId);
+      if (r.employee) off.removePassed(station.id, r.employee.empNo, r.rehearsal);
+    };
     try {
       const res = await api.post<VoidResponse>(`${session.apiBase}/void`, body);
-      markVoided(scanId);
+      forget();
       if (r.rehearsal === (phase === 'rehearsal')) setCount(res.passedCount);
       notify(`已撤銷 ${r.employee?.name ?? r.code} 的${station.name}`, 'info');
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return;
       const already = e instanceof ApiError && e.code === 'already_voided';
-      if (already) markVoided(scanId);
+      if (already) forget();
       notify(errorMessage(e), already ? 'info' : 'error');
     }
   };
