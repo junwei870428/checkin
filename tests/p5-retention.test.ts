@@ -7,7 +7,7 @@ import { makeEnv, seedEmployees, seedEvent, seedScan, seedStaff, seedUser } from
 const NOW = Date.now();
 
 async function seedEnded(env: Bindings, ownerId: string, endAt: number, scans: number) {
-  const ev = await seedEvent(env, { ownerId, startAt: endAt - 3 * 3600_000, endAt, scope: { type: 'list' }, members: ['001', '002'] });
+  const ev = await seedEvent(env, { ownerId, startAt: endAt - 3 * 3600_000, endAt, scope: { type: 'list' }, members: ['001', '002'], adhoc: ['003'] });
   await seedStaff(env, { eventId: ev.id, account: `${ev.code}-01` });
   await env.DB.prepare(
     `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
@@ -23,12 +23,13 @@ async function rows(env: Bindings, eventId: string) {
     scans: await n('SELECT COUNT(*) AS n FROM scans WHERE event_id = ?'),
     staff_accounts: await n('SELECT COUNT(*) AS n FROM staff_accounts WHERE event_id = ?'),
     event_members: await n('SELECT COUNT(*) AS n FROM event_members WHERE event_id = ?'),
+    event_adhoc_members: await n('SELECT COUNT(*) AS n FROM event_adhoc_members WHERE event_id = ?'),
     stations: await n('SELECT COUNT(*) AS n FROM stations WHERE event_id = ?'),
     events: await n('SELECT COUNT(*) AS n FROM events WHERE id = ?'),
   };
 }
 
-const GONE = { scans: 0, staff_accounts: 0, event_members: 0, stations: 0, events: 0 };
+const GONE = { scans: 0, staff_accounts: 0, event_members: 0, event_adhoc_members: 0, stations: 0, events: 0 };
 
 function metered(env: Bindings) {
   const changes: number[] = [];
@@ -66,8 +67,8 @@ describe('runRetention', () => {
 
     expect(await rows(env, exactly.id)).toEqual(GONE);
     expect(await rows(env, older.id)).toEqual(GONE);
-    expect(await rows(env, recent.id)).toEqual({ scans: 3, staff_accounts: 1, event_members: 2, stations: 2, events: 1 });
-    expect(await rows(env, live.id)).toEqual({ scans: 1, staff_accounts: 0, event_members: 0, stations: 2, events: 1 });
+    expect(await rows(env, recent.id)).toEqual({ scans: 3, staff_accounts: 1, event_members: 2, event_adhoc_members: 1, stations: 2, events: 1 });
+    expect(await rows(env, live.id)).toEqual({ scans: 1, staff_accounts: 0, event_members: 0, event_adhoc_members: 0, stations: 2, events: 1 });
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM employees').first('n')).toBe(2);
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE id = ?').bind(owner.id).first('n')).toBe(1);
   });
@@ -80,7 +81,7 @@ describe('runRetention', () => {
     await runRetention(env, NOW);
     await runRetention(env, NOW);
     expect(await rows(env, old.id)).toEqual(GONE);
-    expect(await rows(env, recent.id)).toEqual({ scans: 10, staff_accounts: 1, event_members: 2, stations: 2, events: 1 });
+    expect(await rows(env, recent.id)).toEqual({ scans: 10, staff_accounts: 1, event_members: 2, event_adhoc_members: 1, stations: 2, events: 1 });
   });
 
   it('每次最多 40 個查詢、每個語句最多刪 1,000 列，刪不完的下一次繼續', async () => {

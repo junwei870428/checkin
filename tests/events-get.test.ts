@@ -40,6 +40,7 @@ describe('GET /api/events/:id', () => {
       scope: { type: 'list' },
       version: 0,
       memberCount: 3,
+      adhocCount: 0,
       stations: [
         { id: ev.stationIds[0], name: '入場報到', kind: 'checkin', requireCheckin: false, sortOrder: 0, passedCount: 1 },
         { id: ev.stationIds[1], name: '領取禮品', kind: 'gift', requireCheckin: true, sortOrder: 1, passedCount: 0 },

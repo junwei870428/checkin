@@ -13,6 +13,8 @@ export const AUDIT_LABELS = {
   event_create: '建立活動',
   event_update: '修改活動',
   event_members: '匯入參加名單',
+  event_member_add: '臨時加入人員',
+  event_member_remove: '移除臨時加入人員',
   event_rehearsal_on: '開啟演練模式',
   event_rehearsal_off: '關閉演練模式',
   event_open_now: '提早開放報到',

@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuditLog } from '../src/shared/audit';
-import type { CheckinContext, ScanResponse } from '../src/shared/checkin';
+import type { CheckinContext, CheckinPerson, ScanResponse } from '../src/shared/checkin';
 import type { EventDetail, Scope } from '../src/shared/event';
 import { scopeCount, type EventListItem, type MembersResult, type PromoteResult, type ScopeOptions } from '../src/shared/events-admin';
+import type { EventRoster } from '../src/shared/reports';
 import { call, makeEnv, seedEmployees, seedEvent, seedScan, seedStaff, seedUser } from './helpers/d1';
 
 const HOUR = 3600_000;
@@ -406,6 +407,275 @@ describe('POST /api/events/:id/members', () => {
   });
 });
 
+describe('臨時加入人員', () => {
+  const PLANTS: Scope = { type: 'plants', plants: ['台中廠'] };
+  const E003 = { empNo: '003', name: '員工003', dept: '資訊室', plant: '高雄廠' };
+
+  const add = (s: Setup, id: string, empNo: unknown, cookie = s.owner.cookie) =>
+    call(s.env, 'POST', `/api/events/${id}/members/add`, { cookie, body: { empNo } });
+  const lookup = (s: Setup, id: string, empNo: string, cookie = s.owner.cookie) =>
+    call(s.env, 'GET', `/api/events/${id}/members/lookup?empNo=${encodeURIComponent(empNo)}`, { cookie });
+  const remove = (s: Setup, id: string, empNo: string, cookie = s.owner.cookie) =>
+    call(s.env, 'DELETE', `/api/events/${id}/members/${encodeURIComponent(empNo)}`, { cookie });
+  const adhocRows = async (s: Setup, id: string) =>
+    (await s.env.DB.prepare('SELECT emp_no FROM event_adhoc_members WHERE event_id = ? ORDER BY emp_no').bind(id).raw()).flat();
+  const people = async (s: Setup, id: string) =>
+    (await call<CheckinPerson[]>(s.env, 'GET', `/api/events/${id}/checkin/people`, { cookie: s.owner.cookie })).json.map(p => p.empNo).sort();
+  const roster = async (s: Setup, id: string) =>
+    (await call<EventRoster>(s.env, 'GET', `/api/events/${id}/roster`, { cookie: s.owner.cookie })).json.people.map(p => [p.empNo, p.adhoc]);
+
+  async function withStaff(s: Setup, scope: Scope = PLANTS) {
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, name: '尾牙', code: 'ADD', scope });
+    const staff = await seedStaff(s.env, { eventId: ev.id, account: 'ADD-01' });
+    const scan = (code: string) =>
+      call<ScanResponse>(s.env, 'POST', '/api/checkin/scan', { cookie: staff.cookie, body: { stationId: ev.stationIds[0], code } });
+    return { ev, staff, scan };
+  }
+
+  it('查詢只回傳員工資料不寫入；加入後計入範圍，報到人員可以掃描通過，名單標示臨時加入', async () => {
+    const s = await setup();
+    const { ev, staff, scan } = await withStaff(s);
+    expect((await scan('003')).json).toMatchObject({ status: 'error', reason: 'out_of_scope' });
+
+    const found = await lookup(s, ev.id, ' 003 ');
+    expect(found.status).toBe(200);
+    expect(found.json).toEqual(E003);
+    expect(await adhocRows(s, ev.id)).toEqual([]);
+
+    const res = await add(s, ev.id, ' 003 ');
+    expect(res.status).toBe(201);
+    expect(res.json).toEqual(E003);
+    expect(await adhocRows(s, ev.id)).toEqual(['003']);
+    expect((await detail(s, ev.id)).adhocCount).toBe(1);
+    expect(await people(s, ev.id)).toEqual(['001', '002', '003']);
+    expect(await roster(s, ev.id)).toEqual([['002', false], ['001', false], ['003', true]]);
+    const ctx = await call<CheckinContext>(s.env, 'GET', '/api/checkin/context', { cookie: staff.cookie });
+    expect(ctx.json.scopeTotal).toBe(3);
+
+    expect((await scan('003')).json).toMatchObject({ status: 'ok', employee: E003, passedCount: 1 });
+    expect(await passed(s, ev.id)).toEqual([1, 0]);
+    expect((await auditLogs(s)).map(l => [l.action, l.target])).toEqual([['event_member_add', '尾牙（ADD）：員工003（003）']]);
+  });
+
+  it('移除後不在範圍內，已通過的紀錄不再計入人數；不是臨時加入的人回 404', async () => {
+    const s = await setup();
+    const { ev, scan } = await withStaff(s);
+    await add(s, ev.id, '003');
+    await scan('003');
+    await scan('001');
+    expect(await passed(s, ev.id)).toEqual([2, 0]);
+
+    const res = await remove(s, ev.id, '003');
+    expect(res.status).toBe(200);
+    expect(await adhocRows(s, ev.id)).toEqual([]);
+    expect(await passed(s, ev.id)).toEqual([1, 0]);
+    expect(await people(s, ev.id)).toEqual(['001', '002']);
+    expect((await scan('003')).json).toMatchObject({ status: 'error', reason: 'out_of_scope' });
+    expect((await auditLogs(s)).map(l => [l.action, l.target])).toEqual([
+      ['event_member_remove', '尾牙（ADD）：員工003（003）'],
+      ['event_member_add', '尾牙（ADD）：員工003（003）'],
+    ]);
+
+    for (const empNo of ['003', '001', '999']) {
+      const again = await remove(s, ev.id, empNo);
+      expect(again.status).toBe(404);
+      expect(again.json.error.message).toBe('這位人員不是臨時加入的');
+    }
+    expect(await passed(s, ev.id)).toEqual([1, 0]);
+  });
+
+  it('查無工號回 404、已停用回 400，並請承辦人找系統管理員；已在範圍內回 409；都不寫入', async () => {
+    const s = await setup();
+    const { ev } = await withStaff(s);
+    for (const act of [add, lookup]) {
+      const unknown = await act(s, ev.id, '999');
+      expect(unknown.status).toBe(404);
+      expect(unknown.json.error).toEqual({
+        code: 'employee_not_found',
+        message: '員工資料裡沒有工號 999。請先請系統管理員到「員工資料」新增這位員工，再回來加入',
+      });
+      const inactive = await act(s, ev.id, '004');
+      expect(inactive.status).toBe(400);
+      expect(inactive.json.error).toEqual({
+        code: 'employee_inactive',
+        message: '員工004（004）已停用。請先請系統管理員到「員工資料」啟用這位員工，再回來加入',
+      });
+      const inScope = await act(s, ev.id, '001');
+      expect(inScope.status).toBe(409);
+      expect(inScope.json.error.code).toBe('already_in_scope');
+      const blank = await act(s, ev.id, '  ');
+      expect(blank.status).toBe(400);
+      expect(blank.json.error.code).toBe('bad_request');
+    }
+    expect((await add(s, ev.id, 3)).status).toBe(400);
+    const asAdmin = await add(s, ev.id, '999', s.admin.cookie);
+    expect(asAdmin.json.error.message).toBe('員工資料裡沒有工號 999。請先到「員工資料」新增這位員工，再回來加入');
+    expect(await adhocRows(s, ev.id)).toEqual([]);
+    expect(await auditLogs(s)).toEqual([]);
+  });
+
+  it('已經臨時加入的人再加一次回 409，不會重複', async () => {
+    const s = await setup();
+    const { ev } = await withStaff(s);
+    expect((await add(s, ev.id, '003')).status).toBe(201);
+    expect((await add(s, ev.id, '003')).status).toBe(409);
+    expect(await adhocRows(s, ev.id)).toEqual(['003']);
+  });
+
+  it('參加範圍是全公司時不需要也不能臨時加入', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id });
+    const res = await add(s, ev.id, '003');
+    expect(res.status).toBe(400);
+    expect(res.json.error.message).toBe('參加範圍是全公司在職員工，不需要臨時加入人員');
+    expect(await adhocRows(s, ev.id)).toEqual([]);
+  });
+
+  it('其他承辦人的活動回 404，不寫入；系統管理員可以加入與移除別人的活動', async () => {
+    const s = await setup();
+    const { ev } = await withStaff(s);
+    expect((await lookup(s, ev.id, '003', s.other.cookie)).status).toBe(404);
+    expect((await add(s, ev.id, '003', s.other.cookie)).status).toBe(404);
+    expect(await adhocRows(s, ev.id)).toEqual([]);
+
+    expect((await add(s, ev.id, '003', s.admin.cookie)).status).toBe(201);
+    expect((await remove(s, ev.id, '003', s.other.cookie)).status).toBe(404);
+    expect(await adhocRows(s, ev.id)).toEqual(['003']);
+    expect((await remove(s, ev.id, '003', s.admin.cookie)).status).toBe(200);
+    expect(await adhocRows(s, ev.id)).toEqual([]);
+  });
+
+  it('未登入回 401，報到人員回 403', async () => {
+    const s = await setup();
+    const { ev, staff } = await withStaff(s);
+    expect((await call(s.env, 'POST', `/api/events/${ev.id}/members/add`, { body: { empNo: '003' } })).status).toBe(401);
+    expect((await add(s, ev.id, '003', staff.cookie)).status).toBe(403);
+    expect((await remove(s, ev.id, '003', staff.cookie)).status).toBe(403);
+    expect(await adhocRows(s, ev.id)).toEqual([]);
+  });
+
+  it('匯入名單範圍也可以臨時加入；重新匯入名單不會移除臨時加入的人，名單人數分開算', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: { type: 'list' }, members: ['001'] });
+    expect((await add(s, ev.id, '002')).status).toBe(201);
+    expect(await people(s, ev.id)).toEqual(['001', '002']);
+
+    const res = await call<MembersResult>(s.env, 'POST', `/api/events/${ev.id}/members`, { cookie: s.owner.cookie, body: { empNos: ['003', '002'] } });
+    expect(res.json).toEqual({ count: 2, unknown: [], active: 2 });
+    expect(await people(s, ev.id)).toEqual(['002', '003']);
+    expect(await roster(s, ev.id)).toEqual([['002', false], ['003', false]]);
+    expect(await detail(s, ev.id)).toMatchObject({ memberCount: 2, adhocCount: 0 });
+
+    await call(s.env, 'POST', `/api/events/${ev.id}/members`, { cookie: s.owner.cookie, body: { empNos: ['003'] } });
+    expect(await roster(s, ev.id)).toEqual([['002', true], ['003', false]]);
+    expect(await detail(s, ev.id)).toMatchObject({ memberCount: 1, adhocCount: 1 });
+    const opts = await call<ScopeOptions>(s.env, 'GET', `/api/scope-options?eventId=${ev.id}`, { cookie: s.owner.cookie });
+    expect(opts.json.listActive).toBe(1);
+  });
+
+  it('參加範圍的類型改變時清掉臨時加入的人並重算人數；同類型只改內容時保留', async () => {
+    const s = await setup();
+    const { ev, scan } = await withStaff(s);
+    await add(s, ev.id, '003');
+    await scan('003');
+    const put = async (scope: Scope) =>
+      (await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body: await putBody(s, ev.id, { scope }) })).status;
+
+    expect(await put({ type: 'plants', plants: ['台中廠', '台北廠'] })).toBe(200);
+    expect(await adhocRows(s, ev.id)).toEqual(['003']);
+    expect(await passed(s, ev.id)).toEqual([1, 0]);
+
+    expect(await put({ type: 'depts', depts: [['台中廠', '資訊室']] })).toBe(200);
+    expect(await adhocRows(s, ev.id)).toEqual([]);
+    expect((await detail(s, ev.id)).adhocCount).toBe(0);
+    expect(await passed(s, ev.id)).toEqual([0, 0]);
+    expect(await people(s, ev.id)).toEqual(['001']);
+  });
+
+  it('留在資料庫裡的舊匯入名單，換成指定廠別後不算參加者，換回匯入名單才生效', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: { type: 'list' }, members: ['003', '005'] });
+    await add(s, ev.id, '002');
+    const put = async (scope: Scope) =>
+      (await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body: await putBody(s, ev.id, { scope }) })).status;
+
+    expect(await put(PLANTS)).toBe(200);
+    expect(await people(s, ev.id)).toEqual(['001', '002']);
+    expect(await roster(s, ev.id)).toEqual([['002', false], ['001', false]]);
+    expect(await detail(s, ev.id)).toMatchObject({ memberCount: 2, adhocCount: 0 });
+
+    expect(await put({ type: 'list' })).toBe(200);
+    expect(await people(s, ev.id)).toEqual(['003', '005']);
+  });
+
+  it('臨時加入人數只算名單上標示臨時加入的人：後來符合範圍規則或被停用的不算', async () => {
+    const s = await setup();
+    const { ev } = await withStaff(s);
+    await add(s, ev.id, '003');
+    await add(s, ev.id, '005');
+    expect((await detail(s, ev.id)).adhocCount).toBe(2);
+
+    await call(s.env, 'PATCH', '/api/employees/005', { cookie: s.admin.cookie, body: { active: false } });
+    expect((await detail(s, ev.id)).adhocCount).toBe(1);
+    const body = await putBody(s, ev.id, { scope: { type: 'plants', plants: ['台中廠', '高雄廠'] } });
+    expect((await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body })).status).toBe(200);
+    expect(await adhocRows(s, ev.id)).toEqual(['003', '005']);
+    expect(await roster(s, ev.id)).toEqual([['002', false], ['001', false], ['003', false]]);
+    expect((await detail(s, ev.id)).adhocCount).toBe(0);
+  });
+
+  it('臨時加入與移除都讓活動版本前進：之前載入的設定頁改範圍類型會回 409，臨時加入的人還在', async () => {
+    const s = await setup();
+    const { ev } = await withStaff(s);
+    const put = async (body: unknown) => (await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body })).status;
+
+    const beforeAdd = await putBody(s, ev.id, { scope: { type: 'depts', depts: [['台中廠', '資訊室']] } });
+    expect((await add(s, ev.id, '003')).status).toBe(201);
+    expect((await detail(s, ev.id)).version).toBe(beforeAdd.version + 1);
+    expect(await put(beforeAdd)).toBe(409);
+    expect(await adhocRows(s, ev.id)).toEqual(['003']);
+    expect((await detail(s, ev.id)).scope).toEqual(PLANTS);
+
+    const beforeRemove = await putBody(s, ev.id, { name: '舊分頁' });
+    expect((await remove(s, ev.id, '003')).status).toBe(200);
+    expect(await put(beforeRemove)).toBe(409);
+    expect((await detail(s, ev.id)).name).toBe('尾牙');
+  });
+
+  it('加入途中活動設定被別人改掉時回 409，不會留下跨過範圍類型變更的臨時加入紀錄，也不會把人數算回舊範圍', async () => {
+    const s = await setup();
+    const { ev, scan } = await withStaff(s);
+    await scan('001');
+    await scan('002');
+    const body = await putBody(s, ev.id, { scope: { type: 'depts', depts: [['台中廠', '資訊室']] } });
+    const realBatch = s.env.DB.batch.bind(s.env.DB);
+    vi.spyOn(s.env.DB, 'batch').mockImplementationOnce(async stmts => {
+      expect((await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body })).status).toBe(200);
+      return realBatch(stmts);
+    });
+
+    const res = await add(s, ev.id, '003');
+    expect(res.status).toBe(409);
+    expect(res.json.error.code).toBe('stale');
+    expect(await adhocRows(s, ev.id)).toEqual([]);
+    expect(await passed(s, ev.id)).toEqual([1, 0]);
+    expect((await auditLogs(s)).map(l => l.action)).toEqual(['event_update']);
+
+    expect((await add(s, ev.id, '003')).status).toBe(201);
+    expect(await people(s, ev.id)).toEqual(['001', '003']);
+  });
+
+  it('帶舊版本儲存被拒絕時，臨時加入的人不會被清掉', async () => {
+    const s = await setup();
+    const { ev } = await withStaff(s);
+    await add(s, ev.id, '003');
+    const body = await putBody(s, ev.id, { scope: { type: 'all' }, version: 99 });
+    expect((await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body })).status).toBe(409);
+    expect(await adhocRows(s, ev.id)).toEqual(['003']);
+    expect((await detail(s, ev.id)).scope).toEqual(PLANTS);
+  });
+});
+
 describe('POST /api/events/:id/rehearsal', () => {
   it('尚未開始時可開啟與關閉', async () => {
     const s = await setup();
@@ -680,7 +950,7 @@ describe('POST /api/events/:id/promote-rehearsal', () => {
 describe('DELETE /api/events/:id', () => {
   const countRows = async (s: Setup, eventId: string) => {
     const out: Record<string, number> = {};
-    for (const t of ['scans', 'staff_accounts', 'event_members', 'stations']) {
+    for (const t of ['scans', 'staff_accounts', 'event_members', 'event_adhoc_members', 'stations']) {
       out[t] = (await s.env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE event_id = ?`).bind(eventId).first<{ n: number }>())!.n;
     }
     return out;
@@ -688,8 +958,8 @@ describe('DELETE /api/events/:id', () => {
 
   it('連同名單、帳號、關卡與紀錄一起刪除，其他活動不受影響', async () => {
     const s = await setup();
-    const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: { type: 'list' }, members: ['001'] });
-    const keep = await seedEvent(s.env, { ownerId: s.owner.id, scope: { type: 'list' }, members: ['001'] });
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: { type: 'list' }, members: ['001'], adhoc: ['002'] });
+    const keep = await seedEvent(s.env, { ownerId: s.owner.id, scope: { type: 'list' }, members: ['001'], adhoc: ['002'] });
     for (const e of [ev, keep]) {
       await seedStaff(s.env, { eventId: e.id, account: `${e.code}-01` });
       await seedScan(s.env, { eventId: e.id, stationId: e.stationIds[0], empNo: '001' });
@@ -697,8 +967,8 @@ describe('DELETE /api/events/:id', () => {
     const res = await call(s.env, 'DELETE', `/api/events/${ev.id}`, { cookie: s.owner.cookie });
     expect(res.status).toBe(200);
     expect((await call(s.env, 'GET', `/api/events/${ev.id}`, { cookie: s.owner.cookie })).status).toBe(404);
-    expect(await countRows(s, ev.id)).toEqual({ scans: 0, staff_accounts: 0, event_members: 0, stations: 0 });
-    expect(await countRows(s, keep.id)).toEqual({ scans: 1, staff_accounts: 1, event_members: 1, stations: 2 });
+    expect(await countRows(s, ev.id)).toEqual({ scans: 0, staff_accounts: 0, event_members: 0, event_adhoc_members: 0, stations: 0 });
+    expect(await countRows(s, keep.id)).toEqual({ scans: 1, staff_accounts: 1, event_members: 1, event_adhoc_members: 1, stations: 2 });
   });
 
   it('其他承辦人的活動與不存在的活動回 404', async () => {

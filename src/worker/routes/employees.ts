@@ -17,7 +17,7 @@ import {
   type ImportRow,
   type PreviewRow,
 } from '../../shared/employees';
-import { audit } from '../audit';
+import { audit, employeeLabel } from '../audit';
 import { requireAuth, requireUser } from '../auth';
 import { recalcStatements } from '../counts';
 import { newId } from '../crypto';
@@ -103,8 +103,6 @@ const escapeLike = (s: string) => s.replace(/[\\%_]/g, m => `\\${m}`);
 const SELECT_ALL_EMPLOYEES = 'SELECT emp_no AS empNo, name, dept, plant, active FROM employees';
 
 const PATCH_FIELDS = ['name', 'dept', 'plant'] as const;
-
-const empLabel = (e: EmployeeData) => `${e.name}（${e.empNo}）`;
 
 interface RunningEvent {
   id: string;
@@ -228,7 +226,7 @@ export const employeeRoutes = new Hono<AppEnv>()
       ...recalcRunning(db, events),
     ]);
     if (!ins.meta.changes) return taken(false);
-    await audit(c, 'employee_create', empLabel(emp));
+    await audit(c, 'employee_create', employeeLabel(emp));
     const res: Employee = { ...emp, active: true, updatedAt: now };
     return c.json(res, 201);
   })
@@ -254,7 +252,7 @@ export const employeeRoutes = new Hono<AppEnv>()
     const row = updated.results[0] as ExistingEmployee | undefined;
     if (!row) return apiError(c, 404, 'not_found', '找不到這位員工');
     const next: Employee = { ...row, active: row.active === 1, updatedAt: now };
-    if (present.length) await audit(c, 'employee_update', empLabel(next));
-    if (active !== undefined) await audit(c, active ? 'employee_enable' : 'employee_disable', empLabel(next));
+    if (present.length) await audit(c, 'employee_update', employeeLabel(next));
+    if (active !== undefined) await audit(c, active ? 'employee_enable' : 'employee_disable', employeeLabel(next));
     return c.json(next);
   });

@@ -9,3 +9,5 @@ export const writeAudit = (db: D1Database, actorId: string, action: AuditAction,
 export const audit = (c: Context<AppEnv>, action: AuditAction, target = '') => writeAudit(c.env.DB, c.get('auth').id, action, target);
 
 export const eventLabel = (ev: { name: string; code: string }) => `${ev.name}（${ev.code}）`;
+
+export const employeeLabel = (e: { name: string; empNo: string }) => `${e.name}（${e.empNo}）`;
