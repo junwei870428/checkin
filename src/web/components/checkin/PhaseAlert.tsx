@@ -2,7 +2,10 @@ import { Alert, AlertTitle } from '@mui/material';
 import type { EventPhase } from '../../../shared/event';
 import { fmtDT } from '../../format';
 
-export function PhaseAlert({ phase, startAt }: { phase: EventPhase; startAt: number }) {
+export const rehearsalWarning = (startAt: number, hint: string) =>
+  `演練模式開著：現在刷的都不算正式報到，${fmtDT(startAt)} 之後才會正式計算。如果已經開放入場，${hint}`;
+
+export function PhaseAlert({ phase, startAt, backend }: { phase: EventPhase; startAt: number; backend: boolean }) {
   if (phase === 'not_started') {
     return (
       <Alert severity="info" sx={{ mb: 2 }}>
@@ -14,8 +17,7 @@ export function PhaseAlert({ phase, startAt }: { phase: EventPhase; startAt: num
   if (phase === 'rehearsal') {
     return (
       <Alert severity="warning" sx={{ mb: 2 }}>
-        <AlertTitle>演練模式</AlertTitle>
-        活動 {fmtDT(startAt)} 開始前的掃描都是演練紀錄，不計入正式人數。開始後自動改為正式報到。
+        {rehearsalWarning(startAt, backend ? '請回後台按「提早開放報到」' : '請通知活動承辦人')}
       </Alert>
     );
   }

@@ -230,7 +230,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
       </AppBar>
 
       <Container maxWidth="sm" sx={{ py: 2 }}>
-        <PhaseAlert phase={phase} startAt={startAt} />
+        <PhaseAlert phase={phase} startAt={startAt} backend={!!session.backTo} />
         {(!off.online || off.queue.length > 0) && (
           <Alert severity={off.online ? 'info' : 'warning'} sx={{ mb: 2 }}>
             {off.online

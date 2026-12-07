@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { eventPhase, type EventDetail } from '../../../shared/event';
 import { api, ApiError } from '../../api';
+import { rehearsalWarning } from '../../components/checkin/PhaseAlert';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EventStatusChip } from '../../components/EventStatusChip';
 import { Loading } from '../../components/Loading';
@@ -27,6 +28,8 @@ const TABS = [
   { value: 'staff', label: '報到人員帳號', Panel: StaffTab },
   { value: 'settings', label: '活動設定', Panel: SettingsTab },
 ];
+
+const DAY_MS = 86_400_000;
 
 export default function EventDetailPage() {
   const { id = '' } = useParams();
@@ -69,7 +72,8 @@ export default function EventDetailPage() {
   if (!event) return error ? <>{back}<Alert severity="error">{error}</Alert></> : <Loading />;
 
   const tab = TABS.find(t => t.value === params.get('tab')) ?? TABS[0];
-  const phase = eventPhase(event, Date.now());
+  const now = Date.now();
+  const phase = eventPhase(event, now);
   const ended = phase === 'ended';
   return (
     <>
@@ -95,6 +99,9 @@ export default function EventDetailPage() {
         )}
       </Stack>
       <Typography variant="body2" color="text.secondary">{fmtDT(event.startAt)} 到 {fmtDT(event.endAt)}</Typography>
+      {phase === 'rehearsal' && event.startAt - now <= DAY_MS && (
+        <Alert severity="warning" sx={{ mt: 2 }}>{rehearsalWarning(event.startAt, '請按「提早開放報到」')}</Alert>
+      )}
       {ended && (
         <Alert severity="warning" sx={{ mt: 2 }}>
           活動已結束，報到人員帳號已失效。資料將於 {fmtDate(event.deleteAt)} 自動刪除，需要的話請先匯出報表。
