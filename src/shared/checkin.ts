@@ -35,6 +35,7 @@ export interface PassedSnapshot {
   rehearsal: boolean;
   event: { startAt: number; endAt: number; rehearsal: boolean };
   serverNow: number;
+  roster: string;
   items: Array<[string, string]>;
 }
 

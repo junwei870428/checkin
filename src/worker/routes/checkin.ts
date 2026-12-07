@@ -125,9 +125,10 @@ const scanRoutes = new Hono<AppEnv>()
     const a = c.get('scanner');
     const db = c.env.DB;
     const after = Math.max(0, Math.floor(Number(c.req.query('after') ?? 0)) || 0);
-    const [evRes, stRes] = await db.batch([
+    const [evRes, stRes, empRes] = await db.batch([
       eventStmt(db, a.eventId),
       db.prepare('SELECT id FROM stations WHERE event_id = ?').bind(a.eventId),
+      db.prepare('SELECT MAX(updated_at) AS at FROM employees'),
     ]);
     const ev = toEventRecord(first<EventRow>(evRes)!);
     const now = Date.now();
@@ -146,6 +147,7 @@ const scanRoutes = new Hono<AppEnv>()
       rehearsal: rehearsal === 1,
       event: { startAt: ev.startAt, endAt: ev.endAt, rehearsal: ev.rehearsal },
       serverNow: now,
+      roster: `${ev.version}.${first<{ at: number | null }>(empRes)!.at ?? 0}`,
       items: rows.map(x => [x.s, x.e]),
     };
     return c.json(body);

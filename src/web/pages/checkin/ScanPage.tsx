@@ -275,7 +275,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
 
         {mode === 'scanner' && <ScannerPanel onCode={handleCode} />}
         {mode === 'camera' && <CameraPanel onCode={handleCode} />}
-        {mode === 'manual' && <ManualPanel session={session} onCode={handleCode} />}
+        {mode === 'manual' && <ManualPanel people={off.people} onCode={handleCode} />}
 
         <FailedList items={off.failed} stations={ctx.stations} onResolve={off.resolveFailed} />
         <RecentList records={list} stationName={station.name} canRescan={!!session.backTo || phase !== 'ended'} onVoid={voidScan} />

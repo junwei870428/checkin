@@ -1,31 +1,23 @@
-import { Alert, Autocomplete, Box, Button, CircularProgress, Paper, TextField, Typography, createFilterOptions } from '@mui/material';
+import { Autocomplete, Box, Button, CircularProgress, Paper, TextField, Typography, createFilterOptions } from '@mui/material';
 import { useState } from 'react';
 import type { CheckinPerson } from '../../../shared/checkin';
-import { loadPeople, useLoad } from './data';
-import type { CheckinSession } from './session';
 
 const filterOptions = createFilterOptions<CheckinPerson>({ limit: 50, stringify: o => `${o.name} ${o.empNo}` });
 
-export function ManualPanel({ session, onCode }: { session: CheckinSession; onCode: (code: string, manual: boolean) => void }) {
-  const { state, retry } = useLoad(() => loadPeople(session));
+export function ManualPanel({ people, onCode }: { people: CheckinPerson[] | null; onCode: (code: string, manual: boolean) => void }) {
   const [value, setValue] = useState<CheckinPerson | null>(null);
 
   return (
     <Paper variant="outlined" sx={{ p: 3 }}>
       <Typography variant="h6">手動查詢</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>沒有識別證也沒有電子 QR code 時，用姓名或工號找人</Typography>
-      {state.status === 'loading' && (
+      {!people && (
         <Box sx={{ display: 'grid', placeItems: 'center', py: 3 }}><CircularProgress /></Box>
       )}
-      {state.status === 'error' && (
-        <Alert severity="error" action={<Button color="inherit" size="small" onClick={retry}>重試</Button>}>
-          {state.message}
-        </Alert>
-      )}
-      {state.status === 'ready' && (
+      {people && (
         <>
           <Autocomplete
-            options={state.data}
+            options={people}
             value={value}
             onChange={(_, v) => setValue(v)}
             filterOptions={filterOptions}
