@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { STAFF_GRACE_MS } from '../src/shared/event';
 import type { Me } from '../src/shared/types';
+import { verifySession } from '../src/worker/auth';
 import { call, makeEnv, seedEvent, seedStaff, seedUser } from './helpers/d1';
+
+const HOUR = 3600_000;
 
 describe('POST /api/auth/admin-login', () => {
   it('帳密正確時發 Cookie，帶著 Cookie 可讀 /api/me', async () => {
@@ -57,14 +61,56 @@ describe('GET /api/me', () => {
     });
   });
 
-  it('活動已結束時報到人員被登出', async () => {
+  it('活動結束後的寬限時間內報到人員仍可使用，超過後被登出', async () => {
     const env = makeEnv();
     const owner = await seedUser(env);
-    const ev = await seedEvent(env, { ownerId: owner.id, endAt: Date.now() - 1 });
+    const ev = await seedEvent(env, { ownerId: owner.id, startAt: Date.now() - 5 * HOUR, endAt: Date.now() - STAFF_GRACE_MS + 60_000 });
     const staff = await seedStaff(env, { eventId: ev.id, account: 'END-01' });
+    expect((await call(env, 'GET', '/api/me', { cookie: staff.cookie })).status).toBe(200);
+
+    await env.DB.prepare('UPDATE events SET end_at = ? WHERE id = ?').bind(Date.now() - STAFF_GRACE_MS - 1000, ev.id).run();
     const res = await call(env, 'GET', '/api/me', { cookie: staff.cookie });
     expect(res.status).toBe(401);
     expect(res.json.error.message).toBe('活動已結束，報到帳號已失效');
+  });
+});
+
+describe('POST /api/auth/staff-login', () => {
+  async function setup(endAt: number) {
+    const env = makeEnv();
+    const owner = await seedUser(env);
+    const ev = await seedEvent(env, { ownerId: owner.id, startAt: endAt - 4 * HOUR, endAt });
+    const staff = await seedStaff(env, { eventId: ev.id, account: 'XMAS-01' });
+    const login = () => call(env, 'POST', '/api/auth/staff-login', { body: { account: 'xmas-01', pin: staff.pin } });
+    return { env, login };
+  }
+  const expiry = async (env: ReturnType<typeof makeEnv>, setCookie: string) =>
+    (await verifySession(env.SESSION_SECRET, setCookie.split(';')[0].split('=')[1], Date.now()))!.exp;
+
+  it('登入的有效期限是活動結束後加上寬限時間，不會在活動中途過期', async () => {
+    const endAt = Date.now() + 72 * HOUR;
+    const { env, login } = await setup(endAt);
+    const res = await login();
+    expect(res.status).toBe(200);
+    expect(await expiry(env, res.headers.get('set-cookie')!)).toBe(endAt + STAFF_GRACE_MS);
+  });
+
+  it('活動結束後的寬限時間內還可以登入，用來上傳離線紀錄', async () => {
+    const endAt = Date.now() - STAFF_GRACE_MS + 60_000;
+    const { env, login } = await setup(endAt);
+    const res = await login();
+    expect(res.status).toBe(200);
+    const setCookie = res.headers.get('set-cookie')!;
+    expect(await expiry(env, setCookie)).toBe(endAt + STAFF_GRACE_MS);
+    expect((await call(env, 'GET', '/api/me', { cookie: setCookie.split(';')[0] })).status).toBe(200);
+  });
+
+  it('超過寬限時間後不能登入', async () => {
+    const { login } = await setup(Date.now() - STAFF_GRACE_MS - 1000);
+    const res = await login();
+    expect(res.status).toBe(401);
+    expect(res.json.error).toEqual({ code: 'ended', message: '活動已結束，報到帳號已失效' });
+    expect(res.headers.get('set-cookie')).toBeNull();
   });
 });
 

@@ -336,18 +336,23 @@ describe('登入與權限', () => {
     }
   });
 
-  it('活動剛結束的寬限時間內只有掃描 API 可用（給離線補送），其他回 401', async () => {
-    const { env, checkin, staff } = await setup({ startAt: Date.now() - 2 * HOUR, endAt: Date.now() - 1000 });
-    for (const [method, path, body] of requests(checkin)) {
-      const res = await call(env, method, path, { body, cookie: staff.cookie });
-      if (path === '/api/checkin/scan') {
-        expect(res.status).toBe(200);
-        expect(res.json).toMatchObject({ status: 'error', reason: 'ended' });
-      } else {
-        expect(res.status, path).toBe(401);
-        expect(res.json).toEqual(ENDED_401);
-      }
-    }
+  it('活動剛結束的寬限時間內報到人員仍是登入狀態：可以讀資料、上傳活動期間的離線紀錄，新的掃描被拒絕', async () => {
+    const endAt = Date.now() - 1000;
+    const { env, checkin, staff, scan } = await setup({ startAt: endAt - 2 * HOUR, endAt });
+    const ctx = await call<CheckinContext>(env, 'GET', '/api/checkin/context', { cookie: staff.cookie });
+    expect(ctx.status).toBe(200);
+    expect(ctx.json.phase).toBe('ended');
+    expect((await call(env, 'GET', '/api/checkin/people', { cookie: staff.cookie })).status).toBe(200);
+    expect((await call(env, 'GET', '/api/checkin/passed', { cookie: staff.cookie })).status).toBe(200);
+
+    const fresh = await scan({ stationId: checkin, code: '001023' });
+    expect(fresh.status).toBe(200);
+    expect(fresh.json).toMatchObject({ status: 'error', reason: 'ended' });
+    expect(await scanRows(env)).toHaveLength(0);
+
+    const replay = await scan({ stationId: checkin, code: '001023', clientId: 'offline-0001-abcd', scannedAt: endAt - 60_000 });
+    expect(replay.json).toMatchObject({ status: 'ok', rehearsal: false, scan: { scannedAt: endAt - 60_000 }, passedCount: 1 });
+    expect((await call(env, 'POST', '/api/checkin/void', { body: { scanId: 'offline-0001-abcd' }, cookie: staff.cookie })).status).toBe(200);
   });
 
   it('未登入回 401，後台帳號回 403', async () => {
