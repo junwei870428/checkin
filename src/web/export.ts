@@ -1,7 +1,7 @@
 import { utils, type WorkBook } from 'xlsx';
 import type { EventRoster, RosterPerson } from '../shared/reports';
 import { downloadWorkbook } from './excel';
-import { fmtDT } from './format';
+import { fmtDateTime } from './format';
 
 export function sheetName(name: string, used: Set<string>): string {
   const base = [...(name.replace(/[[\]:*?/\\]/g, '').replace(/^'+|'+$/g, '').trim() || '工作表')];
@@ -41,19 +41,32 @@ function statsRows(r: EventRoster): Array<Array<string | number>> {
   return rows;
 }
 
+export const VOID_COLUMNS = ['廠別', '部門', '工號', '姓名', '關卡', '原刷卡時間', '原處理帳號', '原處理人員', '撤銷時間', '撤銷帳號', '撤銷人員'];
+
+export function voidRows(r: EventRoster): string[][] {
+  const stationName = new Map(r.stations.map(s => [s.id, s.name]));
+  return r.voids.map(v => [
+    v.plant, v.dept, v.empNo, v.name, stationName.get(v.stationId) ?? '',
+    fmtDateTime(v.at), v.by, v.byHolder, fmtDateTime(v.voidedAt), v.voidedBy, v.voidedByHolder,
+  ]);
+}
+
 export function buildRosterWorkbook(r: EventRoster): WorkBook {
   const wb = utils.book_new();
   const used = new Set<string>();
   const stats = utils.aoa_to_sheet(statsRows(r));
   stats['!cols'] = [{ wch: 14 }, { wch: 14 }, { wch: 8 }, ...r.stations.flatMap(() => [{ wch: 10 }, { wch: 8 }])];
   utils.book_append_sheet(wb, stats, sheetName('統計', used));
+  const voids = utils.aoa_to_sheet([VOID_COLUMNS, ...voidRows(r)]);
+  voids['!cols'] = [{ wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 10 }, { wch: 12 }, { wch: 17 }, { wch: 12 }, { wch: 10 }, { wch: 17 }, { wch: 12 }, { wch: 10 }];
+  utils.book_append_sheet(wb, voids, sheetName('撤銷紀錄', used));
   for (const s of r.stations) {
     const rows = r.people.map(p => {
       const x = p.passes[s.id];
-      return [p.plant, p.dept, p.empNo, p.name, x ? '已通過' : '未通過', x ? fmtDT(x.at) : '', x?.by ?? '', x?.byHolder ?? '', x?.manual ? '是' : '', p.adhoc ? '是' : ''];
+      return [p.plant, p.dept, p.empNo, p.name, x ? '已通過' : '未通過', x ? fmtDateTime(x.at) : '', x?.by ?? '', x?.byHolder ?? '', x?.manual ? '是' : '', p.adhoc ? '是' : ''];
     });
     const ws = utils.aoa_to_sheet([['廠別', '部門', '工號', '姓名', '狀態', '時間', '處理帳號', '處理人員', '手動處理', '臨時加入'], ...rows]);
-    ws['!cols'] = [{ wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 10 }, { wch: 8 }, { wch: 12 }, { wch: 12 }, { wch: 10 }, { wch: 8 }, { wch: 8 }];
+    ws['!cols'] = [{ wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 10 }, { wch: 8 }, { wch: 17 }, { wch: 12 }, { wch: 10 }, { wch: 8 }, { wch: 8 }];
     utils.book_append_sheet(wb, ws, sheetName(s.name, used));
   }
   return wb;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { SCAN_REASON_TEXT, staffLabel, type CheckinPerson, type CheckinStation, type ScanResponse } from '../../../shared/checkin';
 import type { EventPhase } from '../../../shared/event';
-import { fmtDate, fmtTime } from '../../format';
+import { fmtDateTime } from '../../format';
 
 export type ScanStatus = ScanResponse['status'] | 'queued';
 
@@ -38,7 +38,7 @@ export function recordFromResponse(
     case 'ok':
       return { ...base, status: 'ok', title: `${station.name}完成`, detail: null, scanId: res.scan.id };
     case 'dup':
-      return { ...base, status: 'dup', title: `此人已${station.name}`, detail: `${fmtDate(res.previous.scannedAt)} ${fmtTime(res.previous.scannedAt).slice(0, 5)}
+      return { ...base, status: 'dup', title: `此人已${station.name}`, detail: `${fmtDateTime(res.previous.scannedAt)}
 由 ${staffLabel(res.previous.byAccount, res.previous.byHolder)} 處理` };
     case 'error': {
       let detail: string | null = null;
