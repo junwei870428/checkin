@@ -52,7 +52,7 @@ export function RecentList({ records, stationName, canRescan, onVoid }: {
         title="撤銷這筆紀錄？"
         danger
         confirmText="撤銷"
-        body={pending ? `撤銷 ${who(pending)} 的${stationName}紀錄後，${canRescan ? '可以重新掃描' : '因為活動已結束，不能再重新掃描'}。撤銷會留下紀錄。` : ''}
+        body={pending ? `撤銷 ${who(pending)} 的${stationName}紀錄後，${canRescan ? '可以重新掃描' : '因為活動已結束，不能再重新掃描'}。已上傳的正式紀錄撤銷後，會列在後台這場活動「名單與報表」分頁的「撤銷紀錄」與匯出的 Excel。` : ''}
         onClose={() => setPending(null)}
         onConfirm={() => { if (pending) onVoid(pending); }}
       />

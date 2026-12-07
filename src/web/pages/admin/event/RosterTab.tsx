@@ -1,9 +1,13 @@
 import DownloadIcon from '@mui/icons-material/Download';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import PrintIcon from '@mui/icons-material/Print';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
 import {
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
   Alert,
   Button,
   Chip,
@@ -36,7 +40,7 @@ import { api, ApiError } from '../../../api';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { Loading } from '../../../components/Loading';
 import { useNotify } from '../../../components/notify';
-import { downloadRoster } from '../../../export';
+import { downloadRoster, VOID_COLUMNS, voidRows } from '../../../export';
 import { downloadPaperSheet } from '../../../paperSheetDownload';
 import { fmtDT } from '../../../format';
 import type { EventTabProps } from '../EventDetailPage';
@@ -256,8 +260,40 @@ export default function RosterTab({ event, reload }: EventTabProps) {
         </Table>
       </TableContainer>
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-        只含正式紀錄。匯出的檔案包含「統計」工作表與每個關卡的完整名單。紙本簽到表是斷網時的備援，建議活動前印好，每個報到櫃台一份。
+        只含正式紀錄。匯出的檔案包含「統計」、「撤銷紀錄」工作表與每個關卡的完整名單。紙本簽到表是斷網時的備援，建議活動前印好，每個報到櫃台一份。
       </Typography>
+
+      <Accordion variant="outlined" disableGutters sx={{ mt: 2 }}>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography sx={{ fontWeight: 700 }}>撤銷紀錄（{roster.voids.length} 筆）</Typography>
+        </AccordionSummary>
+        <AccordionDetails>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            被撤銷的正式紀錄，依撤銷時間排列。後台帳號列出登入帳號與名稱，報到帳號列出帳號與使用人。
+          </Typography>
+          <TableContainer>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  {VOID_COLUMNS.map(h => <TableCell key={h} sx={{ whiteSpace: 'nowrap' }}>{h}</TableCell>)}
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {voidRows(roster).map((row, i) => (
+                  <TableRow key={i} hover>
+                    {row.map((v, j) => <TableCell key={j} sx={{ whiteSpace: 'nowrap' }}>{v}</TableCell>)}
+                  </TableRow>
+                ))}
+                {roster.voids.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={VOID_COLUMNS.length}>沒有撤銷紀錄</TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </AccordionDetails>
+      </Accordion>
 
       {adding && (
         <AddMemberDialog membersUrl={membersUrl} onClose={() => setAdding(false)} onAdded={e => membersChanged(`已加入 ${e.name}`)} />
