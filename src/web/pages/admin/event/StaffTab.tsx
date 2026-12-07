@@ -116,15 +116,17 @@ export default function StaffTab({ event }: EventTabProps) {
                         : <Chip size="small" color="success" label="可使用" />}
                     </TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                      {!expired && locked && <Button size="small" disabled={busy} onClick={() => patch(s, 'unlock')}>解鎖</Button>}
                       {!ended && (
                         <>
-                          {locked && <Button size="small" disabled={busy} onClick={() => patch(s, 'unlock')}>解鎖</Button>}
                           <Button size="small" disabled={busy} onClick={() => setRenameTarget(s)}>更換使用人</Button>
                           <Button size="small" disabled={busy} onClick={() => setResetTarget(s)}>重設 PIN</Button>
-                          <Button size="small" disabled={busy} color={s.disabled ? 'primary' : 'error'} onClick={() => patch(s, s.disabled ? 'enable' : 'disable')}>
-                            {s.disabled ? '啟用' : '停用'}
-                          </Button>
                         </>
+                      )}
+                      {!expired && (
+                        <Button size="small" disabled={busy} color={s.disabled ? 'primary' : 'error'} onClick={() => patch(s, s.disabled ? 'enable' : 'disable')}>
+                          {s.disabled ? '啟用' : '停用'}
+                        </Button>
                       )}
                     </TableCell>
                   </TableRow>
