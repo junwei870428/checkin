@@ -46,7 +46,7 @@ export const authRoutes = new Hono<AppEnv>()
     const id = c.get('auth').id;
     const now = Date.now();
     const row = await c.env.DB.prepare(
-      'SELECT id, pwd_salt AS salt, pwd_hash AS hash, disabled, fails, lock_until, session_ver FROM users WHERE id = ?',
+      'SELECT id, pwd_salt AS salt, pwd_hash AS hash, disabled, session_ver FROM users WHERE id = ?',
     ).bind(id).first<Parameters<typeof checkCredential>[2]>();
     const r = await checkCredential(c.env, 'users', row, current, now, '目前的密碼不正確');
     if (!r.ok) return apiError(c, 400, r.code === 'invalid' ? 'wrong_password' : r.code, r.message);

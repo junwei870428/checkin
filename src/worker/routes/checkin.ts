@@ -20,7 +20,7 @@ const first = <T>(r: D1Result) => r.results[0] as T | undefined;
 const staffScanner: MiddlewareHandler<AppEnv> = async (c, next) => {
   const a = c.get('auth');
   if (a.t !== 's') return apiError(c, 403, 'forbidden', '沒有權限');
-  c.set('scanner', { eventId: a.eventId, account: a.account, holder: a.holder, allowEnded: false });
+  c.set('scanner', { eventId: a.eventId, account: a.account, holder: a.holder, userId: null, allowEnded: false });
   await next();
 };
 
@@ -29,7 +29,7 @@ const userScanner: MiddlewareHandler<AppEnv, '/events/:id/checkin/*'> = async (c
   if (a.t !== 'u') return apiError(c, 403, 'forbidden', '沒有權限');
   const r = await loadEventFor(c, c.req.param('id'));
   if (!r.ok) return r.response;
-  c.set('scanner', { eventId: r.event.id, account: a.name, holder: '', allowEnded: true });
+  c.set('scanner', { eventId: r.event.id, account: a.name, holder: '', userId: a.id, allowEnded: true });
   await next();
 };
 
@@ -217,9 +217,9 @@ const scanRoutes = new Hono<AppEnv>()
     const rehearsal = d.rehearsal ? 1 : 0;
     const [ins, activeRes, countRes] = await db.batch([
       db.prepare(
-        `INSERT INTO scans (id, event_id, station_id, emp_no, rehearsal, scanned_at, by_account, by_holder, device, manual)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-      ).bind(id, a.eventId, stationId, d.employee.empNo, rehearsal, at, account, holder, device, manual ? 1 : 0),
+        `INSERT INTO scans (id, event_id, station_id, emp_no, rehearsal, scanned_at, by_account, by_holder, by_user_id, device, manual)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+      ).bind(id, a.eventId, stationId, d.employee.empNo, rehearsal, at, account, holder, a.userId, device, manual ? 1 : 0),
       db.prepare('SELECT scanned_at, by_account, by_holder FROM scans WHERE station_id = ? AND emp_no = ? AND rehearsal = ? AND voided_at IS NULL')
         .bind(stationId, d.employee.empNo, rehearsal),
       countStmt(db, stationId, d.rehearsal),
@@ -253,8 +253,8 @@ const scanRoutes = new Hono<AppEnv>()
     if (!a.allowEnded && eventPhase(ev, Date.now()) === 'ended') return apiError(c, 400, 'ended', '活動已結束，不能再撤銷紀錄');
     const rehearsal = scan.rehearsal === 1;
     const results = await db.batch([
-      db.prepare('UPDATE scans SET voided_at = ?, voided_by = ? WHERE id = ? AND voided_at IS NULL')
-        .bind(Date.now(), a.account, scanId),
+      db.prepare('UPDATE scans SET voided_at = ?, voided_by = ?, voided_by_holder = ?, voided_by_user_id = ? WHERE id = ? AND voided_at IS NULL')
+        .bind(Date.now(), a.account, a.holder, a.userId, scanId),
       ...(rehearsal ? [] : recalcStatements(db, ev.id, ev.scope)),
       countStmt(db, scan.station_id, rehearsal),
     ]);

@@ -41,12 +41,6 @@ export async function verifySession(secret: string, token: string | undefined, n
   return p;
 }
 
-export function nextFailState(fails: number, now: number): { fails: number; lockUntil: number; locked: boolean } {
-  const n = fails + 1;
-  if (n >= MAX_FAILS) return { fails: 0, lockUntil: now + LOCK_MS, locked: true };
-  return { fails: n, lockUntil: 0, locked: false };
-}
-
 const taipeiTime = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false });
 export const fmtTaipeiTime = (t: number) => taipeiTime.format(new Date(t));
 
@@ -59,8 +53,6 @@ interface Credential {
   salt: string;
   hash: string;
   disabled: number;
-  fails: number;
-  lock_until: number;
   session_ver: number;
 }
 
@@ -74,28 +66,39 @@ export async function checkCredential(
   now: number,
   invalidMessage: string,
 ): Promise<{ ok: true; row: Credential } | Extract<LoginResult, { ok: false }>> {
+  const invalid = { ok: false, code: 'invalid', message: invalidMessage } as const;
   if (!row) {
     await hashSecret(env.PEPPER, DUMMY_SALT, secret);
-    return { ok: false, code: 'invalid', message: invalidMessage };
+    return invalid;
   }
-  if (row.lock_until > now) {
-    return { ok: false, code: 'locked', message: `此帳號已鎖定，請於 ${fmtTaipeiTime(row.lock_until)} 後再試` };
+  const [reserved, current] = await env.DB.batch<{ lock_until: number }>([
+    env.DB.prepare(
+      `UPDATE ${table}
+          SET fails = CASE WHEN fails + 1 >= ${MAX_FAILS} THEN 0 ELSE fails + 1 END,
+              lock_until = CASE WHEN fails + 1 >= ${MAX_FAILS} THEN ? ELSE lock_until END
+        WHERE id = ? AND lock_until <= ?
+        RETURNING lock_until`,
+    ).bind(now + LOCK_MS, row.id, now),
+    env.DB.prepare(`SELECT lock_until FROM ${table} WHERE id = ?`).bind(row.id),
+  ]);
+  const state = current.results[0];
+  if (!state) return invalid;
+  if (!reserved.results.length) {
+    return { ok: false, code: 'locked', message: `此帳號已鎖定，請於 ${fmtTaipeiTime(state.lock_until)} 後再試` };
   }
-  if (!(await verifySecret(env.PEPPER, row.salt, secret, row.hash))) {
-    const s = nextFailState(row.fails, now);
-    await env.DB.prepare(`UPDATE ${table} SET fails = ?, lock_until = ? WHERE id = ?`).bind(s.fails, s.lockUntil, row.id).run();
-    if (s.locked) return { ok: false, code: 'locked', message: `輸入錯誤次數過多，此帳號已鎖定至 ${fmtTaipeiTime(s.lockUntil)}` };
-    return { ok: false, code: 'invalid', message: invalidMessage };
-  }
-  if (row.fails !== 0 || row.lock_until !== 0) {
+  if (await verifySecret(env.PEPPER, row.salt, secret, row.hash)) {
     await env.DB.prepare(`UPDATE ${table} SET fails = 0, lock_until = 0 WHERE id = ?`).bind(row.id).run();
+    return { ok: true, row };
   }
-  return { ok: true, row };
+  if (state.lock_until > now) {
+    return { ok: false, code: 'locked', message: `輸入錯誤次數過多，此帳號已鎖定至 ${fmtTaipeiTime(state.lock_until)}` };
+  }
+  return invalid;
 }
 
 export async function adminLogin(env: Bindings, username: string, password: string, now: number): Promise<LoginResult> {
   const row = await env.DB.prepare(
-    'SELECT id, pwd_salt AS salt, pwd_hash AS hash, disabled, fails, lock_until, session_ver FROM users WHERE username = ?',
+    'SELECT id, pwd_salt AS salt, pwd_hash AS hash, disabled, session_ver FROM users WHERE username = ?',
   ).bind(username).first<Credential>();
   const r = await checkCredential(env, 'users', row, password, now, '帳號或密碼錯誤');
   if (!r.ok) return r;
@@ -105,7 +108,7 @@ export async function adminLogin(env: Bindings, username: string, password: stri
 
 export async function staffLogin(env: Bindings, account: string, pin: string, now: number): Promise<LoginResult> {
   const row = await env.DB.prepare(
-    `SELECT s.id, s.pin_salt AS salt, s.pin_hash AS hash, s.disabled, s.fails, s.lock_until, s.session_ver, e.end_at
+    `SELECT s.id, s.pin_salt AS salt, s.pin_hash AS hash, s.disabled, s.session_ver, e.end_at
        FROM staff_accounts s JOIN events e ON e.id = s.event_id WHERE s.account = ?`,
   ).bind(account.trim().toUpperCase()).first<Credential & { end_at: number }>();
   const r = await checkCredential(env, 'staff_accounts', row, pin, now, '帳號或 PIN 碼錯誤');

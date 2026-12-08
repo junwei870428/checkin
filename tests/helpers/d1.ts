@@ -231,14 +231,20 @@ export async function seedStaff(env: Bindings, o: { eventId: string; account: st
 
 export async function seedScan(
   env: Bindings,
-  o: { eventId: string; stationId: string; empNo: string; rehearsal?: boolean; voided?: boolean; manual?: boolean; byAccount?: string; byHolder?: string; scannedAt?: number },
+  o: {
+    eventId: string; stationId: string; empNo: string; rehearsal?: boolean; voided?: boolean; manual?: boolean;
+    byAccount?: string; byHolder?: string; byUserId?: string; scannedAt?: number;
+    voidedAt?: number; voidedBy?: string; voidedByHolder?: string; voidedByUserId?: string;
+  },
 ) {
   const id = newId();
   const at = o.scannedAt ?? Date.now();
+  const voidedAt = o.voidedAt ?? (o.voided ? at : null);
   await env.DB.prepare(
-    `INSERT INTO scans (id, event_id, station_id, emp_no, rehearsal, scanned_at, by_account, by_holder, device, manual, voided_at, voided_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'desktop', ?, ?, ?)`,
-  ).bind(id, o.eventId, o.stationId, o.empNo, o.rehearsal ? 1 : 0, at, o.byAccount ?? 'TEST-01', o.byHolder ?? '', o.manual ? 1 : 0,
-    o.voided ? at : null, o.voided ? (o.byAccount ?? 'TEST-01') : null).run();
+    `INSERT INTO scans (id, event_id, station_id, emp_no, rehearsal, scanned_at, by_account, by_holder, by_user_id, device, manual,
+                        voided_at, voided_by, voided_by_holder, voided_by_user_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'desktop', ?, ?, ?, ?, ?)`,
+  ).bind(id, o.eventId, o.stationId, o.empNo, o.rehearsal ? 1 : 0, at, o.byAccount ?? 'TEST-01', o.byHolder ?? '', o.byUserId ?? null, o.manual ? 1 : 0,
+    voidedAt, voidedAt === null ? null : (o.voidedBy ?? o.byAccount ?? 'TEST-01'), o.voidedByHolder ?? '', o.voidedByUserId ?? null).run();
   return id;
 }

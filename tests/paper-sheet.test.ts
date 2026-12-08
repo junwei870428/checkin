@@ -11,10 +11,11 @@ const roster: EventRoster = {
   ],
   people: [
     { empNo: '003', name: '陳大同', plant: '台中廠', dept: '人資室', adhoc: false, passes: {} },
-    { empNo: '001023', name: '王小明', plant: '台中廠', dept: '資訊室', adhoc: false, passes: { a: { at: AT, by: 'XMAS-01', byHolder: '', manual: false } } },
+    { empNo: '001023', name: '王小明', plant: '台中廠', dept: '資訊室', adhoc: false, passes: { a: { at: AT, by: 'XMAS-01', byHolder: '', byUser: false, manual: false } } },
     { empNo: '002', name: '李小華', plant: '台中廠', dept: '資訊室', adhoc: false, passes: {} },
     { empNo: '004', name: '林美玲', plant: '高雄廠', dept: '資訊室', adhoc: false, passes: {} },
   ],
+  voids: [],
 };
 const ev = { name: 'R&D 尾牙', startAt: new Date(2026, 11, 24, 18, 0).getTime(), endAt: new Date(2026, 11, 24, 22, 0).getTime() };
 

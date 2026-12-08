@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Scope } from '../src/shared/event';
-import type { EventBreakdown, EventRoster, EventSummary } from '../src/shared/reports';
+import { rosterActor, type EventBreakdown, type EventRoster, type EventSummary } from '../src/shared/reports';
 import { recalcStatements } from '../src/worker/counts';
 import type { Bindings } from '../src/worker/env';
 import { serializeScope } from '../src/worker/scope';
@@ -106,7 +106,7 @@ describe('GET /api/events/:id/roster', () => {
     const { env, owner, ev, checkin, gift } = await setup();
     const res = await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie });
     expect(res.status).toBe(200);
-    const pass = (at: number, by = 'TEST-01', manual = false) => ({ at, by, byHolder: '', manual });
+    const pass = (at: number, by = 'TEST-01', manual = false) => ({ at, by, byHolder: '', byUser: false, manual });
     expect(res.json).toEqual({
       stations: STATIONS(checkin, gift),
       people: [
@@ -115,6 +115,105 @@ describe('GET /api/events/:id/roster', () => {
         { empNo: '002', name: '李小華', plant: '台中廠', dept: '資訊室', adhoc: false, passes: { [checkin]: pass(T + 1000) } },
         { empNo: '004', name: '林美玲', plant: '高雄廠', dept: '資訊室', adhoc: false, passes: { [checkin]: pass(T) } },
       ],
+      voids: [
+        {
+          empNo: '003', name: '陳大同', plant: '台中廠', dept: '人資室', stationId: checkin,
+          at: T, by: 'TEST-01', byHolder: '', voidedAt: T, voidedBy: 'TEST-01', voidedByHolder: '',
+        },
+      ],
+    });
+  });
+
+  it('後台帳號刷的紀錄：處理帳號是那個帳號目前的登入帳號，處理人員是刷的當下存的名稱；帳號資料不在時兩欄都用存下的名稱；畫面上仍只顯示名稱', async () => {
+    const { env, owner, ev, gift } = await setup();
+    const amy = await seedUser(env, { username: 'amy', name: '林承辦' });
+    await seedScan(env, { eventId: ev.id, stationId: gift, empNo: '002', scannedAt: T, byAccount: '林承辦', byUserId: amy.id });
+    await seedScan(env, { eventId: ev.id, stationId: gift, empNo: '003', scannedAt: T, byAccount: '已經不在的人', byUserId: 'no-such-user' });
+    await seedScan(env, { eventId: ev.id, stationId: gift, empNo: '004', scannedAt: T, byAccount: 'XMAS-03', byHolder: '陳小美' });
+    const passes = async () => {
+      const r = (await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie })).json;
+      return Object.fromEntries(r.people.map(p => [p.empNo, p.passes[gift]]));
+    };
+    expect(await passes()).toEqual({
+      '001': { at: T, by: 'TEST-01', byHolder: '', byUser: false, manual: false },
+      '002': { at: T, by: 'amy', byHolder: '林承辦', byUser: true, manual: false },
+      '003': { at: T, by: '已經不在的人', byHolder: '已經不在的人', byUser: true, manual: false },
+      '004': { at: T, by: 'XMAS-03', byHolder: '陳小美', byUser: false, manual: false },
+    });
+    expect(Object.fromEntries(Object.entries(await passes()).map(([empNo, x]) => [empNo, rosterActor(x)]))).toEqual({
+      '001': 'TEST-01', '002': '林承辦', '003': '已經不在的人', '004': 'XMAS-03',
+    });
+
+    await env.DB.prepare('UPDATE users SET username = ?, name = ? WHERE id = ?').bind('amy-lin', '林小姐', amy.id).run();
+    expect((await passes())['002']).toEqual({ at: T, by: 'amy-lin', byHolder: '林承辦', byUser: true, manual: false });
+    expect(rosterActor((await passes())['002'])).toBe('林承辦');
+  });
+
+  it('撤銷紀錄：依撤銷時間列出這場活動被撤銷的正式紀錄，含原本與撤銷的帳號、人員；演練紀錄與其他活動的不算', async () => {
+    const { env, owner, ev, checkin, gift } = await setup();
+    const amy = await seedUser(env, { username: 'amy', name: '林承辦' });
+    const other = await seedEvent(env, { ownerId: owner.id });
+    await seedScan(env, {
+      eventId: ev.id, stationId: gift, empNo: '002', scannedAt: T + 1000, byAccount: 'XMAS-01', byHolder: '王大明',
+      voidedAt: T + 9000, voidedBy: '林承辦', voidedByUserId: amy.id,
+    });
+    await seedScan(env, {
+      eventId: ev.id, stationId: gift, empNo: '005', scannedAt: T + 2000, byAccount: '林承辦', byUserId: amy.id,
+      voidedAt: T + 3000, voidedBy: 'XMAS-02', voidedByHolder: '李小華',
+    });
+    await seedScan(env, { eventId: ev.id, stationId: checkin, empNo: '004', rehearsal: true, voided: true });
+    await seedScan(env, { eventId: other.id, stationId: other.stationIds[0], empNo: '001', voided: true });
+
+    const res = await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie });
+    expect(res.json.voids).toEqual([
+      {
+        empNo: '003', name: '陳大同', plant: '台中廠', dept: '人資室', stationId: checkin,
+        at: T, by: 'TEST-01', byHolder: '', voidedAt: T, voidedBy: 'TEST-01', voidedByHolder: '',
+      },
+      {
+        empNo: '005', name: '張志明', plant: '高雄廠', dept: '資訊室', stationId: gift,
+        at: T + 2000, by: 'amy', byHolder: '林承辦', voidedAt: T + 3000, voidedBy: 'XMAS-02', voidedByHolder: '李小華',
+      },
+      {
+        empNo: '002', name: '李小華', plant: '台中廠', dept: '資訊室', stationId: gift,
+        at: T + 1000, by: 'XMAS-01', byHolder: '王大明', voidedAt: T + 9000, voidedBy: 'amy', voidedByHolder: '林承辦',
+      },
+    ]);
+    expect((await call<EventRoster>(env, 'GET', `/api/events/${other.id}/roster`, { cookie: owner.cookie })).json.voids).toHaveLength(1);
+  });
+
+  it('撤銷紀錄不受參加範圍限制：範圍外員工被撤銷的正式紀錄照樣列出，名單仍只有範圍內的人', async () => {
+    const { env, owner, ev, checkin, gift } = await setup();
+    const scope: Scope = { type: 'plants', plants: ['台中廠'] };
+    const { scope_type, scope_values } = serializeScope(scope);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE events SET scope_type = ?, scope_values = ? WHERE id = ?').bind(scope_type, scope_values, ev.id),
+      ...recalcStatements(env.DB, ev.id, scope),
+    ]);
+    await seedScan(env, { eventId: ev.id, stationId: gift, empNo: '004', scannedAt: T + 1000, voidedAt: T + 2000 });
+    const r = (await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie })).json;
+    expect(r.people.map(p => p.empNo)).toEqual(['003', '001', '002']);
+    expect(r.voids.map(v => [v.empNo, v.plant, v.stationId])).toEqual([['003', '台中廠', checkin], ['004', '高雄廠', gift]]);
+  });
+
+  it('沒有人也沒有撤銷紀錄時，名單與撤銷紀錄都是空陣列', async () => {
+    const env = makeEnv();
+    const owner = await seedUser(env);
+    const ev = await seedEvent(env, { ownerId: owner.id });
+    const res = await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie });
+    expect(res.json).toEqual({ stations: STATIONS(ev.stationIds[0], ev.stationIds[1]), people: [], voids: [] });
+  });
+
+  it('報到帳號刷、後台帳號撤銷的紀錄出現在撤銷紀錄：報到帳號列出帳號與使用人，後台帳號列出登入帳號與名稱', async () => {
+    const { env, ev, gift } = await setup();
+    const amy = await seedUser(env, { username: 'amy', name: '林承辦', role: 'admin' });
+    const staff = await seedStaff(env, { eventId: ev.id, account: 'XMAS-01', holder: '王大明' });
+    const scan = await call(env, 'POST', '/api/checkin/scan', { body: { stationId: gift, code: '002' }, cookie: staff.cookie });
+    await call(env, 'POST', `/api/events/${ev.id}/checkin/void`, { body: { scanId: scan.json.scan.id }, cookie: amy.cookie });
+    const res = await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: amy.cookie });
+    expect(res.json.voids.at(-1)).toEqual({
+      empNo: '002', name: '李小華', plant: '台中廠', dept: '資訊室', stationId: gift,
+      at: scan.json.scan.scannedAt, by: 'XMAS-01', byHolder: '王大明', voidedAt: expect.any(Number), voidedBy: 'amy', voidedByHolder: '林承辦',
     });
   });
 
@@ -122,7 +221,7 @@ describe('GET /api/events/:id/roster', () => {
     const { env, owner, ev, checkin } = await setup();
     await seedScan(env, { eventId: ev.id, stationId: checkin, empNo: '003', scannedAt: T + 5000, byAccount: 'XMAS-03', byHolder: '陳小美' });
     const res = await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie });
-    expect(res.json.people.find(p => p.empNo === '003')?.passes).toEqual({ [checkin]: { at: T + 5000, by: 'XMAS-03', byHolder: '陳小美', manual: false } });
+    expect(res.json.people.find(p => p.empNo === '003')?.passes).toEqual({ [checkin]: { at: T + 5000, by: 'XMAS-03', byHolder: '陳小美', byUser: false, manual: false } });
   });
 });
 
