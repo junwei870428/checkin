@@ -34,7 +34,7 @@ export default function StationsPage() {
       )}
       {state.status === 'ready' && (
         <>
-          <PhaseAlert phase={state.data.phase} startAt={state.data.event.startAt} />
+          <PhaseAlert phase={state.data.phase} startAt={state.data.event.startAt} backend={!!session.backTo} />
           <Stack spacing={1.5}>
             {state.data.stations.map(s => (
               <Paper key={s.id} variant="outlined" sx={{ overflow: 'hidden' }}>

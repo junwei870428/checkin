@@ -24,6 +24,7 @@ export interface ScanRequest {
 export interface PassedSnapshot {
   cursor: number;
   rehearsal: boolean;
+  event: { startAt: number; endAt: number; rehearsal: boolean };
   serverNow: number;
   items: Array<[string, string]>;
 }

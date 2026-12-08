@@ -1,8 +1,8 @@
 import { Hono, type Context } from 'hono';
 import { eventPhase, RETAIN_MS, type EventDetail, type Scope, type StationKind } from '../../shared/event';
 import {
-  CODE_RE, MAX_MEMBERS, MAX_STATIONS, NAME_MAX, STATION_NAME_MAX,
-  type CreateEventBody, type EventListItem, type MembersResult, type ScopeGroup, type ScopeOptions, type StationInput, type UpdateEventBody,
+  CODE_RE, END_IN_PAST, MAX_MEMBERS, MAX_STATIONS, NAME_MAX, STATION_NAME_MAX,
+  type CreateEventBody, type EventListItem, type MembersResult, type PromoteResult, type ScopeGroup, type ScopeOptions, type StationInput, type UpdateEventBody,
 } from '../../shared/events-admin';
 import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRow } from '../access';
 import { audit, eventLabel } from '../audit';
@@ -27,7 +27,11 @@ const DEFAULT_STATIONS = [
 ] as const;
 
 const bad = (c: Context, message: string) => apiError(c, 400, 'bad_request', message);
+const stale = (c: Context) => apiError(c, 409, 'stale', '活動設定已被其他人或其他裝置修改，請重新整理後再改');
 const readJson = (c: Context): Promise<any> => c.req.json().catch(() => null);
+
+const rehearsalScansStmt = (db: D1Database, eventId: string) =>
+  db.prepare('SELECT COUNT(*) AS n FROM scans WHERE event_id = ? AND rehearsal = 1 AND voided_at IS NULL').bind(eventId);
 
 function text(v: unknown, max: number): string | null {
   if (typeof v !== 'string') return null;
@@ -108,7 +112,7 @@ function parseUpdate(b: any): UpdateEventBody | string {
     if (s.id !== undefined && typeof s.id !== 'string') return '關卡格式錯誤';
     stations.push({ id: s.id, name: sname, requireCheckin: s.requireCheckin === true });
   }
-  return { name, ...t, scope, stations };
+  return { name, ...t, scope, stations, version: b.version };
 }
 
 function parseEmpNos(v: unknown): string[] | string {
@@ -225,11 +229,12 @@ export const eventRoutes = new Hono<AppEnv>()
     const r = await loadEventFor(c, c.req.param('id'));
     if (!r.ok) return r.response;
     const ev = r.event;
-    const [st, mc] = await c.env.DB.batch([
+    const [st, mc, rs] = await c.env.DB.batch([
       c.env.DB.prepare(
         'SELECT id, name, kind, require_checkin, sort_order, passed_count FROM stations WHERE event_id = ? ORDER BY sort_order, rowid',
       ).bind(ev.id),
       c.env.DB.prepare('SELECT COUNT(*) AS n FROM event_members WHERE event_id = ?').bind(ev.id),
+      rehearsalScansStmt(c.env.DB, ev.id),
     ]);
     const detail: EventDetail = {
       ...ev,
@@ -243,6 +248,7 @@ export const eventRoutes = new Hono<AppEnv>()
         passedCount: s.passed_count,
       })),
       deleteAt: ev.endAt + RETAIN_MS,
+      rehearsalScans: (rs.results[0] as { n: number }).n,
     };
     return c.json(detail);
   })
@@ -253,8 +259,12 @@ export const eventRoutes = new Hono<AppEnv>()
     const ev = r.event;
     const u = parseUpdate(await readJson(c));
     if (typeof u === 'string') return bad(c, u);
-    if (eventPhase(ev, Date.now()) === 'ended' && (u.startAt !== ev.startAt || u.endAt !== ev.endAt)) {
-      return bad(c, '活動已結束，開始與結束時間不能再修改');
+    if (u.version !== ev.version) return stale(c);
+    const now = Date.now();
+    if (eventPhase(ev, now) === 'ended') {
+      if (u.startAt !== ev.startAt || u.endAt !== ev.endAt) return bad(c, '活動已結束，開始與結束時間不能再修改');
+    } else if (u.endAt <= now) {
+      return bad(c, END_IN_PAST);
     }
     const db = c.env.DB;
     const { results: current } = await db.prepare(
@@ -267,23 +277,31 @@ export const eventRoutes = new Hono<AppEnv>()
     const next = serializeScope(u.scope);
     const prev = serializeScope(ev.scope);
     const scopeChanged = next.scope_type !== prev.scope_type || next.scope_values !== prev.scope_values;
-    await db.batch([
-      db.prepare('UPDATE events SET name = ?, start_at = ?, end_at = ?, scope_type = ?, scope_values = ? WHERE id = ?')
-        .bind(u.name, u.startAt, u.endAt, next.scope_type, next.scope_values, ev.id),
-      ...plan.deletes.map(id =>
-        db.prepare('DELETE FROM stations WHERE id = ? AND NOT EXISTS (SELECT 1 FROM scans WHERE event_id = ? AND station_id = ?)')
-          .bind(id, ev.id, id),
-      ),
-      ...plan.updates.map(s =>
-        db.prepare('UPDATE stations SET name = ?, require_checkin = ?, sort_order = ? WHERE id = ?')
-          .bind(s.name, s.requireCheckin ? 1 : 0, s.sortOrder, s.id),
-      ),
-      ...plan.inserts.map(s =>
-        db.prepare("INSERT INTO stations (id, event_id, name, kind, require_checkin, sort_order) VALUES (?, ?, ?, 'gift', ?, ?)")
-          .bind(newId(), ev.id, s.name, s.requireCheckin ? 1 : 0, s.sortOrder),
-      ),
-      ...(scopeChanged ? recalcStatements(db, ev.id, u.scope) : []),
-    ]);
+    try {
+      await db.batch([
+        db.prepare(
+          `UPDATE events SET name = ?, start_at = ?, end_at = ?, scope_type = ?, scope_values = ?,
+                  version = CASE WHEN version = ? THEN version + 1 END
+            WHERE id = ?`,
+        ).bind(u.name, u.startAt, u.endAt, next.scope_type, next.scope_values, u.version, ev.id),
+        ...plan.deletes.map(id =>
+          db.prepare('DELETE FROM stations WHERE id = ? AND NOT EXISTS (SELECT 1 FROM scans WHERE event_id = ? AND station_id = ?)')
+            .bind(id, ev.id, id),
+        ),
+        ...plan.updates.map(s =>
+          db.prepare('UPDATE stations SET name = ?, require_checkin = ?, sort_order = ? WHERE id = ?')
+            .bind(s.name, s.requireCheckin ? 1 : 0, s.sortOrder, s.id),
+        ),
+        ...plan.inserts.map(s =>
+          db.prepare("INSERT INTO stations (id, event_id, name, kind, require_checkin, sort_order) VALUES (?, ?, ?, 'gift', ?, ?)")
+            .bind(newId(), ev.id, s.name, s.requireCheckin ? 1 : 0, s.sortOrder),
+        ),
+        ...(scopeChanged ? recalcStatements(db, ev.id, u.scope) : []),
+      ]);
+    } catch (e) {
+      if (String((e as Error).message).includes('NOT NULL constraint failed: events.version')) return stale(c);
+      throw e;
+    }
     await audit(c, 'event_update', eventLabel({ name: u.name, code: ev.code }));
     return c.json({ ok: true });
   })
@@ -329,14 +347,56 @@ export const eventRoutes = new Hono<AppEnv>()
     return c.json({ rehearsal: on });
   })
 
+  .post('/events/:id/open-now', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const now = Date.now();
+    const phase = eventPhase(r.event, now);
+    if (phase !== 'not_started' && phase !== 'rehearsal') {
+      return bad(c, phase === 'ended' ? '活動已結束，不能提早開放報到' : '活動已經開始，不需要提早開放報到');
+    }
+    const res = await c.env.DB.prepare(
+      'UPDATE events SET start_at = ?, rehearsal = 0, version = version + 1 WHERE id = ? AND start_at > ? AND end_at > ?',
+    ).bind(now, r.event.id, now, now).run();
+    if (!res.meta.changes) return stale(c);
+    await audit(c, 'event_open_now', eventLabel(r.event));
+    return c.json({ startAt: now });
+  })
+
   .post('/events/:id/close', requireAuth, requireUser(), async c => {
     const r = await loadEventFor(c, c.req.param('id'));
     if (!r.ok) return r.response;
     const now = Date.now();
     if (eventPhase(r.event, now) === 'ended') return bad(c, '活動已經結束');
-    await c.env.DB.prepare('UPDATE events SET end_at = ?, start_at = MIN(start_at, ?) WHERE id = ?').bind(now, now, r.event.id).run();
+    await c.env.DB.prepare('UPDATE events SET end_at = ?, start_at = MIN(start_at, ?), version = version + 1 WHERE id = ?').bind(now, now, r.event.id).run();
     await audit(c, 'event_close', eventLabel(r.event));
     return c.json({ endAt: now });
+  })
+
+  .post('/events/:id/promote-rehearsal', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const ev = r.event;
+    const phase = eventPhase(ev, Date.now());
+    if (phase !== 'live') {
+      return bad(c, phase === 'ended' ? '活動已結束，不能再把演練紀錄轉為正式' : '活動尚未開始，請先按「提早開放報到」再把演練紀錄轉為正式');
+    }
+    const db = c.env.DB;
+    const res = await db.batch([
+      db.prepare(
+        `UPDATE scans SET rehearsal = 0
+          WHERE event_id = ? AND rehearsal = 1 AND voided_at IS NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM scans f
+               WHERE f.station_id = scans.station_id AND f.emp_no = scans.emp_no AND f.rehearsal = 0 AND f.voided_at IS NULL
+            )`,
+      ).bind(ev.id),
+      ...recalcStatements(db, ev.id, ev.scope),
+      rehearsalScansStmt(db, ev.id),
+    ]);
+    const out: PromoteResult = { promoted: res[0].meta.changes, skipped: (res.at(-1)!.results[0] as { n: number }).n };
+    await audit(c, 'event_promote_rehearsal', `${eventLabel(ev)}：轉正式 ${out.promoted} 筆，略過 ${out.skipped} 筆`);
+    return c.json(out);
   })
 
   .post('/events/:id/clear-rehearsal', requireAuth, requireUser(), async c => {

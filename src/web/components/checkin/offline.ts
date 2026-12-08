@@ -62,9 +62,10 @@ function toPassed(items: Array<[string, string]>): Map<string, Set<string>> {
   return m;
 }
 
-export function useOffline(session: CheckinSession, onReplay: (outcomes: ReplayOutcome[]) => void) {
+export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot['event'], onReplay: (outcomes: ReplayOutcome[]) => void) {
   const { apiBase, cacheKey } = session;
   const [online, setOnline] = useState(true);
+  const [event, setEvent] = useState(initialEvent);
   const [queue, setQueue] = useState<QueueItem[]>(() => readStored<QueueItem[]>(offlineKey(cacheKey, 'queue')) ?? []);
   const queueRef = useRef(queue);
   const onlineRef = useRef(online);
@@ -113,6 +114,7 @@ export function useOffline(session: CheckinSession, onReplay: (outcomes: ReplayO
     const s = await api.get<PassedSnapshot>(`${apiBase}/passed?after=${full ? 0 : cursor.current}`);
     offsetRef.current = s.serverNow - Date.now();
     if (!full && s.rehearsal !== data.current.rehearsal) return refresh(true);
+    setEvent(e => (e.startAt === s.event.startAt && e.endAt === s.event.endAt && e.rehearsal === s.event.rehearsal ? e : s.event));
     if (full) passedItems.current = [];
     passedItems.current.push(...s.items);
     data.current.passed = toPassed(passedItems.current);
@@ -186,6 +188,7 @@ export function useOffline(session: CheckinSession, onReplay: (outcomes: ReplayO
   return {
     online,
     queue,
+    event,
     data: data.current,
     now: () => Date.now() + offsetRef.current,
     markOffline: () => setOn(false),

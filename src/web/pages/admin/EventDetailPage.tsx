@@ -1,12 +1,16 @@
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import LockOpenIcon from '@mui/icons-material/LockOpen';
 import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import { Alert, Button, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { eventPhase, type EventDetail } from '../../../shared/event';
 import { api, ApiError } from '../../api';
+import { rehearsalWarning } from '../../components/checkin/PhaseAlert';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EventStatusChip } from '../../components/EventStatusChip';
 import { Loading } from '../../components/Loading';
+import { useNotify } from '../../components/notify';
 import { fmtDate, fmtDT } from '../../format';
 import OverviewTab from './event/OverviewTab';
 import RosterTab from './event/RosterTab';
@@ -25,11 +29,16 @@ const TABS = [
   { value: 'settings', label: '活動設定', Panel: SettingsTab },
 ];
 
+const DAY_MS = 86_400_000;
+
 export default function EventDetailPage() {
   const { id = '' } = useParams();
   const [params, setParams] = useSearchParams();
   const [event, setEvent] = useState<EventDetail | null>(null);
   const [error, setError] = useState('');
+  const notify = useNotify();
+  const [openAsk, setOpenAsk] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   const reload = useCallback(() => {
     api.get<EventDetail>(`/events/${encodeURIComponent(id)}`)
@@ -43,13 +52,29 @@ export default function EventDetailPage() {
     reload();
   }, [reload]);
 
+  const openNow = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/events/${encodeURIComponent(id)}/open-now`);
+      notify('已提早開放報到，現在開始刷的都是正式紀錄', 'success');
+      setEvent(null);
+      reload();
+    } catch (e) {
+      notify(e instanceof ApiError ? e.message : '操作失敗，請稍後再試', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const back = (
     <Button component={Link} to="/admin/events" color="inherit" startIcon={<ArrowBackIcon />} sx={{ mb: 1 }}>所有活動</Button>
   );
   if (!event) return error ? <>{back}<Alert severity="error">{error}</Alert></> : <Loading />;
 
   const tab = TABS.find(t => t.value === params.get('tab')) ?? TABS[0];
-  const ended = eventPhase(event, Date.now()) === 'ended';
+  const now = Date.now();
+  const phase = eventPhase(event, now);
+  const ended = phase === 'ended';
   return (
     <>
       {back}
@@ -67,8 +92,16 @@ export default function EventDetailPage() {
             掃描報到
           </Button>
         )}
+        {(phase === 'not_started' || phase === 'rehearsal') && (
+          <Button variant="contained" color="warning" size="small" startIcon={<LockOpenIcon />} disabled={busy} onClick={() => setOpenAsk(true)}>
+            提早開放報到
+          </Button>
+        )}
       </Stack>
       <Typography variant="body2" color="text.secondary">{fmtDT(event.startAt)} 到 {fmtDT(event.endAt)}</Typography>
+      {phase === 'rehearsal' && event.startAt - now <= DAY_MS && (
+        <Alert severity="warning" sx={{ mt: 2 }}>{rehearsalWarning(event.startAt, '請按「提早開放報到」')}</Alert>
+      )}
       {ended && (
         <Alert severity="warning" sx={{ mt: 2 }}>
           活動已結束，報到人員帳號已失效。資料將於 {fmtDate(event.deleteAt)} 自動刪除，需要的話請先匯出報表。
@@ -77,13 +110,16 @@ export default function EventDetailPage() {
       {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
       <Tabs
         value={tab.value}
-        onChange={(_, v: string) => setParams({ tab: v }, { replace: true })}
+        onChange={(_, v: string) => { setParams({ tab: v }, { replace: true }); reload(); }}
         variant="scrollable"
         sx={{ mt: 2, mb: 3, borderBottom: 1, borderColor: 'divider' }}
       >
         {TABS.map(t => <Tab key={t.value} value={t.value} label={t.label} />)}
       </Tabs>
       <tab.Panel event={event} reload={reload} />
+      <ConfirmDialog open={openAsk} title="提早開放報到？" confirmText="立即開放"
+        body="正式報到立即開始，演練模式關閉；已有的演練紀錄不會自動變成正式紀錄。開始時間會改成現在，結束時間不變。需要的話，開放後可以到「活動設定」的進階操作把演練紀錄轉為正式。"
+        onClose={() => setOpenAsk(false)} onConfirm={() => void openNow()} />
     </>
   );
 }

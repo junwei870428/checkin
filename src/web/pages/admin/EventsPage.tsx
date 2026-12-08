@@ -5,7 +5,7 @@ import {
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { eventPhase } from '../../../shared/event';
-import { CODE_RE, NAME_MAX, type CreateEventBody, type EventListItem } from '../../../shared/events-admin';
+import { CODE_RE, NAME_MAX, START_HINT, type CreateEventBody, type EventListItem } from '../../../shared/events-admin';
 import { api, ApiError } from '../../api';
 import { EventStatusChip } from '../../components/EventStatusChip';
 import { Loading } from '../../components/Loading';
@@ -134,6 +134,7 @@ function CreateEventDialog({ open, onClose }: { open: boolean; onClose: () => vo
             />
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
               <TextField label="開始時間" type="datetime-local" fullWidth value={f.start} onChange={e => setF({ ...f, start: e.target.value })}
+                helperText={START_HINT}
                 slotProps={{ inputLabel: { shrink: true } }} />
               <TextField label="結束時間" type="datetime-local" fullWidth value={f.end} onChange={e => setF({ ...f, end: e.target.value })}
                 error={!!f.end && !!f.start && endAt <= startAt}

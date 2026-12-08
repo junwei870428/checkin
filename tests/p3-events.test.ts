@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import type { EventDetail } from '../src/shared/event';
-import { scopeCount, type EventListItem, type MembersResult, type ScopeOptions } from '../src/shared/events-admin';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AuditLog } from '../src/shared/audit';
+import type { CheckinContext, ScanResponse } from '../src/shared/checkin';
+import type { EventDetail, Scope } from '../src/shared/event';
+import { scopeCount, type EventListItem, type MembersResult, type PromoteResult, type ScopeOptions } from '../src/shared/events-admin';
 import { call, makeEnv, seedEmployees, seedEvent, seedScan, seedStaff, seedUser } from './helpers/d1';
 
 const HOUR = 3600_000;
@@ -35,11 +37,18 @@ async function putBody(s: Setup, id: string, patch: Record<string, unknown> = {}
     endAt: d.endAt,
     scope: d.scope,
     stations: d.stations.map(x => ({ id: x.id, name: x.name, requireCheckin: x.requireCheckin })),
+    version: d.version,
     ...patch,
   };
 }
 
 const passed = async (s: Setup, id: string) => (await detail(s, id)).stations.map(x => x.passedCount);
+
+const auditLogs = async (s: Setup) => (await call<AuditLog[]>(s.env, 'GET', '/api/audit-logs', { cookie: s.admin.cookie })).json;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('GET /api/events', () => {
   it('承辦人只看到自己的活動，含各關卡已通過人數與範圍內在職人數', async () => {
@@ -233,6 +242,96 @@ describe('PUT /api/events/:id', () => {
     expect(d.stations.map(x => x.name)).toEqual(['進場', '禮品']);
   });
 
+  it('每次修改都會遞增版本；帶舊版本回 409，活動與關卡都不變', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id });
+    const stale = await putBody(s, ev.id, {
+      name: '舊分頁的名稱',
+      endAt: Date.now() + 2 * HOUR,
+      scope: { type: 'plants', plants: ['台中廠'] },
+      stations: [{ id: ev.stationIds[0], name: '舊分頁的關卡', requireCheckin: false }],
+    });
+    expect(stale.version).toBe(0);
+    const first = await call(s.env, 'PUT', `/api/events/${ev.id}`, {
+      cookie: s.owner.cookie,
+      body: await putBody(s, ev.id, { name: '別人先改了', endAt: Date.now() + 5 * HOUR }),
+    });
+    expect(first.status).toBe(200);
+    const before = await detail(s, ev.id);
+    expect(before.version).toBe(1);
+
+    const res = await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body: stale });
+    expect(res.status).toBe(409);
+    expect(res.json.error).toEqual({ code: 'stale', message: '活動設定已被其他人或其他裝置修改，請重新整理後再改' });
+    expect(await detail(s, ev.id)).toEqual(before);
+  });
+
+  it('沒有帶版本回 409，不寫入', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id });
+    const { version: _, ...body } = await putBody(s, ev.id, { name: '不該被存' });
+    const res = await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body });
+    expect(res.status).toBe(409);
+    expect(res.json.error.code).toBe('stale');
+    expect((await detail(s, ev.id)).name).not.toBe('不該被存');
+  });
+
+  it('檢查版本之後、寫入之前被別人搶先修改時，整個請求不寫入並回 409', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id });
+    const body = await putBody(s, ev.id, {
+      name: '後到的修改',
+      stations: [{ id: ev.stationIds[0], name: '後到的關卡', requireCheckin: false }],
+    });
+    const prepare = s.env.DB.prepare.bind(s.env.DB);
+    let raced = false;
+    s.env.DB.prepare = ((sql: string) => {
+      if (!raced && sql.startsWith('SELECT s.id, s.name, s.kind')) {
+        raced = true;
+        void prepare('UPDATE events SET version = version + 1 WHERE id = ?').bind(ev.id).run();
+      }
+      return prepare(sql);
+    }) as typeof s.env.DB.prepare;
+    const res = await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body });
+    s.env.DB.prepare = prepare;
+    expect(raced).toBe(true);
+    expect(res.status).toBe(409);
+    expect(res.json.error.code).toBe('stale');
+    const d = await detail(s, ev.id);
+    expect(d.version).toBe(1);
+    expect(d.name).not.toBe('後到的修改');
+    expect(d.stations.map(x => x.name)).toEqual(['入場報到', '領取禮品']);
+  });
+
+  it.each([
+    ['進行中', -3 * HOUR],
+    ['尚未開始', HOUR],
+  ])('%s的活動，結束時間不能改到現在之前', async (_, startOffset) => {
+    const s = await setup();
+    const now = Date.now();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt: now + startOffset, endAt: now + 2 * HOUR });
+    const res = await call(s.env, 'PUT', `/api/events/${ev.id}`, {
+      cookie: s.owner.cookie,
+      body: await putBody(s, ev.id, { name: '不該被存', startAt: now - 3 * HOUR, endAt: now - HOUR }),
+    });
+    expect(res.status).toBe(400);
+    expect(res.json.error.message).toBe('結束時間必須晚於現在。要提早結束請用「立即結束活動」');
+    const d = await detail(s, ev.id);
+    expect(d.name).not.toBe('不該被存');
+    expect(d.endAt).toBe(now + 2 * HOUR);
+  });
+
+  it('結束時間剛好等於現在也不行，晚一毫秒就可以', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id });
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    const put = async (endAt: number) => call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body: await putBody(s, ev.id, { endAt }) });
+    expect((await put(now)).json.error.message).toBe('結束時間必須晚於現在。要提早結束請用「立即結束活動」');
+    expect((await put(now + 1)).status).toBe(200);
+    expect((await detail(s, ev.id)).endAt).toBe(now + 1);
+  });
+
   it.each([
     ['範圍類型不明', { scope: { type: 'company' } }],
     ['指定廠別但沒選', { scope: { type: 'plants', plants: [] } }],
@@ -339,6 +438,90 @@ describe('POST /api/events/:id/rehearsal', () => {
   });
 });
 
+describe('POST /api/events/:id/open-now', () => {
+  it.each([
+    ['尚未開始', false],
+    ['演練中', true],
+  ])('%s時提早開放：開始時間改成現在、關閉演練模式，之後的掃描是正式紀錄，並留下操作紀錄', async (_, rehearsal) => {
+    const s = await setup();
+    const endAt = Date.now() + DAY + HOUR;
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, name: '尾牙', code: 'OPEN', startAt: Date.now() + DAY, endAt, rehearsal });
+    const before = Date.now();
+    const res = await call<{ startAt: number }>(s.env, 'POST', `/api/events/${ev.id}/open-now`, { cookie: s.owner.cookie });
+    expect(res.status).toBe(200);
+    const d = await detail(s, ev.id);
+    expect(d.startAt).toBe(res.json.startAt);
+    expect(d.startAt).toBeGreaterThanOrEqual(before);
+    expect(d.startAt).toBeLessThanOrEqual(Date.now());
+    expect(d).toMatchObject({ endAt, rehearsal: false, version: 1 });
+
+    const ctx = await call<CheckinContext>(s.env, 'GET', `/api/events/${ev.id}/checkin/context`, { cookie: s.owner.cookie });
+    expect(ctx.json.phase).toBe('live');
+    const scan = await call<ScanResponse>(s.env, 'POST', `/api/events/${ev.id}/checkin/scan`, {
+      cookie: s.owner.cookie,
+      body: { stationId: ev.stationIds[0], code: '001' },
+    });
+    expect(scan.json).toMatchObject({ status: 'ok', rehearsal: false, passedCount: 1 });
+    expect(await auditLogs(s)).toMatchObject([{ action: 'event_open_now', target: '尾牙（OPEN）' }]);
+  });
+
+  it('提早開放後，舊分頁的設定存不回去，開始時間不會被改回去', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt: Date.now() + DAY, endAt: Date.now() + DAY + HOUR });
+    const body = await putBody(s, ev.id);
+    expect((await call(s.env, 'POST', `/api/events/${ev.id}/open-now`, { cookie: s.owner.cookie })).status).toBe(200);
+    const res = await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body });
+    expect(res.status).toBe(409);
+    expect((await detail(s, ev.id)).startAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('活動已開始或已結束時回 400，其他承辦人的活動回 404，活動都不變', async () => {
+    const s = await setup();
+    const now = Date.now();
+    const live = await seedEvent(s.env, { ownerId: s.owner.id });
+    const ended = await seedEvent(s.env, { ownerId: s.owner.id, startAt: now - 2 * HOUR, endAt: now - HOUR });
+    const future = await seedEvent(s.env, { ownerId: s.owner.id, startAt: now + DAY, endAt: now + DAY + HOUR, rehearsal: true });
+    for (const [ev, cookie, status] of [[live, s.owner.cookie, 400], [ended, s.owner.cookie, 400], [future, s.other.cookie, 404]] as const) {
+      const before = await detail(s, ev.id);
+      expect((await call(s.env, 'POST', `/api/events/${ev.id}/open-now`, { cookie })).status).toBe(status);
+      expect(await detail(s, ev.id)).toEqual(before);
+    }
+    expect(await auditLogs(s)).toEqual([]);
+  });
+
+  it('報到人員回 403，系統管理員可以提早開放別人的活動', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt: Date.now() + DAY, endAt: Date.now() + DAY + HOUR });
+    const staff = await seedStaff(s.env, { eventId: ev.id, account: `${ev.code}-01` });
+    const before = await detail(s, ev.id);
+    expect((await call(s.env, 'POST', `/api/events/${ev.id}/open-now`, { cookie: staff.cookie })).status).toBe(403);
+    expect(await detail(s, ev.id)).toEqual(before);
+    expect((await call(s.env, 'POST', `/api/events/${ev.id}/open-now`, { cookie: s.admin.cookie })).status).toBe(200);
+    expect((await detail(s, ev.id)).startAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('檢查之後、寫入之前活動被別人結束時回 409，開始時間不會晚於結束時間', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt: Date.now() + DAY, endAt: Date.now() + DAY + HOUR });
+    const prepare = s.env.DB.prepare.bind(s.env.DB);
+    let raced = false;
+    s.env.DB.prepare = ((sql: string) => {
+      if (!raced && sql.startsWith('UPDATE events SET start_at')) {
+        raced = true;
+        void prepare('UPDATE events SET start_at = ?, end_at = ? WHERE id = ?').bind(Date.now() - 2, Date.now() - 1, ev.id).run();
+      }
+      return prepare(sql);
+    }) as typeof s.env.DB.prepare;
+    const res = await call(s.env, 'POST', `/api/events/${ev.id}/open-now`, { cookie: s.owner.cookie });
+    s.env.DB.prepare = prepare;
+    expect(raced).toBe(true);
+    expect(res.status).toBe(409);
+    const d = await detail(s, ev.id);
+    expect(d.startAt).toBeLessThan(d.endAt);
+    expect(await auditLogs(s)).toEqual([]);
+  });
+});
+
 describe('POST /api/events/:id/close', () => {
   it('立即結束：結束時間設為現在，報到人員帳號馬上失效', async () => {
     const s = await setup();
@@ -355,6 +538,19 @@ describe('POST /api/events/:id/close', () => {
     const me = await call(s.env, 'GET', '/api/me', { cookie: staff.cookie });
     expect(me.status).toBe(401);
     expect(me.json.error.message).toBe('活動已結束，報到帳號已失效');
+  });
+
+  it('立即結束會遞增版本，結束前開著的設定分頁存不回去', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id });
+    const body = await putBody(s, ev.id, { name: '舊分頁的名稱' });
+    expect((await call(s.env, 'POST', `/api/events/${ev.id}/close`, { cookie: s.owner.cookie })).status).toBe(200);
+    const closed = await detail(s, ev.id);
+    expect(closed.version).toBe(body.version + 1);
+    const res = await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body });
+    expect(res.status).toBe(409);
+    expect(res.json.error.code).toBe('stale');
+    expect(await detail(s, ev.id)).toEqual(closed);
   });
 
   it('尚未開始就結束時，開始時間不會晚於結束時間', async () => {
@@ -398,6 +594,86 @@ describe('POST /api/events/:id/clear-rehearsal', () => {
     await seedScan(s.env, { eventId: ev.id, stationId: ev.stationIds[0], empNo: '001', rehearsal: true });
     expect((await call(s.env, 'POST', `/api/events/${ev.id}/clear-rehearsal`, { cookie: s.other.cookie })).status).toBe(404);
     expect((await detail(s, ev.id)).rehearsal).toBe(true);
+  });
+});
+
+describe('POST /api/events/:id/promote-rehearsal', () => {
+  const HOME: Scope = { type: 'plants', plants: ['台中廠'] };
+
+  async function seedRehearsalScans(s: Setup, ev: { id: string; stationIds: string[] }) {
+    const [checkin, gift] = ev.stationIds;
+    const scan = (stationId: string, empNo: string, o: { rehearsal?: boolean; voided?: boolean } = {}) =>
+      seedScan(s.env, { eventId: ev.id, stationId, empNo, ...o });
+    await scan(checkin, '001', { rehearsal: true });
+    await scan(gift, '001', { rehearsal: true });
+    await scan(checkin, '002', { rehearsal: true });
+    await scan(checkin, '002');
+    await scan(gift, '002', { voided: true });
+    await scan(gift, '002', { rehearsal: true });
+    await scan(checkin, '003', { rehearsal: true });
+    await scan(checkin, '005', { rehearsal: true, voided: true });
+  }
+
+  const rehearsalRows = async (s: Setup, eventId: string) => (await s.env.DB.prepare(
+    `SELECT s.emp_no AS empNo, st.name AS station, s.voided_at IS NOT NULL AS voided
+       FROM scans s JOIN stations st ON st.id = s.station_id
+      WHERE s.event_id = ? AND s.rehearsal = 1 ORDER BY s.emp_no`,
+  ).bind(eventId).all()).results;
+
+  it('未撤銷的演練紀錄轉為正式，同關卡同一人已有正式紀錄的保留為演練，並重新計算已通過人數', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, name: '尾牙', code: 'PROMO', scope: HOME });
+    const another = await seedEvent(s.env, { ownerId: s.owner.id });
+    await seedRehearsalScans(s, ev);
+    await seedRehearsalScans(s, another);
+    expect(await detail(s, ev.id)).toMatchObject({ rehearsalScans: 5, stations: [{ passedCount: 1 }, { passedCount: 0 }] });
+
+    const res = await call<PromoteResult>(s.env, 'POST', `/api/events/${ev.id}/promote-rehearsal`, { cookie: s.owner.cookie });
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({ promoted: 4, skipped: 1 });
+    expect(await rehearsalRows(s, ev.id)).toEqual([
+      { empNo: '002', station: '入場報到', voided: 0 },
+      { empNo: '005', station: '入場報到', voided: 1 },
+    ]);
+    expect(await detail(s, ev.id)).toMatchObject({ rehearsalScans: 1, stations: [{ passedCount: 2 }, { passedCount: 2 }] });
+    expect(await rehearsalRows(s, another.id)).toHaveLength(6);
+    expect(await auditLogs(s)).toMatchObject([{ action: 'event_promote_rehearsal', target: '尾牙（PROMO）：轉正式 4 筆，略過 1 筆' }]);
+
+    const again = await call<PromoteResult>(s.env, 'POST', `/api/events/${ev.id}/promote-rehearsal`, { cookie: s.owner.cookie });
+    expect(again.json).toEqual({ promoted: 0, skipped: 1 });
+    expect(await passed(s, ev.id)).toEqual([2, 2]);
+  });
+
+  it('尚未開始、演練中或已結束時回 400，其他承辦人的活動回 404，紀錄都不變', async () => {
+    const s = await setup();
+    const now = Date.now();
+    const future = { startAt: now + DAY, endAt: now + DAY + HOUR };
+    const cases = [
+      [await seedEvent(s.env, { ownerId: s.owner.id, ...future }), s.owner.cookie, 400],
+      [await seedEvent(s.env, { ownerId: s.owner.id, ...future, rehearsal: true }), s.owner.cookie, 400],
+      [await seedEvent(s.env, { ownerId: s.owner.id, startAt: now - 2 * HOUR, endAt: now - HOUR }), s.owner.cookie, 400],
+      [await seedEvent(s.env, { ownerId: s.owner.id }), s.other.cookie, 404],
+    ] as const;
+    for (const [ev, cookie, status] of cases) {
+      await seedRehearsalScans(s, ev);
+      const before = await detail(s, ev.id);
+      expect((await call(s.env, 'POST', `/api/events/${ev.id}/promote-rehearsal`, { cookie })).status).toBe(status);
+      expect(await detail(s, ev.id)).toEqual(before);
+      expect(await rehearsalRows(s, ev.id)).toHaveLength(6);
+    }
+    expect(await auditLogs(s)).toEqual([]);
+  });
+
+  it('報到人員回 403，系統管理員可以轉換別人活動的演練紀錄', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id });
+    await seedScan(s.env, { eventId: ev.id, stationId: ev.stationIds[0], empNo: '001', rehearsal: true });
+    const staff = await seedStaff(s.env, { eventId: ev.id, account: `${ev.code}-01` });
+    expect((await call(s.env, 'POST', `/api/events/${ev.id}/promote-rehearsal`, { cookie: staff.cookie })).status).toBe(403);
+    expect(await passed(s, ev.id)).toEqual([0, 0]);
+    const res = await call<PromoteResult>(s.env, 'POST', `/api/events/${ev.id}/promote-rehearsal`, { cookie: s.admin.cookie });
+    expect(res.json).toEqual({ promoted: 1, skipped: 0 });
+    expect(await passed(s, ev.id)).toEqual([1, 0]);
   });
 });
 

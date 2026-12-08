@@ -2,21 +2,27 @@ import CancelIcon from '@mui/icons-material/Cancel';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import CloudOffIcon from '@mui/icons-material/CloudOff';
 import ErrorIcon from '@mui/icons-material/Error';
+import InfoIcon from '@mui/icons-material/Info';
 import { Box, Chip, Stack, Typography } from '@mui/material';
 import { useEffect } from 'react';
 import type { ScanRecord, ScanStatus } from './scanRecord';
 
-const LOOK: Record<ScanStatus, { bg: string; fg: string; Icon: typeof CheckCircleIcon; ms: number }> = {
+type Look = ScanStatus | 'rehearsal';
+
+const LOOK: Record<Look, { bg: string; fg: string; Icon: typeof CheckCircleIcon; ms: number; note?: string }> = {
   ok: { bg: '#1B7F3B', fg: '#FFFFFF', Icon: CheckCircleIcon, ms: 1600 },
   dup: { bg: '#F2A900', fg: '#1F1600', Icon: ErrorIcon, ms: 2600 },
   error: { bg: '#C62828', fg: '#FFFFFF', Icon: CancelIcon, ms: 2600 },
   queued: { bg: '#1565C0', fg: '#FFFFFF', Icon: CloudOffIcon, ms: 1600 },
+  rehearsal: { bg: '#475569', fg: '#FFFFFF', Icon: InfoIcon, ms: 2600, note: '演練紀錄，不算正式報到' },
 };
+
+const lookOf = (r: ScanRecord): Look => (r.status === 'ok' && r.rehearsal ? 'rehearsal' : r.status);
 
 const chipSx = { bgcolor: 'rgba(255,255,255,.25)', color: 'inherit', fontWeight: 700 };
 
 export function ResultOverlay({ record, onClose }: { record: ScanRecord; onClose: () => void }) {
-  const { bg, fg, Icon, ms } = LOOK[record.status];
+  const { bg, fg, Icon, ms, note } = LOOK[lookOf(record)];
   const e = record.employee;
 
   useEffect(() => {
@@ -37,6 +43,7 @@ export function ResultOverlay({ record, onClose }: { record: ScanRecord; onClose
       }}
     >
       <Icon sx={{ fontSize: { xs: 96, sm: 128 } }} />
+      {note && <Typography sx={{ fontSize: { xs: 30, sm: 44 }, fontWeight: 700, mt: 1 }}>{note}</Typography>}
       <Typography sx={{ fontSize: { xs: 28, sm: 40 }, fontWeight: 700, mt: 1 }}>{record.title}</Typography>
       {e && <Typography sx={{ fontSize: { xs: 46, sm: 68 }, fontWeight: 700, mt: 2, lineHeight: 1.15 }}>{e.name}</Typography>}
       {e && <Typography sx={{ fontSize: { xs: 18, sm: 24 }, mt: 1, opacity: 0.9 }}>{e.dept}｜{e.plant}｜{e.empNo}</Typography>}
