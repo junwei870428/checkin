@@ -8,6 +8,11 @@ export const EMP_FIELD_LABEL: Record<EmpField, string> = { empNo: '工號', name
 
 export const EMP_MAX_LEN: Record<EmpField, number> = { empNo: 64, name: 64, dept: 100, plant: 64 };
 
+export function parseEmpNo(v: unknown): string | null {
+  const s = typeof v === 'string' ? v.trim() : '';
+  return s && s.length <= EMP_MAX_LEN.empNo ? s : null;
+}
+
 export const IMPORT_MAX_ROWS = 5000;
 export const FILE_NAME_MAX_LEN = 255;
 

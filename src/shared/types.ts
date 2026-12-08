@@ -51,3 +51,18 @@ export interface StaffLoginBody {
   account: string;
   pin: string;
 }
+
+export interface BadgeLoginBody {
+  empNo: string;
+  eventId?: string;
+}
+
+export interface BadgeEventChoice {
+  eventId: string;
+  eventName: string;
+  startAt: number;
+  endAt: number;
+  account: string;
+}
+
+export type BadgeLoginResponse = { ok: true } | { choose: BadgeEventChoice[] };

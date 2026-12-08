@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { eventPhase, STAFF_GRACE_MS } from '../../shared/event';
 import { parseHolder, STAFF_BATCH_MAX, type StaffAccount, type StaffAction, type StaffSecret } from '../../shared/events-admin';
 import { loadEventFor, type EventRecord } from '../access';
-import { audit, eventLabel } from '../audit';
+import { audit, employeeLabel, eventLabel } from '../audit';
 import { requireAuth, requireUser } from '../auth';
 import { genPin, hashSecret, newId, newSalt } from '../crypto';
 import { apiError, type AppEnv } from '../env';
@@ -11,13 +11,42 @@ interface StaffRow {
   id: string;
   account: string;
   holder: string;
+  emp_no: string | null;
   disabled: number;
   lock_until: number;
 }
 
-const STAFF_COLUMNS = 'id, account, holder, disabled, lock_until';
+const STAFF_COLUMNS = 'id, account, holder, emp_no, disabled, lock_until';
 
-const toStaffAccount = (r: StaffRow): StaffAccount => ({ id: r.id, account: r.account, holder: r.holder, disabled: r.disabled === 1, lockUntil: r.lock_until });
+const toStaffAccount = (r: StaffRow): StaffAccount => ({
+  id: r.id, account: r.account, holder: r.holder, empNo: r.emp_no, disabled: r.disabled === 1, lockUntil: r.lock_until,
+});
+
+interface Holder {
+  holder: string;
+  empNo: string | null;
+}
+
+const holderLabel = (h: Holder) => (h.empNo ? employeeLabel({ name: h.holder, empNo: h.empNo }) : h.holder || '（未填）');
+
+async function resolveHolders(db: D1Database, raw: unknown[]): Promise<Holder[] | { index: number; error: string }> {
+  const lines = raw.map(v => (typeof v === 'string' ? v.trim() : ''));
+  const { results } = await db.prepare('SELECT emp_no, name FROM employees WHERE active = 1 AND emp_no IN (SELECT value FROM json_each(?))')
+    .bind(JSON.stringify(lines)).all<{ emp_no: string; name: string }>();
+  const names = new Map(results.map(e => [e.emp_no, e.name]));
+  const out: Holder[] = [];
+  for (const [i, v] of raw.entries()) {
+    const name = names.get(lines[i]);
+    if (name !== undefined) {
+      out.push({ holder: name, empNo: lines[i] });
+      continue;
+    }
+    const h = parseHolder(v);
+    if (typeof h !== 'string') return { index: i, error: h.error };
+    out.push({ holder: h, empNo: null });
+  }
+  return out;
+}
 
 export const staffAccountName = (code: string, n: number) => `${code}-${String(n).padStart(2, '0')}`;
 
@@ -67,29 +96,33 @@ export const staffRoutes = new Hono<AppEnv>()
     if (!Array.isArray(raw) || raw.length < 1 || raw.length > STAFF_BATCH_MAX) {
       return apiError(c, 400, 'bad_request', `一次可產生 1 到 ${STAFF_BATCH_MAX} 組帳號，每組都要填使用人姓名`);
     }
-    const holders: string[] = [];
-    for (const [i, v] of raw.entries()) {
-      const h = parseHolder(v);
-      if (typeof h !== 'string') return apiError(c, 400, 'bad_request', `第 ${i + 1} 組：${h.error}`);
-      holders.push(h);
-    }
+    const db = c.env.DB;
+    const holders = await resolveHolders(db, raw);
+    if (!Array.isArray(holders)) return apiError(c, 400, 'bad_request', `第 ${holders.index + 1} 組：${holders.error}`);
     const count = holders.length;
     const now = Date.now();
     if (eventPhase(ev, now) === 'ended') return apiError(c, 400, 'ended', ENDED_MESSAGE);
-    const db = c.env.DB;
-    const { results } = await db.prepare('SELECT account FROM staff_accounts WHERE event_id = ?').bind(ev.id).all<{ account: string }>();
+    const { results } = await db.prepare('SELECT account, emp_no FROM staff_accounts WHERE event_id = ?').bind(ev.id).all<{ account: string; emp_no: string | null }>();
+    const taken = new Map<string, string>(results.flatMap(x => (x.emp_no ? [[x.emp_no, `已經是 ${x.account} 的使用人`]] : [])));
+    for (const [i, h] of holders.entries()) {
+      if (!h.empNo) continue;
+      const clash = taken.get(h.empNo);
+      if (clash) return apiError(c, 400, 'duplicate_emp_no', `第 ${i + 1} 組：${holderLabel(h)}${clash}`);
+      taken.set(h.empNo, `和第 ${i + 1} 組重複`);
+    }
     const first = maxSerial(ev.code, results.map(x => x.account)) + 1;
     const batch: StaffSecret[] = [];
-    const rows: Array<{ id: string; account: string; holder: string; salt: string; hash: string }> = [];
+    const rows: Array<{ id: string; account: string; holder: string; empNo: string | null; salt: string; hash: string }> = [];
     for (let i = 0; i < count; i++) {
-      const s: StaffSecret = { id: newId(), account: staffAccountName(ev.code, first + i), holder: holders[i], pin: genPin() };
+      const s: StaffSecret = { id: newId(), account: staffAccountName(ev.code, first + i), holder: holders[i].holder, pin: genPin() };
       const salt = newSalt();
       batch.push(s);
-      rows.push({ id: s.id, account: s.account, holder: s.holder, salt, hash: await hashSecret(c.env.PEPPER, salt, s.pin) });
+      rows.push({ id: s.id, account: s.account, holder: s.holder, empNo: holders[i].empNo, salt, hash: await hashSecret(c.env.PEPPER, salt, s.pin) });
     }
     await db.prepare(
-      `INSERT INTO staff_accounts (id, event_id, account, holder, pin_salt, pin_hash, created_at)
-       SELECT json_extract(value, '$.id'), ?, json_extract(value, '$.account'), json_extract(value, '$.holder'), json_extract(value, '$.salt'), json_extract(value, '$.hash'), ?
+      `INSERT INTO staff_accounts (id, event_id, account, holder, emp_no, pin_salt, pin_hash, created_at)
+       SELECT json_extract(value, '$.id'), ?, json_extract(value, '$.account'), json_extract(value, '$.holder'), json_extract(value, '$.empNo'),
+              json_extract(value, '$.salt'), json_extract(value, '$.hash'), ?
          FROM json_each(?)`,
     ).bind(ev.id, now, JSON.stringify(rows)).run();
     await audit(c, 'staff_create', `${eventLabel(ev)}：${count} 組`);
@@ -115,11 +148,18 @@ export const staffRoutes = new Hono<AppEnv>()
     if (!r.ok) return r.response;
     const b = await c.req.json().catch(() => null);
     if (b && typeof b === 'object' && 'holder' in b) {
-      const h = parseHolder(b.holder);
-      if (typeof h !== 'string') return apiError(c, 400, 'bad_request', h.error);
-      const row = await c.env.DB.prepare(`UPDATE staff_accounts SET holder = ? WHERE id = ? RETURNING ${STAFF_COLUMNS}`)
-        .bind(h, r.staff.id).first<StaffRow>();
-      if (h !== r.staff.holder) await audit(c, 'staff_rename', `${r.staff.account}：${r.staff.holder || '（未填）'} → ${h}`);
+      const resolved = await resolveHolders(c.env.DB, [b.holder]);
+      if (!Array.isArray(resolved)) return apiError(c, 400, 'bad_request', resolved.error);
+      const [h] = resolved;
+      const prev: Holder = { holder: r.staff.holder, empNo: r.staff.emp_no };
+      if (h.empNo) {
+        const other = await c.env.DB.prepare('SELECT account FROM staff_accounts WHERE event_id = ? AND emp_no = ? AND id <> ?')
+          .bind(r.event.id, h.empNo, r.staff.id).first<string>('account');
+        if (other) return apiError(c, 400, 'duplicate_emp_no', `${holderLabel(h)}已經是 ${other} 的使用人`);
+      }
+      const row = await c.env.DB.prepare(`UPDATE staff_accounts SET holder = ?, emp_no = ? WHERE id = ? RETURNING ${STAFF_COLUMNS}`)
+        .bind(h.holder, h.empNo, r.staff.id).first<StaffRow>();
+      if (holderLabel(h) !== holderLabel(prev)) await audit(c, 'staff_rename', `${r.staff.account}：${holderLabel(prev)} → ${holderLabel(h)}`);
       return c.json(toStaffAccount(row!));
     }
     const action = b?.action;

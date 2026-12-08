@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
-import { PASSWORD_MAX, PASSWORD_MIN } from '../../shared/employees';
-import type { Me } from '../../shared/types';
-import { audit, writeAudit } from '../audit';
-import { adminLogin, checkCredential, clearCookie, issueCookie, requireAuth, requireUser, staffLogin, USER_SESSION_MS } from '../auth';
+import { parseEmpNo, PASSWORD_MAX, PASSWORD_MIN } from '../../shared/employees';
+import type { BadgeLoginResponse, Me } from '../../shared/types';
+import { audit, employeeLabel, eventLabel, writeAudit } from '../audit';
+import { adminLogin, badgeLogin, checkCredential, clearCookie, issueCookie, requireAuth, requireUser, staffLogin, USER_SESSION_MS } from '../auth';
 import { hashSecret, newSalt } from '../crypto';
 import { apiError, type AppEnv } from '../env';
 
@@ -33,6 +33,18 @@ export const authRoutes = new Hono<AppEnv>()
     if (!r.ok) return apiError(c, LOGIN_STATUS[r.code], r.code, r.message);
     await issueCookie(c, r.payload);
     return c.json({ ok: true });
+  })
+  .post('/auth/badge-login', async c => {
+    const b = await c.req.json().catch(() => null);
+    const empNo = parseEmpNo(b?.empNo);
+    if (!empNo) return apiError(c, 400, 'bad_request', '請掃描識別證上的 QR code');
+    const r = await badgeLogin(c.env, empNo, typeof b?.eventId === 'string' ? b.eventId : null, Date.now());
+    if (!r.ok) return apiError(c, LOGIN_STATUS[r.code], r.code, r.message);
+    if ('choose' in r) return c.json<BadgeLoginResponse>({ choose: r.choose });
+    const s = r.staff;
+    await writeAudit(c.env.DB, s.id, 'badge_login', `${eventLabel(s)}：${s.account} ${employeeLabel({ name: s.holder, empNo })}`);
+    await issueCookie(c, r.payload);
+    return c.json<BadgeLoginResponse>({ ok: true });
   })
   .post('/auth/password', requireAuth, requireUser(), async c => {
     const b = await c.req.json().catch(() => null);
