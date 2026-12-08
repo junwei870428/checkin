@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { STAFF_GRACE_MS } from '../src/shared/event';
 import type { StaffAccount, StaffSecret } from '../src/shared/events-admin';
 import { call, makeEnv, seedEvent, seedStaff, seedUser } from './helpers/d1';
 
@@ -68,7 +69,7 @@ describe('POST /api/events/:id/staff', () => {
     const s = await setup({ endAt: Date.now() - HOUR });
     const res = await call(s.env, 'POST', `/api/events/${s.ev.id}/staff`, { cookie: s.owner.cookie, body: { holders: ['王小明'] } });
     expect(res.status).toBe(400);
-    expect(res.json.error.message).toBe('活動已結束，不能再產生帳號或重設 PIN 碼');
+    expect(res.json.error.message).toBe('活動已結束，不能再產生帳號');
   });
 
   it('其他承辦人的活動回 404', async () => {
@@ -125,10 +126,18 @@ describe('POST /api/staff/:id/reset-pin', () => {
     expect((await login(s, 'XMAS-01', '111111')).status).toBe(200);
   });
 
-  it('活動已結束回 400', async () => {
+  it('活動結束後的寬限時間內仍可重設', async () => {
     const s = await setup({ endAt: Date.now() - HOUR });
     const a = await seedStaff(s.env, { eventId: s.ev.id, account: 'XMAS-01' });
-    expect((await call(s.env, 'POST', `/api/staff/${a.id}/reset-pin`, { cookie: s.owner.cookie })).status).toBe(400);
+    expect((await call(s.env, 'POST', `/api/staff/${a.id}/reset-pin`, { cookie: s.owner.cookie })).status).toBe(200);
+  });
+
+  it('寬限時間過後回 400', async () => {
+    const s = await setup({ endAt: Date.now() - STAFF_GRACE_MS - 1 });
+    const a = await seedStaff(s.env, { eventId: s.ev.id, account: 'XMAS-01' });
+    const res = await call(s.env, 'POST', `/api/staff/${a.id}/reset-pin`, { cookie: s.owner.cookie });
+    expect(res.status).toBe(400);
+    expect(res.json.error.message).toBe('報到帳號已失效，不能再重設 PIN 碼');
   });
 });
 

@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono';
-import { eventPhase } from '../../shared/event';
+import { eventPhase, STAFF_GRACE_MS } from '../../shared/event';
 import { parseHolder, STAFF_BATCH_MAX, type StaffAccount, type StaffAction, type StaffSecret } from '../../shared/events-admin';
 import { loadEventFor, type EventRecord } from '../access';
 import { audit, eventLabel } from '../audit';
@@ -41,7 +41,7 @@ async function loadStaffFor(
   return { ok: true, staff, event: r.event };
 }
 
-const ENDED_MESSAGE = '活動已結束，不能再產生帳號或重設 PIN 碼';
+const ENDED_MESSAGE = '活動已結束，不能再產生帳號';
 
 const ACTION_SQL: Record<StaffAction, string> = {
   disable: 'disabled = 1, session_ver = session_ver + 1',
@@ -99,7 +99,7 @@ export const staffRoutes = new Hono<AppEnv>()
   .post('/staff/:id/reset-pin', requireAuth, requireUser(), async c => {
     const r = await loadStaffFor(c, c.req.param('id'));
     if (!r.ok) return r.response;
-    if (eventPhase(r.event, Date.now()) === 'ended') return apiError(c, 400, 'ended', ENDED_MESSAGE);
+    if (Date.now() >= r.event.endAt + STAFF_GRACE_MS) return apiError(c, 400, 'ended', '報到帳號已失效，不能再重設 PIN 碼');
     const pin = genPin();
     const salt = newSalt();
     await c.env.DB.prepare(
