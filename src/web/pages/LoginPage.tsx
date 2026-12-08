@@ -2,16 +2,22 @@ import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettings';
 import BadgeIcon from '@mui/icons-material/Badge';
 import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import { Alert, Box, Button, Container, Divider, Paper, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api, ApiError } from '../api';
 import { useAuth } from '../auth';
 import { queuedOnDevice } from '../components/checkin/offlineStorage';
+import { parseStaffHash } from '../staffQr';
 import { PasskeyLogin } from './PasskeyLogin';
 
 export default function LoginPage() {
   const { refresh, notice } = useAuth();
+  const navigate = useNavigate();
+  const { hash } = useLocation();
+  const [qr] = useState(() => parseStaffHash(hash));
+  const qrStarted = useRef(false);
   const [tab, setTab] = useState(0);
-  const [acc, setAcc] = useState('');
+  const [acc, setAcc] = useState(qr?.account ?? '');
   const [pin, setPin] = useState('');
   const [user, setUser] = useState('');
   const [pw, setPw] = useState('');
@@ -19,19 +25,27 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [queued] = useState(queuedOnDevice);
 
-  const submit = async (e: FormEvent, path: string, body: unknown) => {
-    e.preventDefault();
+  const submit = async (e: FormEvent | undefined, path: string, body: unknown) => {
+    e?.preventDefault();
     setErr('');
     setBusy(true);
     try {
       await api.post(path, body);
       await refresh();
+      if (qr) navigate('/login', { replace: true });
     } catch (x) {
       setErr(x instanceof ApiError ? x.message : '登入失敗，請稍後再試');
     } finally {
       setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (!qr || qrStarted.current) return;
+    qrStarted.current = true;
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    void submit(undefined, '/auth/staff-login', qr);
+  }, [qr]);
 
   return (
     <Container maxWidth="sm" sx={{ py: { xs: 3, sm: 6 } }}>

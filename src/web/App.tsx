@@ -1,12 +1,13 @@
 import { CssBaseline, ThemeProvider, useMediaQuery } from '@mui/material';
 import { lazy, Suspense, useMemo, type ReactNode } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
 import { CheckinSessionRoute } from './components/checkin/session';
 import { Loading } from './components/Loading';
 import { NotifyProvider } from './components/notify';
 import AdminLayout from './pages/admin/AdminLayout';
 import LoginPage from './pages/LoginPage';
+import { parseStaffHash } from './staffQr';
 import { makeTheme } from './theme';
 
 const EventsPage = lazy(() => import('./pages/admin/EventsPage'));
@@ -53,11 +54,12 @@ function AdminOnly({ children }: { children: ReactNode }) {
 
 function AppRoutes() {
   const { me, loading } = useAuth();
+  const { hash } = useLocation();
   if (loading) return <Loading />;
   return (
     <Suspense fallback={<Loading />}>
       <Routes>
-        <Route path="/login" element={me ? <Navigate to={homePath(me.type)} replace /> : <LoginPage />} />
+        <Route path="/login" element={me && !parseStaffHash(hash) ? <Navigate to={homePath(me.type)} replace /> : <LoginPage />} />
         <Route path="/admin" element={<Guard type="user"><AdminLayout /></Guard>}>
           <Route index element={<Navigate to="/admin/events" replace />} />
           <Route path="events" element={<EventsPage />} />
