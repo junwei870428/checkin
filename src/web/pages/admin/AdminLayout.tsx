@@ -1,12 +1,15 @@
+import FingerprintIcon from '@mui/icons-material/Fingerprint';
 import KeyIcon from '@mui/icons-material/Key';
 import LogoutIcon from '@mui/icons-material/Logout';
+import PasswordIcon from '@mui/icons-material/Password';
 import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
-import { AppBar, Box, Chip, Container, IconButton, Tab, Tabs, Toolbar, Tooltip, Typography } from '@mui/material';
+import { AppBar, Box, Chip, Container, IconButton, ListItemIcon, Menu, MenuItem, Tab, Tabs, Toolbar, Tooltip, Typography } from '@mui/material';
 import { Suspense, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../auth';
 import { Loading } from '../../components/Loading';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
+import { PasskeysDialog } from './PasskeysDialog';
 
 const TABS = [
   { to: '/admin/events', label: '活動' },
@@ -18,7 +21,8 @@ const TABS = [
 export default function AdminLayout() {
   const { me, logout } = useAuth();
   const { pathname } = useLocation();
-  const [pwdOpen, setPwdOpen] = useState(false);
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const [dialog, setDialog] = useState<'password' | 'passkeys' | null>(null);
   if (me?.type !== 'user') return null;
   const isAdmin = me.role === 'admin';
   const tab = TABS.find(t => pathname.startsWith(t.to))?.to ?? false;
@@ -30,9 +34,17 @@ export default function AdminLayout() {
           <Typography variant="h6" noWrap sx={{ flex: 1, fontWeight: 700 }}>活動報到系統</Typography>
           <Typography variant="body2" sx={{ display: { xs: 'none', sm: 'block' } }}>{me.name}</Typography>
           <Chip size="small" label={isAdmin ? '系統管理員' : '活動承辦人'} sx={{ bgcolor: 'rgba(255,255,255,.18)', color: 'inherit' }} />
-          <Tooltip title="修改密碼">
-            <IconButton color="inherit" onClick={() => setPwdOpen(true)}><KeyIcon /></IconButton>
+          <Tooltip title="密碼與通行金鑰">
+            <IconButton color="inherit" onClick={e => setMenu(e.currentTarget)}><KeyIcon /></IconButton>
           </Tooltip>
+          <Menu anchorEl={menu} open={!!menu} onClose={() => setMenu(null)}>
+            <MenuItem onClick={() => { setMenu(null); setDialog('password'); }}>
+              <ListItemIcon><PasswordIcon fontSize="small" /></ListItemIcon>修改密碼
+            </MenuItem>
+            <MenuItem onClick={() => { setMenu(null); setDialog('passkeys'); }}>
+              <ListItemIcon><FingerprintIcon fontSize="small" /></ListItemIcon>通行金鑰
+            </MenuItem>
+          </Menu>
           <Tooltip title="登出">
             <IconButton color="inherit" onClick={() => logout()}><LogoutIcon /></IconButton>
           </Tooltip>
@@ -54,7 +66,8 @@ export default function AdminLayout() {
           <Outlet />
         </Suspense>
       </Container>
-      <ChangePasswordDialog open={pwdOpen} onClose={() => setPwdOpen(false)} />
+      <ChangePasswordDialog open={dialog === 'password'} onClose={() => setDialog(null)} />
+      <PasskeysDialog open={dialog === 'passkeys'} onClose={() => setDialog(null)} />
     </Box>
   );
 }

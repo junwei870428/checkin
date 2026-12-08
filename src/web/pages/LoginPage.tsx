@@ -6,6 +6,7 @@ import { useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api';
 import { useAuth } from '../auth';
 import { queuedOnDevice } from '../components/checkin/offlineStorage';
+import { PasskeyLogin } from './PasskeyLogin';
 
 export default function LoginPage() {
   const { refresh, notice } = useAuth();
@@ -75,6 +76,7 @@ export default function LoginPage() {
                 <TextField label="密碼" value={pw} onChange={e => setPw(e.target.value)} type="password" autoComplete="current-password" />
                 {err && <Alert severity="error">{err}</Alert>}
                 <Button type="submit" variant="contained" size="large" disabled={!user.trim() || !pw || busy}>登入後台</Button>
+                <PasskeyLogin />
               </Stack>
             </form>
           )}
