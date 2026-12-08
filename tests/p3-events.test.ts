@@ -914,6 +914,24 @@ describe('POST /api/events/:id/promote-rehearsal', () => {
     expect(await passed(s, ev.id)).toEqual([2, 2]);
   });
 
+  it('需先入場的領取紀錄，只有同一人有正式入場紀錄時才轉正式', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: HOME });
+    const [checkin, gift] = ev.stationIds;
+    await seedScan(s.env, { eventId: ev.id, stationId: checkin, empNo: '001', rehearsal: true, voided: true });
+    await seedScan(s.env, { eventId: ev.id, stationId: gift, empNo: '001', rehearsal: true });
+    await seedScan(s.env, { eventId: ev.id, stationId: checkin, empNo: '002', rehearsal: true });
+    await seedScan(s.env, { eventId: ev.id, stationId: gift, empNo: '002', rehearsal: true });
+    const res = await call<PromoteResult>(s.env, 'POST', `/api/events/${ev.id}/promote-rehearsal`, { cookie: s.owner.cookie });
+    expect(res.json).toEqual({ promoted: 2, skipped: 1 });
+    expect(await rehearsalRows(s, ev.id)).toEqual(expect.arrayContaining([
+      { empNo: '001', station: '入場報到', voided: 1 },
+      { empNo: '001', station: '領取禮品', voided: 0 },
+    ]));
+    expect(await rehearsalRows(s, ev.id)).toHaveLength(2);
+    expect(await passed(s, ev.id)).toEqual([1, 1]);
+  });
+
   it('尚未開始、演練中或已結束時回 400，其他承辦人的活動回 404，紀錄都不變', async () => {
     const s = await setup();
     const now = Date.now();
