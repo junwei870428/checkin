@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { STAFF_GRACE_MS } from '../shared/event';
+import type { BadgeEventChoice } from '../shared/types';
 import { b64urlDecode, b64urlEncode, hashSecret, hmacSha256, timingSafeEqual, verifySecret } from './crypto';
 import { apiError, type AppEnv, type Bindings } from './env';
 
@@ -122,9 +123,51 @@ export async function staffLogin(env: Bindings, account: string, pin: string, no
   const r = await checkCredential(env, 'staff_accounts', row, pin, now, '帳號或 PIN 碼錯誤');
   if (!r.ok) return r.code === 'locked' ? { ...r, message: `${r.message}，或請活動承辦人解鎖` } : r;
   if (r.row.disabled) return { ok: false, code: 'disabled', message: '此帳號已停用，請洽活動承辦人' };
-  const exp = row!.end_at + STAFF_GRACE_MS;
+  return staffSession(row!, now);
+}
+
+function staffSession(row: { id: string; session_ver: number; end_at: number }, now: number): LoginResult {
+  const exp = row.end_at + STAFF_GRACE_MS;
   if (exp <= now) return { ok: false, code: 'ended', message: '活動已結束，報到帳號已失效' };
-  return { ok: true, payload: { t: 's', id: r.row.id, ver: r.row.session_ver, exp } };
+  return { ok: true, payload: { t: 's', id: row.id, ver: row.session_ver, exp } };
+}
+
+interface BadgeStaffRow {
+  id: string;
+  account: string;
+  holder: string;
+  session_ver: number;
+  event_id: string;
+  name: string;
+  code: string;
+  start_at: number;
+  end_at: number;
+}
+
+export type BadgeLoginResult =
+  | Extract<LoginResult, { ok: false }>
+  | { ok: true; payload: SessionPayload; staff: BadgeStaffRow }
+  | { ok: true; choose: BadgeEventChoice[] };
+
+export async function badgeLogin(env: Bindings, empNo: string, eventId: string | null, now: number): Promise<BadgeLoginResult> {
+  const { results } = await env.DB.prepare(
+    `SELECT s.id, s.account, s.holder, s.session_ver, e.id AS event_id, e.name, e.code, e.start_at, e.end_at
+       FROM staff_accounts s JOIN events e ON e.id = s.event_id
+      WHERE s.emp_no = ? AND s.disabled = 0
+      ORDER BY e.start_at, e.id`,
+  ).bind(empNo).all<BadgeStaffRow>();
+  const open = results.flatMap(staff => {
+    const r = staffSession(staff, now);
+    return r.ok && (eventId === null || staff.event_id === eventId) ? [{ staff, payload: r.payload }] : [];
+  });
+  if (open.length === 0) return { ok: false, code: 'invalid', message: '這個工號不是目前活動的工作人員，請改用帳號與 PIN 碼登入' };
+  if (open.length > 1) {
+    return {
+      ok: true,
+      choose: open.map(({ staff: s }) => ({ eventId: s.event_id, eventName: s.name, startAt: s.start_at, endAt: s.end_at, account: s.account })),
+    };
+  }
+  return { ok: true, ...open[0] };
 }
 
 export async function issueCookie(c: Parameters<MiddlewareHandler<AppEnv>>[0], p: SessionPayload) {

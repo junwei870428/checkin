@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { AuditLog } from '../src/shared/audit';
 import { STAFF_GRACE_MS } from '../src/shared/event';
 import type { Me } from '../src/shared/types';
 import { LOCK_MS, USER_SESSION_MS, verifySession } from '../src/worker/auth';
@@ -113,6 +114,114 @@ describe('POST /api/auth/staff-login', () => {
     expect(res.status).toBe(401);
     expect(res.json.error).toEqual({ code: 'ended', message: '活動已結束，報到帳號已失效' });
     expect(res.headers.get('set-cookie')).toBeNull();
+  });
+});
+
+describe('POST /api/auth/badge-login', () => {
+  const INVALID = { code: 'invalid', message: '這個工號不是目前活動的工作人員，請改用帳號與 PIN 碼登入' };
+
+  async function setup(o: { endAt?: number } = {}) {
+    const env = makeEnv();
+    const owner = await seedUser(env);
+    const endAt = o.endAt ?? Date.now() + 4 * HOUR;
+    const startAt = endAt - 4 * HOUR;
+    const ev = await seedEvent(env, { ownerId: owner.id, name: '聖誕晚會', code: 'XMAS', startAt, endAt });
+    const staff = await seedStaff(env, { eventId: ev.id, account: 'XMAS-01', holder: '陳志明', empNo: '11107017' });
+    return { env, owner, ev, startAt, endAt, staff };
+  }
+  const badge = (env: Bindings, body: unknown) => call(env, 'POST', '/api/auth/badge-login', { body });
+  const pinLogin = (env: Bindings, pin: string) => call(env, 'POST', '/api/auth/staff-login', { body: { account: 'XMAS-01', pin } });
+
+  it('掃到綁定的工號就登入，發的 Cookie 和帳號密碼登入一樣，可以讀 /api/me', async () => {
+    const { env, ev, staff } = await setup();
+    const res = await badge(env, { empNo: ' 11107017 ' });
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({ ok: true });
+    const byBadge = res.headers.get('set-cookie')!;
+    const byPin = (await pinLogin(env, staff.pin)).headers.get('set-cookie')!;
+    expect(await session(env, byBadge)).toEqual(await session(env, byPin));
+    expect(byBadge.split(';').slice(1)).toEqual(byPin.split(';').slice(1));
+    const me = await call<Me>(env, 'GET', '/api/me', { cookie: byBadge.split(';')[0] });
+    expect(me.status).toBe(200);
+    expect(me.json).toMatchObject({ type: 'staff', id: staff.id, account: 'XMAS-01', event: { id: ev.id } });
+  });
+
+  it('停用的帳號不能登入', async () => {
+    const { env, owner, staff } = await setup();
+    await call(env, 'PATCH', `/api/staff/${staff.id}`, { cookie: owner.cookie, body: { action: 'disable' } });
+    const res = await badge(env, { empNo: '11107017' });
+    expect(res.status).toBe(401);
+    expect(res.json.error).toEqual(INVALID);
+    expect(res.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('活動結束後的寬限時間內可以登入，超過後回 401', async () => {
+    expect((await badge((await setup({ endAt: Date.now() - STAFF_GRACE_MS + 60_000 })).env, { empNo: '11107017' })).status).toBe(200);
+    const res = await badge((await setup({ endAt: Date.now() - STAFF_GRACE_MS - 1000 })).env, { empNo: '11107017' });
+    expect(res.status).toBe(401);
+    expect(res.json.error).toEqual(INVALID);
+  });
+
+  it('活動還沒開始也可以登入，和帳號密碼登入一樣', async () => {
+    const { env, staff } = await setup({ endAt: Date.now() + 30 * HOUR });
+    expect((await pinLogin(env, staff.pin)).status).toBe(200);
+    expect((await badge(env, { empNo: '11107017' })).status).toBe(200);
+  });
+
+  it('只填姓名的帳號不能用識別證登入，即使姓名看起來像工號', async () => {
+    const { env, owner, ev } = await setup();
+    expect((await call(env, 'POST', `/api/events/${ev.id}/staff`, { cookie: owner.cookie, body: { holders: ['99999999'] } })).status).toBe(201);
+    const res = await badge(env, { empNo: '99999999' });
+    expect(res.status).toBe(401);
+    expect(res.json.error).toEqual(INVALID);
+  });
+
+  it('同時是兩場活動的工作人員：先回活動清單、不發 Cookie，帶活動再登入那場的帳號；不在清單裡的活動回 401', async () => {
+    const { env, owner, ev, startAt, endAt } = await setup();
+    const now = Date.now();
+    const spring = await seedEvent(env, { ownerId: owner.id, name: '春酒', code: 'SPRING', startAt: now + 24 * HOUR, endAt: now + 28 * HOUR });
+    const springStaff = await seedStaff(env, { eventId: spring.id, account: 'SPRING-03', holder: '陳志明', empNo: '11107017' });
+    const old = await seedEvent(env, { ownerId: owner.id, code: 'OLD', startAt: now - 10 * HOUR, endAt: now - STAFF_GRACE_MS - 1000 });
+    await seedStaff(env, { eventId: old.id, account: 'OLD-01', empNo: '11107017' });
+    const off = await seedEvent(env, { ownerId: owner.id, code: 'OFF' });
+    await seedStaff(env, { eventId: off.id, account: 'OFF-01', empNo: '11107017', disabled: true });
+
+    const res = await badge(env, { empNo: '11107017' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('set-cookie')).toBeNull();
+    expect(res.json).toEqual({
+      choose: [
+        { eventId: ev.id, eventName: '聖誕晚會', startAt, endAt, account: 'XMAS-01' },
+        { eventId: spring.id, eventName: '春酒', startAt: now + 24 * HOUR, endAt: now + 28 * HOUR, account: 'SPRING-03' },
+      ],
+    });
+
+    const pick = await badge(env, { empNo: '11107017', eventId: spring.id });
+    expect(pick.status).toBe(200);
+    expect(await session(env, pick.headers.get('set-cookie')!)).toMatchObject({ t: 's', id: springStaff.id });
+
+    for (const eventId of [old.id, off.id, 'no-such-event']) {
+      const r = await badge(env, { empNo: '11107017', eventId });
+      expect(r.status).toBe(401);
+      expect(r.json.error).toEqual(INVALID);
+      expect(r.headers.get('set-cookie')).toBeNull();
+    }
+  });
+
+  it.each([{}, { empNo: '  ' }, { empNo: 'x'.repeat(65) }, { empNo: 11107017 }])('工號空白、太長或不是字串回 400：%j', async body => {
+    const { env } = await setup();
+    const res = await badge(env, body);
+    expect(res.status).toBe(400);
+    expect(res.json.error.code).toBe('bad_request');
+  });
+
+  it('登入成功時記一筆操作紀錄，記下活動、帳號與工號；失敗不記', async () => {
+    const { env } = await setup();
+    const admin = await seedUser(env, { role: 'admin' });
+    await badge(env, { empNo: '99999999' });
+    await badge(env, { empNo: '11107017' });
+    const logs = await call<AuditLog[]>(env, 'GET', '/api/audit-logs', { cookie: admin.cookie });
+    expect(logs.json).toMatchObject([{ actor: '陳志明（XMAS-01）', action: 'badge_login', target: '聖誕晚會（XMAS）：XMAS-01 陳志明（11107017）' }]);
   });
 });
 

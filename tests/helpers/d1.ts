@@ -218,14 +218,17 @@ export async function seedEmployees(
   ));
 }
 
-export async function seedStaff(env: Bindings, o: { eventId: string; account: string; holder?: string; pin?: string; disabled?: boolean }) {
+export async function seedStaff(
+  env: Bindings,
+  o: { eventId: string; account: string; holder?: string; empNo?: string; pin?: string; disabled?: boolean },
+) {
   const id = newId();
   const account = o.account.toUpperCase();
   const pin = o.pin ?? '123456';
   const salt = newSalt();
   await env.DB.prepare(
-    'INSERT INTO staff_accounts (id, event_id, account, holder, pin_salt, pin_hash, disabled, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-  ).bind(id, o.eventId, account, o.holder ?? '', salt, await hashSecret(env.PEPPER, salt, pin), o.disabled ? 1 : 0, Date.now()).run();
+    'INSERT INTO staff_accounts (id, event_id, account, holder, emp_no, pin_salt, pin_hash, disabled, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).bind(id, o.eventId, account, o.holder ?? '', o.empNo ?? null, salt, await hashSecret(env.PEPPER, salt, pin), o.disabled ? 1 : 0, Date.now()).run();
   return { id, account, pin, cookie: await cookieFor(env, { t: 's', id }) };
 }
 

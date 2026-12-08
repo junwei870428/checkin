@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STAFF_GRACE_MS } from '../src/shared/event';
 import type { StaffAccount, StaffSecret } from '../src/shared/events-admin';
-import { call, makeEnv, seedEvent, seedStaff, seedUser } from './helpers/d1';
+import { call, makeEnv, seedEmployees, seedEvent, seedStaff, seedUser } from './helpers/d1';
 
 const HOUR = 3600_000;
 
@@ -17,6 +17,9 @@ type Setup = Awaited<ReturnType<typeof setup>>;
 
 const list = async (s: Setup) => (await call<StaffAccount[]>(s.env, 'GET', `/api/events/${s.ev.id}/staff`, { cookie: s.owner.cookie })).json;
 const login = (s: Setup, account: string, pin: string) => call(s.env, 'POST', '/api/auth/staff-login', { body: { account, pin } });
+const create = (s: Setup, holders: unknown[], eventId = s.ev.id) =>
+  call(s.env, 'POST', `/api/events/${eventId}/staff`, { cookie: s.owner.cookie, body: { holders } });
+const badge = (s: Setup, empNo: string) => call(s.env, 'POST', '/api/auth/badge-login', { body: { empNo } });
 
 describe('POST /api/events/:id/staff', () => {
   it('批次產生帳號與 6 位數 PIN，PIN 可以直接登入（帳號不分大小寫）', async () => {
@@ -49,6 +52,38 @@ describe('POST /api/events/:id/staff', () => {
     const res = await call<StaffSecret[]>(s.env, 'POST', `/api/events/${s.ev.id}/staff`, { cookie: s.owner.cookie, body: { holders: [' 王小明 ', '李小華'] } });
     expect(res.json.map(x => [x.account, x.holder])).toEqual([['XMAS-01', '王小明'], ['XMAS-02', '李小華']]);
     expect((await list(s)).map(x => x.holder)).toEqual(['王小明', '李小華']);
+  });
+
+  it('填在職員工的工號時綁定工號、使用人帶入員工姓名；查不到或已離職的工號當作姓名', async () => {
+    const s = await setup();
+    await seedEmployees(s.env, [{ empNo: '11107017', name: '陳志明' }, { empNo: '11100001', name: '林已離', active: false }]);
+    const res = await create(s, [' 11107017 ', '王小明', '99999999', '11100001']);
+    expect(res.status).toBe(201);
+    expect((res.json as StaffSecret[]).map(x => x.holder)).toEqual(['陳志明', '王小明', '99999999', '11100001']);
+    expect((await list(s)).map(x => [x.account, x.holder, x.empNo])).toEqual([
+      ['XMAS-01', '陳志明', '11107017'],
+      ['XMAS-02', '王小明', null],
+      ['XMAS-03', '99999999', null],
+      ['XMAS-04', '11100001', null],
+    ]);
+  });
+
+  it('同一場活動的工號不能重複：同一批重複或已經是其他帳號的使用人都回 400，不產生帳號；其他活動可以再用', async () => {
+    const s = await setup();
+    await seedEmployees(s.env, [{ empNo: '11107017', name: '陳志明' }]);
+    const dup = await create(s, ['11107017', '王小明', '11107017']);
+    expect(dup.status).toBe(400);
+    expect(dup.json.error).toEqual({ code: 'duplicate_emp_no', message: '第 3 組：陳志明（11107017）和第 1 組重複' });
+    expect(await list(s)).toEqual([]);
+
+    await seedStaff(s.env, { eventId: s.ev.id, account: 'XMAS-01', holder: '陳志明', empNo: '11107017' });
+    const taken = await create(s, ['王小明', '11107017']);
+    expect(taken.status).toBe(400);
+    expect(taken.json.error).toEqual({ code: 'duplicate_emp_no', message: '第 2 組：陳志明（11107017）已經是 XMAS-01 的使用人' });
+    expect((await list(s)).map(x => x.account)).toEqual(['XMAS-01']);
+
+    const spring = await seedEvent(s.env, { ownerId: s.owner.id, code: 'SPRING' });
+    expect((await create(s, ['11107017'], spring.id)).status).toBe(201);
   });
 
   it.each([
@@ -87,7 +122,7 @@ describe('GET /api/events/:id/staff', () => {
     await seedStaff(s.env, { eventId: s.ev.id, account: 'XMAS-02', disabled: true });
     const res = await call<StaffAccount[]>(s.env, 'GET', `/api/events/${s.ev.id}/staff`, { cookie: s.owner.cookie });
     expect(res.status).toBe(200);
-    expect(res.json[0]).toEqual({ id: a.id, account: 'XMAS-01', holder: '', disabled: false, lockUntil: 0 });
+    expect(res.json[0]).toEqual({ id: a.id, account: 'XMAS-01', holder: '', empNo: null, disabled: false, lockUntil: 0 });
     expect(res.json[1].disabled).toBe(true);
   });
 
@@ -147,7 +182,7 @@ describe('PATCH /api/staff/:id', () => {
     const a = await seedStaff(s.env, { eventId: s.ev.id, account: 'XMAS-01', pin: '111111' });
     const off = await call<StaffAccount>(s.env, 'PATCH', `/api/staff/${a.id}`, { cookie: s.owner.cookie, body: { action: 'disable' } });
     expect(off.status).toBe(200);
-    expect(off.json).toEqual({ id: a.id, account: 'XMAS-01', holder: '', disabled: true, lockUntil: 0 });
+    expect(off.json).toEqual({ id: a.id, account: 'XMAS-01', holder: '', empNo: null, disabled: true, lockUntil: 0 });
     expect((await call(s.env, 'GET', '/api/me', { cookie: a.cookie })).status).toBe(401);
     expect((await login(s, 'XMAS-01', '111111')).json.error.code).toBe('disabled');
 
@@ -182,5 +217,28 @@ describe('PATCH /api/staff/:id', () => {
     expect((await call(s.env, 'GET', '/api/me', { cookie: a.cookie })).status).toBe(200);
     expect((await call(s.env, 'PATCH', `/api/staff/${a.id}`, { cookie: s.owner.cookie, body: { holder: ' ' } })).status).toBe(400);
     expect((await list(s))[0].holder).toBe('李小華');
+  });
+
+  it('更換使用人：填工號綁定或改綁另一個工號，改填姓名解除綁定；同活動其他帳號的工號回 400', async () => {
+    const s = await setup();
+    await seedEmployees(s.env, [{ empNo: '11107017', name: '陳志明' }, { empNo: '11107018', name: '張美玲' }, { empNo: '11107019', name: '吳建宏' }]);
+    const a = await seedStaff(s.env, { eventId: s.ev.id, account: 'XMAS-01', holder: '王小明' });
+    await seedStaff(s.env, { eventId: s.ev.id, account: 'XMAS-02', holder: '張美玲', empNo: '11107018' });
+    const rename = (holder: string) => call(s.env, 'PATCH', `/api/staff/${a.id}`, { cookie: s.owner.cookie, body: { holder } });
+
+    expect((await rename(' 11107017 ')).json).toMatchObject({ account: 'XMAS-01', holder: '陳志明', empNo: '11107017' });
+    expect((await badge(s, '11107017')).status).toBe(200);
+
+    expect((await rename('11107019')).json).toMatchObject({ holder: '吳建宏', empNo: '11107019' });
+    expect((await badge(s, '11107017')).status).toBe(401);
+    expect((await badge(s, '11107019')).status).toBe(200);
+
+    const dup = await rename('11107018');
+    expect(dup.status).toBe(400);
+    expect(dup.json.error).toEqual({ code: 'duplicate_emp_no', message: '張美玲（11107018）已經是 XMAS-02 的使用人' });
+    expect((await list(s)).find(x => x.id === a.id)).toMatchObject({ holder: '吳建宏', empNo: '11107019' });
+
+    expect((await rename('李小華')).json).toMatchObject({ holder: '李小華', empNo: null });
+    expect((await badge(s, '11107019')).status).toBe(401);
   });
 });

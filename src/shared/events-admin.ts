@@ -84,6 +84,7 @@ export interface StaffAccount {
   id: string;
   account: string;
   holder: string;
+  empNo: string | null;
   disabled: boolean;
   lockUntil: number;
 }

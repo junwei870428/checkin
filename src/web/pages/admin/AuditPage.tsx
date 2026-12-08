@@ -24,7 +24,7 @@ export default function AuditPage() {
       <Box sx={{ mb: 2 }}>
         <Typography variant="h5" sx={{ fontWeight: 700 }}>操作紀錄</Typography>
         <Typography variant="body2" color="text.secondary">
-          系統帳號的登入、帳號與活動設定的變更。顯示最近 {AUDIT_LIMIT} 筆。報到與撤銷紀錄不在這裡，請看各活動「名單與報表」分頁的名單與「撤銷紀錄」，匯出的 Excel 也有。
+          系統帳號的登入、報到人員用識別證登入、帳號與活動設定的變更。顯示最近 {AUDIT_LIMIT} 筆。報到與撤銷紀錄不在這裡，請看各活動「名單與報表」分頁的名單與「撤銷紀錄」，匯出的 Excel 也有。
         </Typography>
       </Box>
       <TableContainer component={Paper} variant="outlined">

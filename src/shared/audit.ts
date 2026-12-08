@@ -5,6 +5,7 @@ export const AUDIT_LABELS = {
   user_reset_password: '重設密碼',
   password_change: '修改自己的密碼',
   passkey_login: '用通行金鑰登入',
+  badge_login: '報到人員用識別證登入',
   passkey_register: '新增通行金鑰',
   passkey_delete: '刪除通行金鑰',
   user_disable: '停用帳號',
