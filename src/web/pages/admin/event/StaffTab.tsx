@@ -85,12 +85,13 @@ export default function StaffTab({ event }: EventTabProps) {
     <>
       <Alert severity="info" sx={{ mb: 2 }}>
         報到人員帳號只能登入這場活動。{fmtDT(event.endAt)} 活動結束後不能再刷新的紀錄，{STAFF_GRACE_HOURS} 小時內還可以登入上傳離線紀錄，之後帳號自動失效。連續輸錯 PIN 碼 5 次會鎖定 15 分鐘。
-        PIN 碼只在產生或重設時顯示一次，請當場列印或抄下。每組帳號都要填使用人姓名，報表會記下每筆報到是誰刷的。
+        PIN 碼只在產生或重設時顯示一次，請當場列印或抄下。每組帳號都要填使用人工號或姓名，報表會記下每筆報到是誰刷的。
       </Alert>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2, alignItems: { sm: 'flex-start' } }}>
-        <TextField size="small" multiline minRows={3} maxRows={10} label="使用人姓名（一行一位）" value={names}
-          onChange={e => setNames(e.target.value)} disabled={ended} placeholder={'王小明\n李小華'}
-          error={!!namesError} helperText={namesError || `每位產生一組帳號，一次最多 ${STAFF_BATCH_MAX} 位`} sx={{ width: { sm: 280 } }} />
+        <TextField size="small" multiline minRows={3} maxRows={10} label="使用人工號或姓名（一行一位）" value={names}
+          onChange={e => setNames(e.target.value)} disabled={ended} placeholder={'11107017\n李小華'}
+          error={!!namesError} helperText={namesError || `填工號的人可以直接掃自己的識別證登入。每位產生一組帳號，一次最多 ${STAFF_BATCH_MAX} 位`}
+          sx={{ width: { sm: 280 } }} />
         <Button variant="contained" startIcon={<GroupAddIcon />} onClick={generate} disabled={ended || !namesValid || busy}>
           {holders.length ? `產生 ${holders.length} 組帳號` : '產生帳號'}
         </Button>
@@ -109,7 +110,10 @@ export default function StaffTab({ event }: EventTabProps) {
                 return (
                   <TableRow key={s.id} hover>
                     <TableCell sx={{ fontWeight: 600 }}>{s.account}</TableCell>
-                    <TableCell>{s.holder || <Chip size="small" color="warning" variant="outlined" label="未填" />}</TableCell>
+                    <TableCell>
+                      {s.holder || <Chip size="small" color="warning" variant="outlined" label="未填" />}
+                      {s.empNo && <Box sx={{ typography: 'caption', color: 'text.secondary' }}>工號 {s.empNo}</Box>}
+                    </TableCell>
                     <TableCell>
                       {expired ? <Chip size="small" label="已失效" />
                         : s.disabled ? <Chip size="small" variant="outlined" label="已停用" />
@@ -131,7 +135,7 @@ export default function StaffTab({ event }: EventTabProps) {
                 );
               })}
               {list.length === 0 && (
-                <TableRow><TableCell colSpan={4}>還沒有報到人員帳號。輸入使用人姓名後按「產生帳號」。</TableCell></TableRow>
+                <TableRow><TableCell colSpan={4}>還沒有報到人員帳號。輸入使用人工號或姓名後按「產生帳號」。</TableCell></TableRow>
               )}
             </TableBody>
           </Table>
@@ -220,15 +224,16 @@ function LoginQr({ secret }: { secret: StaffSecret }) {
 }
 
 function RenameDialog({ target, busy, onClose, onSave }: { target: StaffAccount; busy: boolean; onClose: () => void; onSave: (holder: string) => void }) {
-  const [value, setValue] = useState(target.holder);
+  const [value, setValue] = useState(target.empNo ?? target.holder);
   const parsed = parseHolder(value);
   const error = typeof parsed === 'string' ? '' : parsed.error;
   return (
     <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle>更換 {target.account} 的使用人</DialogTitle>
       <DialogContent>
-        <TextField autoFocus fullWidth label="使用人姓名" value={value} onChange={e => setValue(e.target.value)} sx={{ mt: 1 }}
-          error={value !== '' && !!error} helperText={(value !== '' && error) || '已經寫入的報到紀錄不會改變，之後的紀錄記新的使用人。'}
+        <TextField autoFocus fullWidth label="使用人工號或姓名" value={value} onChange={e => setValue(e.target.value)} sx={{ mt: 1 }}
+          error={value !== '' && !!error}
+          helperText={(value !== '' && error) || '填工號的人可以直接掃自己的識別證登入。已經寫入的報到紀錄不會改變，之後的紀錄記新的使用人。'}
           onKeyDown={e => { if (e.key === 'Enter' && typeof parsed === 'string') onSave(parsed); }} />
       </DialogContent>
       <DialogActions>
