@@ -188,6 +188,7 @@ export default function RosterTab({ event, reload }: EventTabProps) {
 
   if (!roster) return error ? <Alert severity="error">{error}</Alert> : <Loading />;
 
+  const showPlant = new Set(roster.people.map(p => p.plant)).size > 1;
   const voidOthers = voidTarget && station?.kind === 'checkin'
     ? roster.stations.filter(s => s.id !== station.id && voidTarget.person.passes[s.id]).map(s => `「${s.name}」`).join('、')
     : '';
@@ -237,7 +238,7 @@ export default function RosterTab({ event, reload }: EventTabProps) {
               <TableCell>工號</TableCell>
               <TableCell>姓名</TableCell>
               <TableCell>部門</TableCell>
-              <TableCell>廠別</TableCell>
+              {showPlant && <TableCell>廠別</TableCell>}
               <TableCell>狀態</TableCell>
               <TableCell>時間</TableCell>
               <TableCell>處理帳號</TableCell>
@@ -257,7 +258,7 @@ export default function RosterTab({ event, reload }: EventTabProps) {
                     )}
                   </TableCell>
                   <TableCell>{p.dept}</TableCell>
-                  <TableCell>{p.plant}</TableCell>
+                  {showPlant && <TableCell>{p.plant}</TableCell>}
                   <TableCell>
                     {x
                       ? <Chip size="small" color="success" label={x.manual ? '已通過（手動）' : '已通過'} />
@@ -273,7 +274,7 @@ export default function RosterTab({ event, reload }: EventTabProps) {
             })}
             {rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={8}>沒有符合條件的人員</TableCell>
+                <TableCell colSpan={showPlant ? 8 : 7}>沒有符合條件的人員</TableCell>
               </TableRow>
             )}
           </TableBody>
