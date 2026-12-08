@@ -35,6 +35,13 @@ export interface StaffMe {
 
 export type Me = UserMe | StaffMe;
 
+export interface PasskeyInfo {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
 export interface AdminLoginBody {
   username: string;
   password: string;
