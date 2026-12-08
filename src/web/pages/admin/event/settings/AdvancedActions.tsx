@@ -41,7 +41,7 @@ export function AdvancedActions({ event, onClosed, reload }: {
     },
     promote: async () => {
       const r = await api.post<PromoteResult>(`${path}/promote-rehearsal`);
-      notify(`已把 ${r.promoted} 筆演練紀錄轉為正式${r.skipped ? `，${r.skipped} 筆已有正式紀錄，保留為演練` : ''}`, 'success');
+      notify(`已把 ${r.promoted} 筆演練紀錄轉為正式${r.skipped ? `，${r.skipped} 筆已有正式紀錄或還沒正式入場，保留為演練` : ''}`, 'success');
       reload();
     },
     clear: async () => {
@@ -84,7 +84,7 @@ export function AdvancedActions({ event, onClosed, reload }: {
         body={`報到和領取會馬上關閉，報到人員不能再刷新的紀錄，${STAFF_GRACE_HOURS} 小時內還可以登入上傳離線紀錄。開始與結束時間之後不能再修改。資料會保留 10 天後自動刪除。`}
         onClose={() => setConfirm(null)} onConfirm={() => void run(actions.close)} />
       <ConfirmDialog open={confirm === 'promote'} title="演練紀錄轉為正式？" confirmText="轉為正式"
-        body={`目前有 ${event.rehearsalScans} 筆還沒撤銷的演練紀錄。轉換後會變成正式報到紀錄，計入人數、報表與匯出，無法復原。同一關卡同一人已經有正式紀錄的不會轉換，會保留為演練紀錄。`}
+        body={`目前有 ${event.rehearsalScans} 筆還沒撤銷的演練紀錄。轉換後會變成正式報到紀錄，計入人數、報表與匯出，無法復原。同一關卡同一人已經有正式紀錄的，以及需先入場的關卡但這個人還沒有正式入場紀錄的，不會轉換，會保留為演練紀錄。`}
         onClose={() => setConfirm(null)} onConfirm={() => void run(actions.promote)} />
       <ConfirmDialog open={confirm === 'clear'} title="清除演練紀錄？" danger confirmText="清除演練紀錄"
         body="這場活動的所有演練紀錄都會刪除，無法復原，演練模式也會關閉。正式紀錄只能在報到端逐筆撤銷，不受影響。"
