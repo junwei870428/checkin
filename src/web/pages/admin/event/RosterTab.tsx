@@ -188,6 +188,10 @@ export default function RosterTab({ event, reload }: EventTabProps) {
 
   if (!roster) return error ? <Alert severity="error">{error}</Alert> : <Loading />;
 
+  const voidOthers = voidTarget && station?.kind === 'checkin'
+    ? roster.stations.filter(s => s.id !== station.id && voidTarget.person.passes[s.id]).map(s => `「${s.name}」`).join('、')
+    : '';
+
   return (
     <>
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ mb: 2, alignItems: { md: 'center' } }}>
@@ -328,7 +332,12 @@ export default function RosterTab({ event, reload }: EventTabProps) {
       <ConfirmDialog
         open={!!voidTarget}
         title="撤銷紀錄"
-        body={`撤銷 ${voidTarget?.person.name ?? ''}（${voidTarget?.person.empNo ?? ''}）的${station?.name ?? ''}紀錄？撤銷後這筆不再計入人數，會列在撤銷紀錄裡，這個人可以重新刷。`}
+        body={(
+          <>
+            {`撤銷 ${voidTarget?.person.name ?? ''}（${voidTarget?.person.empNo ?? ''}）的${station?.name ?? ''}紀錄？撤銷後這筆不再計入人數，會列在撤銷紀錄裡，這個人可以重新刷。`}
+            {voidOthers && <Alert severity="warning" sx={{ mt: 2 }}>{`這個人還有${voidOthers}的紀錄，不會一起撤銷。需要的話，請切到該關卡撤銷。`}</Alert>}
+          </>
+        )}
         confirmText="撤銷"
         danger
         onClose={() => setVoidTarget(null)}
