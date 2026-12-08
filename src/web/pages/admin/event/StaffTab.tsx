@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { encode } from 'uqr';
 import { eventPhase, STAFF_GRACE_HOURS, STAFF_GRACE_MS, type EventDetail } from '../../../../shared/event';
 import { HOLDER_MAX, parseHolder, STAFF_BATCH_MAX, type StaffAccount, type StaffAction, type StaffSecret } from '../../../../shared/events-admin';
 import { api, ApiError } from '../../../api';
@@ -13,6 +14,7 @@ import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { Loading } from '../../../components/Loading';
 import { useNotify } from '../../../components/notify';
 import { fmtDT, fmtTime } from '../../../format';
+import { staffLoginUrl } from '../../../staffQr';
 import type { EventTabProps } from '../EventDetailPage';
 
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : '操作失敗，請稍後再試');
@@ -194,10 +196,26 @@ function Slips({ items, event, print }: { items: StaffSecret[]; event: EventDeta
           <Box sx={{ fontSize: 13, mt: 0.5 }}>使用人：{s.holder || '（未填）'}</Box>
           <Box sx={{ fontSize: 13, mt: 0.5 }}>PIN 碼</Box>
           <Box sx={{ fontSize: 22, fontWeight: 700, letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>{s.pin}</Box>
+          <Box sx={{ mt: 1, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.5 }}>
+            <LoginQr secret={s} />
+            <Box sx={{ fontSize: 13 }}>用手機相機掃描即可登入</Box>
+          </Box>
           <Box sx={{ fontSize: 12, mt: 0.75, opacity: 0.75 }}>報到到 {fmtDT(event.endAt)} 為止，之後 {STAFF_GRACE_HOURS} 小時內還可以登入上傳離線紀錄</Box>
         </Box>
       ))}
     </Box>
+  );
+}
+
+function LoginQr({ secret }: { secret: StaffSecret }) {
+  const { data, size } = encode(staffLoginUrl(window.location.origin, secret), { border: 2 });
+  const d = data.flatMap((row, y) => row.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : ''))).join('');
+  return (
+    <svg viewBox={`0 0 ${size} ${size}`} width={104} height={104} shapeRendering="crispEdges" style={{ flexShrink: 0 }}
+      role="img" aria-label={`${secret.account} 的登入 QR code`}>
+      <rect width={size} height={size} fill="#fff" />
+      <path d={d} fill="#000" />
+    </svg>
   );
 }
 
