@@ -469,19 +469,27 @@ export const eventRoutes = new Hono<AppEnv>()
       return bad(c, phase === 'ended' ? '活動已結束，不能再把演練紀錄轉為正式' : '活動尚未開始，請先按「提早開放報到」再把演練紀錄轉為正式');
     }
     const db = c.env.DB;
+    const gated = `SELECT id FROM stations WHERE event_id = ? AND kind = 'gift' AND require_checkin = 1`;
+    const promote = (where: string) => db.prepare(
+      `UPDATE scans SET rehearsal = 0
+        WHERE event_id = ? AND rehearsal = 1 AND voided_at IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM scans f
+             WHERE f.station_id = scans.station_id AND f.emp_no = scans.emp_no AND f.rehearsal = 0 AND f.voided_at IS NULL
+          )
+          AND ${where}`,
+    ).bind(ev.id, ev.id);
     const res = await db.batch([
-      db.prepare(
-        `UPDATE scans SET rehearsal = 0
-          WHERE event_id = ? AND rehearsal = 1 AND voided_at IS NULL
-            AND NOT EXISTS (
-              SELECT 1 FROM scans f
-               WHERE f.station_id = scans.station_id AND f.emp_no = scans.emp_no AND f.rehearsal = 0 AND f.voided_at IS NULL
-            )`,
-      ).bind(ev.id),
+      promote(`station_id NOT IN (${gated})`),
+      promote(`station_id IN (${gated})
+          AND EXISTS (
+            SELECT 1 FROM scans k JOIN stations ks ON ks.id = k.station_id
+             WHERE k.event_id = scans.event_id AND k.emp_no = scans.emp_no AND ks.kind = 'checkin' AND k.rehearsal = 0 AND k.voided_at IS NULL
+          )`),
       ...recalcStatements(db, ev.id, ev.scope),
       rehearsalScansStmt(db, ev.id),
     ]);
-    const out: PromoteResult = { promoted: res[0].meta.changes, skipped: (res.at(-1)!.results[0] as { n: number }).n };
+    const out: PromoteResult = { promoted: res[0].meta.changes + res[1].meta.changes, skipped: (res.at(-1)!.results[0] as { n: number }).n };
     await audit(c, 'event_promote_rehearsal', `${eventLabel(ev)}：轉正式 ${out.promoted} 筆，略過 ${out.skipped} 筆`);
     return c.json(out);
   })

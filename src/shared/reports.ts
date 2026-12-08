@@ -32,6 +32,7 @@ export interface EventBreakdown {
 }
 
 export interface RosterPass {
+  id: string;
   at: number;
   by: string;
   byHolder: string;

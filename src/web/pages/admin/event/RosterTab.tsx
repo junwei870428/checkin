@@ -35,7 +35,8 @@ import {
 } from '@mui/material';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { EMP_MAX_LEN, type EmployeeData } from '../../../../shared/employees';
-import { rosterActor, type EventRoster, type RosterPerson } from '../../../../shared/reports';
+import type { VoidRequest } from '../../../../shared/checkin';
+import { rosterActor, type EventRoster, type RosterPass, type RosterPerson } from '../../../../shared/reports';
 import { api, ApiError } from '../../../api';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { Loading } from '../../../components/Loading';
@@ -122,6 +123,7 @@ export default function RosterTab({ event, reload }: EventTabProps) {
   const membersUrl = `/events/${encodeURIComponent(event.id)}/members`;
   const [adding, setAdding] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<RosterPerson | null>(null);
+  const [voidTarget, setVoidTarget] = useState<{ person: RosterPerson; pass: RosterPass } | null>(null);
   const [roster, setRoster] = useState<EventRoster | null>(null);
   const [error, setError] = useState('');
   const [stationId, setStationId] = useState('');
@@ -172,6 +174,16 @@ export default function RosterTab({ event, reload }: EventTabProps) {
     api.del(`${membersUrl}/${encodeURIComponent(p.empNo)}`)
       .then(() => membersChanged(`已移除 ${p.name}`))
       .catch(e => notify(message(e, '移除失敗，請稍後再試'), 'error'));
+  };
+
+  const voidPass = ({ person, pass }: { person: RosterPerson; pass: RosterPass }) => {
+    const body: VoidRequest = { scanId: pass.id };
+    api.post(`/events/${encodeURIComponent(event.id)}/checkin/void`, body)
+      .then(() => membersChanged(`已撤銷 ${person.name} 的${station?.name ?? ''}紀錄`))
+      .catch(e => {
+        notify(message(e, '撤銷失敗，請稍後再試'), 'error');
+        run('reload');
+      });
   };
 
   if (!roster) return error ? <Alert severity="error">{error}</Alert> : <Loading />;
@@ -225,6 +237,7 @@ export default function RosterTab({ event, reload }: EventTabProps) {
               <TableCell>狀態</TableCell>
               <TableCell>時間</TableCell>
               <TableCell>處理帳號</TableCell>
+              <TableCell align="right">操作</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -248,12 +261,15 @@ export default function RosterTab({ event, reload }: EventTabProps) {
                   </TableCell>
                   <TableCell>{x ? fmtDT(x.at) : ''}</TableCell>
                   <TableCell>{x ? rosterActor(x) : ''}</TableCell>
+                  <TableCell align="right">
+                    {x && <Button size="small" color="error" disabled={!!busy} onClick={() => setVoidTarget({ person: p, pass: x })}>撤銷</Button>}
+                  </TableCell>
                 </TableRow>
               );
             })}
             {rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={7}>沒有符合條件的人員</TableCell>
+                <TableCell colSpan={8}>沒有符合條件的人員</TableCell>
               </TableRow>
             )}
           </TableBody>
@@ -307,6 +323,16 @@ export default function RosterTab({ event, reload }: EventTabProps) {
         danger
         onClose={() => setRemoveTarget(null)}
         onConfirm={() => removeTarget && remove(removeTarget)}
+      />
+
+      <ConfirmDialog
+        open={!!voidTarget}
+        title="撤銷紀錄"
+        body={`撤銷 ${voidTarget?.person.name ?? ''}（${voidTarget?.person.empNo ?? ''}）的${station?.name ?? ''}紀錄？撤銷後這筆不再計入人數，會列在撤銷紀錄裡，這個人可以重新刷。`}
+        confirmText="撤銷"
+        danger
+        onClose={() => setVoidTarget(null)}
+        onConfirm={() => voidTarget && voidPass(voidTarget)}
       />
     </>
   );

@@ -106,7 +106,7 @@ describe('GET /api/events/:id/roster', () => {
     const { env, owner, ev, checkin, gift } = await setup();
     const res = await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie });
     expect(res.status).toBe(200);
-    const pass = (at: number, by = 'TEST-01', manual = false) => ({ at, by, byHolder: '', byUser: false, manual });
+    const pass = (at: number, by = 'TEST-01', manual = false) => ({ id: expect.any(String), at, by, byHolder: '', byUser: false, manual });
     expect(res.json).toEqual({
       stations: STATIONS(checkin, gift),
       people: [
@@ -135,17 +135,17 @@ describe('GET /api/events/:id/roster', () => {
       return Object.fromEntries(r.people.map(p => [p.empNo, p.passes[gift]]));
     };
     expect(await passes()).toEqual({
-      '001': { at: T, by: 'TEST-01', byHolder: '', byUser: false, manual: false },
-      '002': { at: T, by: 'amy', byHolder: '林承辦', byUser: true, manual: false },
-      '003': { at: T, by: '已經不在的人', byHolder: '已經不在的人', byUser: true, manual: false },
-      '004': { at: T, by: 'XMAS-03', byHolder: '陳小美', byUser: false, manual: false },
+      '001': { id: expect.any(String), at: T, by: 'TEST-01', byHolder: '', byUser: false, manual: false },
+      '002': { id: expect.any(String), at: T, by: 'amy', byHolder: '林承辦', byUser: true, manual: false },
+      '003': { id: expect.any(String), at: T, by: '已經不在的人', byHolder: '已經不在的人', byUser: true, manual: false },
+      '004': { id: expect.any(String), at: T, by: 'XMAS-03', byHolder: '陳小美', byUser: false, manual: false },
     });
     expect(Object.fromEntries(Object.entries(await passes()).map(([empNo, x]) => [empNo, rosterActor(x)]))).toEqual({
       '001': 'TEST-01', '002': '林承辦', '003': '已經不在的人', '004': 'XMAS-03',
     });
 
     await env.DB.prepare('UPDATE users SET username = ?, name = ? WHERE id = ?').bind('amy-lin', '林小姐', amy.id).run();
-    expect((await passes())['002']).toEqual({ at: T, by: 'amy-lin', byHolder: '林承辦', byUser: true, manual: false });
+    expect((await passes())['002']).toEqual({ id: expect.any(String), at: T, by: 'amy-lin', byHolder: '林承辦', byUser: true, manual: false });
     expect(rosterActor((await passes())['002'])).toBe('林承辦');
   });
 
@@ -217,11 +217,25 @@ describe('GET /api/events/:id/roster', () => {
     });
   });
 
+  it('承辦人可用名單上的紀錄 id 撤銷報到帳號刷的紀錄，撤銷後名單與人數都更新', async () => {
+    const { env, owner, ev, gift } = await setup();
+    const staff = await seedStaff(env, { eventId: ev.id, account: 'XMAS-01', holder: '王大明' });
+    await call(env, 'POST', '/api/checkin/scan', { body: { stationId: gift, code: '002' }, cookie: staff.cookie });
+    const roster = async () => (await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie })).json;
+    const pass = (await roster()).people.find(p => p.empNo === '002')!.passes[gift];
+    const res = await call(env, 'POST', `/api/events/${ev.id}/checkin/void`, { body: { scanId: pass.id }, cookie: owner.cookie });
+    expect(res.status).toBe(200);
+    const after = await roster();
+    expect(after.people.find(p => p.empNo === '002')!.passes[gift]).toBeUndefined();
+    expect(after.voids.at(-1)).toMatchObject({ empNo: '002', stationId: gift, by: 'XMAS-01', byHolder: '王大明', voidedBy: owner.username });
+    expect(res.json.passedCount).toBe(1);
+  });
+
   it('撤銷後重新通過的人只回傳未撤銷的那筆', async () => {
     const { env, owner, ev, checkin } = await setup();
     await seedScan(env, { eventId: ev.id, stationId: checkin, empNo: '003', scannedAt: T + 5000, byAccount: 'XMAS-03', byHolder: '陳小美' });
     const res = await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie });
-    expect(res.json.people.find(p => p.empNo === '003')?.passes).toEqual({ [checkin]: { at: T + 5000, by: 'XMAS-03', byHolder: '陳小美', byUser: false, manual: false } });
+    expect(res.json.people.find(p => p.empNo === '003')?.passes).toEqual({ [checkin]: { id: expect.any(String), at: T + 5000, by: 'XMAS-03', byHolder: '陳小美', byUser: false, manual: false } });
   });
 });
 
