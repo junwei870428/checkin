@@ -16,13 +16,13 @@ export interface SessionPayload {
   exp: number;
 }
 
-export async function signSession(secret: string, p: SessionPayload): Promise<string> {
+export async function signToken<T extends { exp: number }>(secret: string, p: T): Promise<string> {
   const body = b64urlEncode(new TextEncoder().encode(JSON.stringify(p)));
   const sig = b64urlEncode(await hmacSha256(secret, body));
   return `${body}.${sig}`;
 }
 
-export async function verifySession(secret: string, token: string | undefined, now: number): Promise<SessionPayload | null> {
+export async function readToken(secret: string, token: string | undefined, now: number): Promise<Record<string, unknown> | null> {
   if (!token) return null;
   const [body, sig, extra] = token.split('.');
   if (!body || !sig || extra !== undefined) return null;
@@ -30,15 +30,23 @@ export async function verifySession(secret: string, token: string | undefined, n
   if (!timingSafeEqual(sig, expected)) return null;
   const raw = b64urlDecode(body);
   if (!raw) return null;
-  let p: SessionPayload;
+  let p: unknown;
   try {
     p = JSON.parse(new TextDecoder().decode(raw));
   } catch {
     return null;
   }
-  if ((p.t !== 'u' && p.t !== 's') || typeof p.id !== 'string' || typeof p.ver !== 'number' || typeof p.exp !== 'number') return null;
-  if (p.exp <= now) return null;
-  return p;
+  if (typeof p !== 'object' || p === null) return null;
+  const r = p as Record<string, unknown>;
+  return typeof r.exp === 'number' && r.exp > now ? r : null;
+}
+
+export const signSession = (secret: string, p: SessionPayload) => signToken(secret, p);
+
+export async function verifySession(secret: string, token: string | undefined, now: number): Promise<SessionPayload | null> {
+  const p = await readToken(secret, token, now);
+  if (!p || (p.t !== 'u' && p.t !== 's') || typeof p.id !== 'string' || typeof p.ver !== 'number') return null;
+  return p as unknown as SessionPayload;
 }
 
 const taipeiTime = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false });
