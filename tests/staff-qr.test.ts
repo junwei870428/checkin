@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseStaffHash, staffLoginUrl } from '../src/web/staffQr';
+import { parseStaffHash, parseStaffQr, staffLoginUrl } from '../src/web/staffQr';
 
 describe('parseStaffHash', () => {
   it('reads account and PIN from the login fragment', () => {
@@ -43,5 +43,15 @@ describe('staffLoginUrl', () => {
 
   it('matches the plain format for ordinary accounts', () => {
     expect(staffLoginUrl('https://checkin.example', { account: 'XMAS-01', pin: '123456' })).toBe('https://checkin.example/login#staff=XMAS-01.123456');
+  });
+});
+
+describe('parseStaffQr', () => {
+  it('reads the credentials from a scanned login URL', () => {
+    expect(parseStaffQr(staffLoginUrl('https://checkin.junwei.me', { account: 'XMAS-01', pin: '123456' }))).toEqual({ account: 'XMAS-01', pin: '123456' });
+  });
+
+  it.each(['001023', 'https://checkin.junwei.me/login', '  '])('rejects %j', text => {
+    expect(parseStaffQr(text)).toBeNull();
   });
 });

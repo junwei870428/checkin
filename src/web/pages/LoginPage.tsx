@@ -2,13 +2,16 @@ import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettings';
 import BadgeIcon from '@mui/icons-material/Badge';
 import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import { Alert, Box, Button, Container, Divider, Paper, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, ApiError } from '../api';
 import { useAuth } from '../auth';
 import { queuedOnDevice } from '../components/checkin/offlineStorage';
-import { parseStaffHash } from '../staffQr';
+import { Loading } from '../components/Loading';
+import { parseStaffHash, parseStaffQr } from '../staffQr';
 import { PasskeyLogin } from './PasskeyLogin';
+
+const CameraPanel = lazy(() => import('../components/checkin/CameraPanel').then(m => ({ default: m.CameraPanel })));
 
 export default function LoginPage() {
   const { refresh, notice } = useAuth();
@@ -19,6 +22,7 @@ export default function LoginPage() {
   const [tab, setTab] = useState(0);
   const [acc, setAcc] = useState(qr?.account ?? '');
   const [pin, setPin] = useState('');
+  const [scanning, setScanning] = useState(false);
   const [user, setUser] = useState('');
   const [pw, setPw] = useState('');
   const [err, setErr] = useState('');
@@ -38,6 +42,17 @@ export default function LoginPage() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const onScan = (text: string) => {
+    const c = parseStaffQr(text);
+    if (!c) {
+      setErr('這不是報到帳號的 QR code，請掃描帳號單上的 QR code');
+      return;
+    }
+    setScanning(false);
+    setAcc(c.account);
+    void submit(undefined, '/auth/staff-login', c);
   };
 
   useEffect(() => {
@@ -81,6 +96,17 @@ export default function LoginPage() {
                   slotProps={{ htmlInput: { inputMode: 'numeric' } }} />
                 {err && <Alert severity="error">{err}</Alert>}
                 <Button type="submit" variant="contained" size="large" disabled={!acc.trim() || pin.length !== 6 || busy}>登入報到</Button>
+                <Divider>或</Divider>
+                {scanning ? (
+                  <>
+                    <Suspense fallback={<Loading />}><CameraPanel onCode={onScan} /></Suspense>
+                    <Button onClick={() => { setScanning(false); setErr(''); }}>取消掃描</Button>
+                  </>
+                ) : (
+                  <Button variant="outlined" size="large" startIcon={<QrCodeScannerIcon />} disabled={busy} onClick={() => { setScanning(true); setErr(''); }}>
+                    掃描帳號單 QR code 登入
+                  </Button>
+                )}
               </Stack>
             </form>
           ) : (
