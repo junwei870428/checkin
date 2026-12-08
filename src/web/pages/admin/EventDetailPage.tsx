@@ -4,9 +4,12 @@ import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import { Alert, Button, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { eventPhase, type EventDetail } from '../../../shared/event';
+import { eventPhase, STAFF_GRACE_MS, type EventDetail } from '../../../shared/event';
 import { api, ApiError } from '../../api';
+import { useAuth } from '../../auth';
+import { pendingCount } from '../../components/checkin/offlineStorage';
 import { rehearsalWarning } from '../../components/checkin/PhaseAlert';
+import { userCacheKey } from '../../components/checkin/session';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EventStatusChip } from '../../components/EventStatusChip';
 import { Loading } from '../../components/Loading';
@@ -37,6 +40,7 @@ export default function EventDetailPage() {
   const [event, setEvent] = useState<EventDetail | null>(null);
   const [error, setError] = useState('');
   const notify = useNotify();
+  const { me } = useAuth();
   const [openAsk, setOpenAsk] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -75,23 +79,23 @@ export default function EventDetailPage() {
   const now = Date.now();
   const phase = eventPhase(event, now);
   const ended = phase === 'ended';
+  const scanPath = `/admin/events/${encodeURIComponent(event.id)}/checkin/stations`;
+  const pending = me?.type === 'user' ? pendingCount(userCacheKey(me.id, id)) : 0;
   return (
     <>
       {back}
       <Stack direction="row" spacing={1.5} sx={{ mb: 1, alignItems: 'center', flexWrap: 'wrap' }}>
         <Typography variant="h5" sx={{ fontWeight: 700 }}>{event.name}</Typography>
         <EventStatusChip event={event} />
-        {!ended && (
-          <Button
-            component={Link}
-            to={`/admin/events/${encodeURIComponent(event.id)}/checkin/stations`}
-            variant="outlined"
-            size="small"
-            startIcon={<QrCodeScannerIcon />}
-          >
-            掃描報到
-          </Button>
-        )}
+        <Button
+          component={Link}
+          to={scanPath}
+          variant="outlined"
+          size="small"
+          startIcon={<QrCodeScannerIcon />}
+        >
+          {ended ? '補登／上傳離線紀錄' : '掃描報到'}
+        </Button>
         {(phase === 'not_started' || phase === 'rehearsal') && (
           <Button variant="contained" color="warning" size="small" startIcon={<LockOpenIcon />} disabled={busy} onClick={() => setOpenAsk(true)}>
             提早開放報到
@@ -99,12 +103,17 @@ export default function EventDetailPage() {
         )}
       </Stack>
       <Typography variant="body2" color="text.secondary">{fmtDT(event.startAt)} 到 {fmtDT(event.endAt)}</Typography>
+      {pending > 0 && (
+        <Alert severity="warning" sx={{ mt: 2 }} action={<Button component={Link} to={scanPath} color="inherit" size="small">前往掃描畫面</Button>}>
+          這台裝置還有 {pending} 筆離線紀錄沒有上傳
+        </Alert>
+      )}
       {phase === 'rehearsal' && event.startAt - now <= DAY_MS && (
         <Alert severity="warning" sx={{ mt: 2 }}>{rehearsalWarning(event.startAt, '請按「提早開放報到」')}</Alert>
       )}
       {ended && (
         <Alert severity="warning" sx={{ mt: 2 }}>
-          活動已結束，報到人員帳號已失效。資料將於 {fmtDate(event.deleteAt)} 自動刪除，需要的話請先匯出報表。
+          活動已結束，報到人員不能再刷新的紀錄，{fmtDT(event.endAt + STAFF_GRACE_MS)} 前還可以登入上傳離線紀錄。漏刷的人請按「補登／上傳離線紀錄」補登，紀錄的時間是補登當下的時間。資料將於 {fmtDate(event.deleteAt)} 自動刪除，需要的話請先匯出報表。
         </Alert>
       )}
       {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}

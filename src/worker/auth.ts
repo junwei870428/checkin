@@ -1,5 +1,6 @@
 import type { MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { STAFF_GRACE_MS } from '../shared/event';
 import { b64urlDecode, b64urlEncode, hashSecret, hmacSha256, timingSafeEqual, verifySecret } from './crypto';
 import { apiError, type AppEnv, type Bindings } from './env';
 
@@ -7,9 +8,6 @@ export const COOKIE_NAME = 'ck_session';
 export const MAX_FAILS = 5;
 export const LOCK_MS = 15 * 60_000;
 export const USER_SESSION_MS = 12 * 3600_000;
-export const STAFF_SESSION_MS = 24 * 3600_000;
-export const STAFF_GRACE_MS = 2 * 3600_000;
-const REPLAY_PATH = '/api/checkin/scan';
 
 export interface SessionPayload {
   t: 'u' | 's';
@@ -113,9 +111,9 @@ export async function staffLogin(env: Bindings, account: string, pin: string, no
   const r = await checkCredential(env, 'staff_accounts', row, pin, now, '帳號或 PIN 碼錯誤');
   if (!r.ok) return r.code === 'locked' ? { ...r, message: `${r.message}，或請活動承辦人解鎖` } : r;
   if (r.row.disabled) return { ok: false, code: 'disabled', message: '此帳號已停用，請洽活動承辦人' };
-  const endAt = row!.end_at;
-  if (endAt <= now) return { ok: false, code: 'ended', message: '活動已結束，報到帳號已失效' };
-  return { ok: true, payload: { t: 's', id: r.row.id, ver: r.row.session_ver, exp: Math.min(endAt + STAFF_GRACE_MS, now + STAFF_SESSION_MS) } };
+  const exp = row!.end_at + STAFF_GRACE_MS;
+  if (exp <= now) return { ok: false, code: 'ended', message: '活動已結束，報到帳號已失效' };
+  return { ok: true, payload: { t: 's', id: r.row.id, ver: r.row.session_ver, exp } };
 }
 
 export async function issueCookie(c: Parameters<MiddlewareHandler<AppEnv>>[0], p: SessionPayload) {
@@ -140,20 +138,24 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     return apiError(c, 401, 'unauthorized', message);
   };
   if (!p) return unauth();
+  let exp = p.exp;
   if (p.t === 'u') {
     const u = await c.env.DB.prepare('SELECT role, name, disabled, session_ver FROM users WHERE id = ?')
       .bind(p.id).first<{ role: 'admin' | 'organizer'; name: string; disabled: number; session_ver: number }>();
     if (!u || u.disabled || u.session_ver !== p.ver) return unauth();
+    if (p.exp - now < USER_SESSION_MS / 2) exp = now + USER_SESSION_MS;
     c.set('auth', { t: 'u', id: p.id, role: u.role, name: u.name });
   } else {
     const s = await c.env.DB.prepare(
       'SELECT s.event_id, s.account, s.holder, s.disabled, s.session_ver, e.end_at FROM staff_accounts s JOIN events e ON e.id = s.event_id WHERE s.id = ?',
     ).bind(p.id).first<{ event_id: string; account: string; holder: string; disabled: number; session_ver: number; end_at: number }>();
     if (!s || s.disabled || s.session_ver !== p.ver) return unauth();
-    if (s.end_at + STAFF_GRACE_MS <= now || (s.end_at <= now && c.req.path !== REPLAY_PATH)) return unauth('活動已結束，報到帳號已失效');
+    exp = s.end_at + STAFF_GRACE_MS;
+    if (exp <= now) return unauth('活動已結束，報到帳號已失效');
     c.set('auth', { t: 's', id: p.id, eventId: s.event_id, account: s.account, holder: s.holder });
   }
   await next();
+  if (exp !== p.exp && !c.res.headers.has('Set-Cookie')) await issueCookie(c, { ...p, exp });
 };
 
 export function requireUser(roles: Array<'admin' | 'organizer'> = ['admin', 'organizer']): MiddlewareHandler<AppEnv> {

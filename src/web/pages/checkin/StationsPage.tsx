@@ -7,6 +7,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth';
 import { loadCheckinContext, useLoad } from '../../components/checkin/data';
 import { primeAudio } from '../../components/checkin/feedback';
+import { pendingCount } from '../../components/checkin/offlineStorage';
 import { PhaseAlert } from '../../components/checkin/PhaseAlert';
 import { useCheckinSession } from '../../components/checkin/session';
 import { Loading } from '../../components/Loading';
@@ -16,6 +17,7 @@ export default function StationsPage() {
   const { logout } = useAuth();
   const navigate = useNavigate();
   const { state, retry } = useLoad(() => loadCheckinContext(session));
+  const pending = pendingCount(session.cacheKey);
 
   const pick = (stationId: string) => {
     primeAudio();
@@ -35,6 +37,9 @@ export default function StationsPage() {
       {state.status === 'ready' && (
         <>
           <PhaseAlert phase={state.data.phase} startAt={state.data.event.startAt} backend={!!session.backTo} />
+          {pending > 0 && (
+            <Alert severity="warning" sx={{ mb: 2 }}>這台裝置還有 {pending} 筆離線紀錄沒有上傳，請選一個關卡進入掃描畫面，才會開始上傳</Alert>
+          )}
           <Stack spacing={1.5}>
             {state.data.stations.map(s => (
               <Paper key={s.id} variant="outlined" sx={{ overflow: 'hidden' }}>

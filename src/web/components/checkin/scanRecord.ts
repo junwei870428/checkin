@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { staffLabel, type CheckinPerson, type CheckinStation, type ScanReason, type ScanResponse } from '../../../shared/checkin';
+import { SCAN_REASON_TEXT, staffLabel, type CheckinPerson, type CheckinStation, type ScanResponse } from '../../../shared/checkin';
 import type { EventPhase } from '../../../shared/event';
 import { fmtDate, fmtTime } from '../../format';
 
@@ -25,15 +25,6 @@ export interface ScanAttempt {
   manual: boolean;
 }
 
-const REASON_TITLE: Record<ScanReason, string> = {
-  ended: '活動已結束',
-  not_started: '活動尚未開始',
-  not_found: '查無此工號',
-  inactive: '此工號已停用',
-  out_of_scope: '不在本活動名單',
-  need_checkin: '尚未完成入場報到',
-};
-
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 export function recordFromResponse(
@@ -56,7 +47,7 @@ export function recordFromResponse(
         const checkin = stations.find(s => s.kind === 'checkin');
         if (checkin) detail = `請先到「${checkin.name}」報到`;
       }
-      return { ...base, status: 'error', title: REASON_TITLE[res.reason], detail };
+      return { ...base, status: 'error', title: SCAN_REASON_TEXT[res.reason], detail };
     }
   }
 }
@@ -65,9 +56,10 @@ export function recordFromError(message: string, attempt: ScanAttempt): ScanReco
   return { ...attempt, id: newId(), at: Date.now(), status: 'error', title: message, detail: null, employee: null, rehearsal: false, scanId: null, voided: false };
 }
 
-export function phaseAfterScan(res: ScanResponse): EventPhase {
-  if (res.reason === 'not_started') return 'not_started';
-  return res.rehearsal ? 'rehearsal' : 'live';
+export function phaseAfterScan(res: ScanResponse, prev: EventPhase, endAt: number): EventPhase {
+  if (res.reason === 'not_started' || res.reason === 'ended') return res.reason;
+  if (res.rehearsal) return 'rehearsal';
+  return prev === 'ended' || (res.scan !== null && res.scan.scannedAt >= endAt) ? 'ended' : 'live';
 }
 
 const RECENT_LIMIT = 12;

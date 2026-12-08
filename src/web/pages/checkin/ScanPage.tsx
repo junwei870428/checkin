@@ -11,10 +11,12 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import type { CheckinContext, CheckinStation, Device, ScanRequest, ScanResponse, VoidRequest, VoidResponse } from '../../../shared/checkin';
+import { STAFF_GRACE_HOURS } from '../../../shared/event';
 import { api, ApiError } from '../../api';
 import { useAuth } from '../../auth';
 import { CameraPanel } from '../../components/checkin/CameraPanel';
 import { errorMessage, loadCheckinContext, updateCachedCount, useLoad } from '../../components/checkin/data';
+import { FailedList } from '../../components/checkin/FailedList';
 import { feedback, primeAudio } from '../../components/checkin/feedback';
 import { ManualPanel } from '../../components/checkin/ManualPanel';
 import { PhaseAlert } from '../../components/checkin/PhaseAlert';
@@ -24,8 +26,9 @@ import { phaseAfterScan, recordFromError, recordFromResponse, useRecent, type Sc
 import { ScannerPanel } from '../../components/checkin/ScannerPanel';
 import { useCheckinSession, type CheckinSession } from '../../components/checkin/session';
 import { useWakeLock } from '../../components/checkin/wakeLock';
-import { isNetworkError, newClientId, useOffline, type ReplayOutcome } from '../../components/checkin/offline';
+import { isNetworkError, newClientId, useOffline } from '../../components/checkin/offline';
 import { decideOffline } from '../../components/checkin/offlineDecide';
+import { classifyUploadError, replaySummary, type ReplayOutcome } from '../../components/checkin/offlineQueue';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Loading } from '../../components/Loading';
 import { useNotify } from '../../components/notify';
@@ -86,26 +89,21 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
   const [leaveAsk, setLeaveAsk] = useState(false);
 
   const onReplay = useCallback((outcomes: ReplayOutcome[]) => {
-    let dup = 0;
-    let failed = 0;
     for (const o of outcomes) {
       if ('error' in o) {
-        failed++;
-        update(o.item.clientId, { status: 'error', title: `補送失敗：${o.error.message}`, detail: null });
+        update(o.item.clientId, { status: 'error', title: `上傳失敗：${o.error}`, detail: null });
         continue;
       }
       const r = recordFromResponse(o.res, { code: o.item.code, manual: o.item.manual }, station, ctx.stations);
       if (o.res.status === 'ok') {
-        update(o.item.clientId, { status: 'ok', title: r.title, detail: '已補送', scanId: r.scanId });
+        update(o.item.clientId, { status: 'ok', title: r.title, detail: '已補送', scanId: r.scanId, voided: false });
         if (o.item.stationId === station.id && o.res.rehearsal === (phase === 'rehearsal')) setCount(o.res.passedCount);
       } else {
-        if (o.res.status === 'dup') dup++;
-        else failed++;
         update(o.item.clientId, { status: o.res.status, title: `補送時發現：${r.title}`, detail: r.detail });
       }
     }
-    const extra = [dup && `其中 ${dup} 筆別台已刷過`, failed && `${failed} 筆被拒絕`].filter(Boolean).join('，');
-    notify(`已補送 ${outcomes.length} 筆離線紀錄${extra ? `，${extra}，請看最近紀錄` : ''}`, extra ? 'warning' : 'success');
+    const summary = replaySummary(outcomes);
+    notify(summary.message, summary.severity);
   }, [update, station, ctx.stations, phase, notify]);
   const off = useOffline(session, ctx.event, onReplay);
   const pendingHere = off.queue.filter(q => q.stationId === station.id).length;
@@ -133,10 +131,8 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
   const { event } = off;
   useEffect(() => {
     if (event !== ctx.event) syncContext();
-    const delay = event.startAt + 1000 - Date.now();
-    if (delay <= 0 || delay > DAY_MS) return;
-    const t = setTimeout(syncContext, delay);
-    return () => clearTimeout(t);
+    const timers = [event.startAt, event.endAt].map(t => t + 1000 - Date.now()).filter(d => d > 0 && d <= DAY_MS).map(d => setTimeout(syncContext, d));
+    return () => timers.forEach(clearTimeout);
   }, [event, ctx.event, syncContext]);
 
   const handleCode = useCallback(async (raw: string, manual = false) => {
@@ -145,27 +141,30 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     const attempt = { code, manual };
     const clientId = newClientId();
     let record: ScanRecord | null = null;
+    let serverBusy = false;
     if (off.online) {
       try {
         const body: ScanRequest = { stationId: station.id, code, manual, device: DEVICE, clientId };
         const res = await api.post<ScanResponse>(`${session.apiBase}/scan`, body, { timeoutMs: SCAN_TIMEOUT_MS });
         setCount(res.passedCount);
-        setPhase(phaseAfterScan(res));
+        setPhase(p => phaseAfterScan(res, p, event.endAt));
         if (res.employee && res.status !== 'error') off.notePassed(station.id, res.employee.empNo, res.rehearsal);
         record = recordFromResponse(res, attempt, station, ctx.stations);
       } catch (e) {
-        if (e instanceof ApiError && e.status === 401) return;
-        if (isNetworkError(e)) off.markOffline();
-        else record = recordFromError(errorMessage(e), attempt);
+        const err = classifyUploadError(e);
+        if (err.kind === 'auth') return;
+        if (err.kind === 'permanent') record = recordFromError(err.message, attempt);
+        else if (isNetworkError(e)) off.markOffline();
+        else serverBusy = true;
       }
     }
     if (!record) {
       const now = off.now();
-      const d = decideOffline(event, station, ctx.stations, code, off.data, now);
+      const d = decideOffline(event, station, ctx.stations, code, off.data, now, { allowEnded: !!session.backTo });
       const base = { ...attempt, id: clientId, clientId, at: now, rehearsal: d.rehearsal, employee: d.employee, scanId: null, voided: false };
       if (d.kind === 'queue') {
         off.enqueue({ clientId, stationId: station.id, code, manual, device: DEVICE, scannedAt: now }, d.employee.empNo);
-        record = { ...base, status: 'queued', title: `${station.name}已記錄（待上傳）`, detail: '離線中，恢復連線後自動上傳' };
+        record = { ...base, status: 'queued', title: `${station.name}已記錄（待上傳）`, detail: serverBusy ? '伺服器暫時沒有回應，稍後會自動上傳' : '離線中，恢復連線後自動上傳' };
       } else if (d.kind === 'dup') {
         record = { ...base, status: 'dup', title: `此人已${station.name}`, detail: '離線判斷：這台手機的紀錄顯示已通過' };
       } else {
@@ -177,7 +176,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     feedback(record.status);
     setOverlay(record);
     add(record);
-  }, [session.apiBase, station, ctx.stations, event, add, off]);
+  }, [session.apiBase, session.backTo, station, ctx.stations, event, add, off]);
 
   const voidScan = async (r: ScanRecord) => {
     if (r.status === 'queued' && r.clientId) {
@@ -188,15 +187,19 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     const scanId = r.scanId;
     if (!scanId) return;
     const body: VoidRequest = { scanId };
+    const forget = () => {
+      markVoided(scanId);
+      if (r.employee) off.removePassed(station.id, r.employee.empNo, r.rehearsal);
+    };
     try {
       const res = await api.post<VoidResponse>(`${session.apiBase}/void`, body);
-      markVoided(scanId);
+      forget();
       if (r.rehearsal === (phase === 'rehearsal')) setCount(res.passedCount);
       notify(`已撤銷 ${r.employee?.name ?? r.code} 的${station.name}`, 'info');
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return;
       const already = e instanceof ApiError && e.code === 'already_voided';
-      if (already) markVoided(scanId);
+      if (already) forget();
       notify(errorMessage(e), already ? 'info' : 'error');
     }
   };
@@ -274,7 +277,8 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         {mode === 'camera' && <CameraPanel onCode={handleCode} />}
         {mode === 'manual' && <ManualPanel session={session} onCode={handleCode} />}
 
-        <RecentList records={list} stationName={station.name} onVoid={voidScan} />
+        <FailedList items={off.failed} stations={ctx.stations} onResolve={off.resolveFailed} />
+        <RecentList records={list} stationName={station.name} canRescan={!!session.backTo || phase !== 'ended'} onVoid={voidScan} />
       </Container>
 
       {overlay && <ResultOverlay key={overlay.id} record={overlay} onClose={closeOverlay} />}
@@ -284,8 +288,8 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         confirmText={session.backTo ? '仍要離開' : '仍要登出'}
         danger
         body={session.backTo
-          ? `這台裝置還有 ${off.queue.length} 筆離線紀錄沒有上傳。離開後紀錄會留在這台裝置，之後用同一個帳號回到這個活動的掃描畫面、恢復連線後會繼續上傳。`
-          : `這台手機還有 ${off.queue.length} 筆離線紀錄沒有上傳。登出後紀錄會留在這台手機，用同一個帳號重新登入、恢復連線後會繼續上傳。`}
+          ? `這台裝置還有 ${off.queue.length} 筆離線紀錄沒有上傳。離開後紀錄會留在這台裝置，之後用同一個帳號回到這個活動的掃描畫面、恢復連線後會繼續上傳，活動結束後也可以回來上傳。`
+          : `這台手機還有 ${off.queue.length} 筆離線紀錄沒有上傳。登出後紀錄會留在這台手機，用同一個帳號重新登入、恢復連線後會繼續上傳。活動結束後 ${STAFF_GRACE_HOURS} 小時內還可以登入上傳，超過就只能請活動承辦人補登。`}
         onClose={() => setLeaveAsk(false)}
         onConfirm={leave}
       />

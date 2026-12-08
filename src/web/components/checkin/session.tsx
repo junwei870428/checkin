@@ -11,6 +11,8 @@ export interface CheckinSession {
   backTo: string | null;
 }
 
+export const userCacheKey = (userId: string, eventId: string) => `u.${userId}.${eventId}`;
+
 const SessionCtx = createContext<CheckinSession | null>(null);
 
 export function CheckinSessionRoute() {
@@ -24,7 +26,7 @@ export function CheckinSessionRoute() {
     const page = `/admin/events/${encodeURIComponent(id)}`;
     return {
       apiBase: `/events/${encodeURIComponent(id)}/checkin`,
-      cacheKey: `u.${me.id}.${id}`,
+      cacheKey: userCacheKey(me.id, id),
       label: me.name,
       stationsPath: `${page}/checkin/stations`,
       scanPath: `${page}/checkin`,

@@ -5,6 +5,7 @@ import { Alert, Box, Button, Container, Divider, Paper, Stack, Tab, Tabs, TextFi
 import { useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api';
 import { useAuth } from '../auth';
+import { queuedOnDevice } from '../components/checkin/offlineStorage';
 
 export default function LoginPage() {
   const { refresh, notice } = useAuth();
@@ -15,6 +16,7 @@ export default function LoginPage() {
   const [pw, setPw] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [queued] = useState(queuedOnDevice);
 
   const submit = async (e: FormEvent, path: string, body: unknown) => {
     e.preventDefault();
@@ -43,6 +45,9 @@ export default function LoginPage() {
       </Stack>
 
       {notice && <Alert severity="warning" sx={{ mb: 2 }}>{notice}</Alert>}
+      {queued > 0 && (
+        <Alert severity="warning" sx={{ mb: 2 }}>這台裝置還有 {queued} 筆報到紀錄沒有上傳，請用原本的帳號登入後回到掃描畫面</Alert>
+      )}
 
       <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
         <Tabs value={tab} onChange={(_, v: number) => { setTab(v); setErr(''); }} variant="fullWidth">

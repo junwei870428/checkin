@@ -68,7 +68,7 @@ describe('POST /api/events/:id/staff', () => {
     const s = await setup({ endAt: Date.now() - HOUR });
     const res = await call(s.env, 'POST', `/api/events/${s.ev.id}/staff`, { cookie: s.owner.cookie, body: { holders: ['王小明'] } });
     expect(res.status).toBe(400);
-    expect(res.json.error.message).toBe('活動已結束，報到人員帳號已失效');
+    expect(res.json.error.message).toBe('活動已結束，不能再產生帳號或重設 PIN 碼');
   });
 
   it('其他承辦人的活動回 404', async () => {

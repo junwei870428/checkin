@@ -13,13 +13,14 @@ const MAX_CODE = 64;
 const CLIENT_ID = /^[A-Za-z0-9-]{8,64}$/;
 const MAX_AHEAD_MS = 60_000;
 const MAX_BEHIND_MS = 86_400_000;
+const BAD_TIME = '掃描時間不正確，請確認裝置的日期與時間';
 
 const first = <T>(r: D1Result) => r.results[0] as T | undefined;
 
 const staffScanner: MiddlewareHandler<AppEnv> = async (c, next) => {
   const a = c.get('auth');
   if (a.t !== 's') return apiError(c, 403, 'forbidden', '沒有權限');
-  c.set('scanner', { eventId: a.eventId, account: a.account, holder: a.holder });
+  c.set('scanner', { eventId: a.eventId, account: a.account, holder: a.holder, allowEnded: false });
   await next();
 };
 
@@ -28,7 +29,7 @@ const userScanner: MiddlewareHandler<AppEnv, '/events/:id/checkin/*'> = async (c
   if (a.t !== 'u') return apiError(c, 403, 'forbidden', '沒有權限');
   const r = await loadEventFor(c, c.req.param('id'));
   if (!r.ok) return r.response;
-  c.set('scanner', { eventId: r.event.id, account: a.name, holder: '' });
+  c.set('scanner', { eventId: r.event.id, account: a.name, holder: '', allowEnded: true });
   await next();
 };
 
@@ -59,8 +60,8 @@ function parseScan(b: unknown, userAgent: string | undefined, now: number): { ok
   if (typeof manual !== 'boolean') return { ok: false, message: '掃描資料格式錯誤' };
   if (device !== undefined && device !== 'mobile' && device !== 'desktop') return { ok: false, message: '掃描資料格式錯誤' };
   if (clientId !== undefined && (typeof clientId !== 'string' || !CLIENT_ID.test(clientId))) return { ok: false, message: '掃描資料格式錯誤' };
-  if (scannedAt !== undefined && (typeof scannedAt !== 'number' || !Number.isFinite(scannedAt) || scannedAt > now + MAX_AHEAD_MS || scannedAt < now - MAX_BEHIND_MS)) {
-    return { ok: false, message: '掃描時間不正確，請確認裝置的日期與時間' };
+  if (scannedAt !== undefined && (typeof scannedAt !== 'number' || !Number.isFinite(scannedAt) || scannedAt > now + MAX_AHEAD_MS)) {
+    return { ok: false, message: BAD_TIME };
   }
   const fromUA: Device = /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent ?? '') ? 'mobile' : 'desktop';
   return {
@@ -186,6 +187,7 @@ const scanRoutes = new Hono<AppEnv>()
       };
       return c.json(body);
     }
+    if (at < Math.min(now - MAX_BEHIND_MS, ev.startAt)) return apiError(c, 400, 'bad_request', BAD_TIME);
     const d = decideScan({
       event: { startAt: ev.startAt, endAt: ev.endAt, rehearsal: ev.rehearsal, scope: ev.scope },
       station: { id: stationId, kind: station.kind, requireCheckin: station.require_checkin === 1 },
@@ -199,7 +201,7 @@ const scanRoutes = new Hono<AppEnv>()
         byAccount: x.by_account,
         byHolder: x.by_holder,
       })),
-    }, at, now);
+    }, at, now, { allowEnded: a.allowEnded });
 
     if (d.kind !== 'insert') {
       const passedCount = d.rehearsal ? (await countStmt(db, stationId, true).first<number>('n'))! : station.passed_count;
@@ -244,6 +246,7 @@ const scanRoutes = new Hono<AppEnv>()
     if (!scan) return apiError(c, 404, 'not_found', '找不到這筆紀錄');
     if (scan.voided_at !== null) return apiError(c, 400, 'already_voided', '此紀錄已撤銷');
     const ev = toEventRecord(first<EventRow>(evRes)!);
+    if (!a.allowEnded && eventPhase(ev, Date.now()) === 'ended') return apiError(c, 400, 'ended', '活動已結束，不能再撤銷紀錄');
     const rehearsal = scan.rehearsal === 1;
     const results = await db.batch([
       db.prepare('UPDATE scans SET voided_at = ?, voided_by = ? WHERE id = ? AND voided_at IS NULL')

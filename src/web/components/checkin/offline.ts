@@ -1,32 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Device, PassedSnapshot, ScanRequest, ScanResponse } from '../../../shared/checkin';
+import type { PassedSnapshot, ScanRequest, ScanResponse } from '../../../shared/checkin';
 import { api, ApiError } from '../../api';
 import { loadPeople } from './data';
 import type { OfflineData } from './offlineDecide';
+import { uploadQueue, type FailedItem, type OfflineStore, type QueueItem, type ReplayOutcome } from './offlineQueue';
+import { offlineKey, readStored, writeStored } from './offlineStorage';
 import type { CheckinSession } from './session';
 
 const PROBE_MS = 10_000;
 const POLL_MS = 30_000;
 const REPLAY_TIMEOUT_MS = 8_000;
-
-export const offlineKey = (cacheKey: string, name: 'queue' | 'people' | 'passed') => `ck.off.${cacheKey}.${name}`;
-
-export function readStored<T>(key: string): T | null {
-  try {
-    const v = localStorage.getItem(key);
-    return v ? (JSON.parse(v) as T) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function writeStored(key: string, v: unknown) {
-  try {
-    if (v === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify(v));
-  } catch {
-  }
-}
 
 export const isNetworkError = (e: unknown) => e instanceof ApiError && e.status === 0;
 
@@ -36,22 +19,11 @@ export function newClientId(): string {
   return `c-${Array.from(b, x => x.toString(16).padStart(2, '0')).join('')}`;
 }
 
-export interface QueueItem {
-  clientId: string;
-  stationId: string;
-  code: string;
-  manual: boolean;
-  device: Device;
-  scannedAt: number;
-}
-
 interface StoredPassed {
   cursor: number;
   rehearsal: boolean;
   items: Array<[string, string]>;
 }
-
-export type ReplayOutcome = { item: QueueItem; res: ScanResponse } | { item: QueueItem; error: ApiError };
 
 function toPassed(items: Array<[string, string]>): Map<string, Set<string>> {
   const m = new Map<string, Set<string>>();
@@ -66,8 +38,11 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
   const { apiBase, cacheKey } = session;
   const [online, setOnline] = useState(true);
   const [event, setEvent] = useState(initialEvent);
-  const [queue, setQueue] = useState<QueueItem[]>(() => readStored<QueueItem[]>(offlineKey(cacheKey, 'queue')) ?? []);
-  const queueRef = useRef(queue);
+  const [store, setStoreState] = useState<OfflineStore>(() => ({
+    queue: readStored<QueueItem[]>(offlineKey(cacheKey, 'queue')) ?? [],
+    failed: readStored<FailedItem[]>(offlineKey(cacheKey, 'failed')) ?? [],
+  }));
+  const storeRef = useRef(store);
   const onlineRef = useRef(online);
   const offsetRef = useRef(0);
   const flushing = useRef(false);
@@ -80,10 +55,12 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
   const passedItems = useRef<Array<[string, string]>>(stored?.items ?? []);
   const data = useRef<OfflineData>({ people: new Map(), passed: toPassed(passedItems.current), rehearsal: stored?.rehearsal ?? false });
 
-  const setQ = useCallback((next: QueueItem[]) => {
-    queueRef.current = next;
-    setQueue(next);
-    writeStored(offlineKey(cacheKey, 'queue'), next);
+  const setStore = useCallback((next: OfflineStore) => {
+    const prev = storeRef.current;
+    storeRef.current = next;
+    setStoreState(next);
+    if (next.failed !== prev.failed) writeStored(offlineKey(cacheKey, 'failed'), next.failed);
+    if (next.queue !== prev.queue) writeStored(offlineKey(cacheKey, 'queue'), next.queue);
   }, [cacheKey]);
 
   const setOn = useCallback((v: boolean) => {
@@ -125,25 +102,23 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
   }, [apiBase, savePassed]);
 
   const flush = useCallback(async () => {
-    if (flushing.current || !queueRef.current.length) return;
+    if (flushing.current || !storeRef.current.queue.length) return;
     flushing.current = true;
-    const outcomes: ReplayOutcome[] = [];
+    let outcomes: ReplayOutcome[] = [];
     try {
-      for (const item of [...queueRef.current]) {
-        const body: ScanRequest = { stationId: item.stationId, code: item.code, manual: item.manual, device: item.device, clientId: item.clientId, scannedAt: item.scannedAt };
-        try {
-          outcomes.push({ item, res: await api.post<ScanResponse>(`${apiBase}/scan`, body, { timeoutMs: REPLAY_TIMEOUT_MS }) });
-        } catch (e) {
-          if (isNetworkError(e)) {
-            setOn(false);
-            break;
-          }
-          if (e instanceof ApiError && e.status === 401) break;
-          outcomes.push({ item, error: e instanceof ApiError ? e : new ApiError(500, 'unknown', '補送失敗') });
-        }
-        setQ(queueRef.current.filter(q => q.clientId !== item.clientId));
-      }
-      if (!queueRef.current.length) {
+      const round = await uploadQueue({
+        store: () => storeRef.current,
+        save: setStore,
+        send: item => {
+          const body: ScanRequest = { stationId: item.stationId, code: item.code, manual: item.manual, device: item.device, clientId: item.clientId, scannedAt: item.scannedAt };
+          return api.post<ScanResponse>(`${apiBase}/scan`, body, { timeoutMs: REPLAY_TIMEOUT_MS });
+        },
+        nameOf: code => data.current.people.get(code)?.name ?? null,
+      });
+      outcomes = round.outcomes;
+      for (const o of outcomes) if ('error' in o) removePassed(o.item.stationId, o.item.code);
+      if (isNetworkError(round.stoppedBy)) setOn(false);
+      if (!storeRef.current.queue.length) {
         setOn(true);
         await refresh().catch(() => {});
       }
@@ -151,7 +126,7 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
       flushing.current = false;
       if (outcomes.length) onReplayRef.current(outcomes);
     }
-  }, [apiBase, refresh, setOn, setQ]);
+  }, [apiBase, refresh, removePassed, setOn, setStore]);
 
   useEffect(() => {
     loadPeople(session).then(list => { data.current.people = new Map(list.map(p => [p.empNo, p])); }).catch(() => {});
@@ -160,7 +135,7 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
 
   useEffect(() => {
     const tick = () => {
-      if (queueRef.current.length) void flush();
+      if (storeRef.current.queue.length) void flush();
       else if (!onlineRef.current) refresh().then(() => setOn(true)).catch(() => {});
       else if (Date.now() - lastPoll.current >= POLL_MS) refresh().catch(e => { if (isNetworkError(e)) setOn(false); });
     };
@@ -173,21 +148,26 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
   }, [flush, refresh, setOn]);
 
   const enqueue = useCallback((item: QueueItem, empNo: string) => {
-    setQ([...queueRef.current, item]);
+    setStore({ ...storeRef.current, queue: [...storeRef.current.queue, item] });
     addPassed(item.stationId, empNo);
-  }, [addPassed, setQ]);
+  }, [addPassed, setStore]);
 
   const dequeue = useCallback((clientId: string, empNo: string | null) => {
-    const item = queueRef.current.find(q => q.clientId === clientId);
+    const item = storeRef.current.queue.find(q => q.clientId === clientId);
     if (!item) return false;
-    setQ(queueRef.current.filter(q => q.clientId !== clientId));
+    setStore({ ...storeRef.current, queue: storeRef.current.queue.filter(q => q.clientId !== clientId) });
     if (empNo) removePassed(item.stationId, empNo);
     return true;
-  }, [removePassed, setQ]);
+  }, [removePassed, setStore]);
+
+  const resolveFailed = useCallback((clientId: string) => {
+    setStore({ ...storeRef.current, failed: storeRef.current.failed.filter(f => f.clientId !== clientId) });
+  }, [setStore]);
 
   return {
     online,
-    queue,
+    queue: store.queue,
+    failed: store.failed,
     event,
     data: data.current,
     now: () => Date.now() + offsetRef.current,
@@ -195,7 +175,11 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
     notePassed: (stationId: string, empNo: string, rehearsal: boolean) => {
       if (rehearsal === data.current.rehearsal) addPassed(stationId, empNo);
     },
+    removePassed: (stationId: string, empNo: string, rehearsal: boolean) => {
+      if (rehearsal === data.current.rehearsal) removePassed(stationId, empNo);
+    },
     enqueue,
     dequeue,
+    resolveFailed,
   };
 }

@@ -1,10 +1,7 @@
 import type { ApiErrorBody } from '../shared/types';
+import { ApiError } from './apiError';
 
-export class ApiError extends Error {
-  constructor(public status: number, public code: string, message: string) {
-    super(message);
-  }
-}
+export { ApiError };
 
 let onUnauthorized: (message: string) => void = () => {};
 export function setUnauthorizedHandler(fn: (message: string) => void) {

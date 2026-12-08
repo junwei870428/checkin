@@ -1,5 +1,5 @@
 import { Alert, AlertTitle } from '@mui/material';
-import type { EventPhase } from '../../../shared/event';
+import { STAFF_GRACE_HOURS, type EventPhase } from '../../../shared/event';
 import { fmtDT } from '../../format';
 
 export const rehearsalWarning = (startAt: number, hint: string) =>
@@ -18,6 +18,16 @@ export function PhaseAlert({ phase, startAt, backend }: { phase: EventPhase; sta
     return (
       <Alert severity="warning" sx={{ mb: 2 }}>
         {rehearsalWarning(startAt, backend ? '請回後台按「提早開放報到」' : '請通知活動承辦人')}
+      </Alert>
+    );
+  }
+  if (phase === 'ended') {
+    return backend ? (
+      <Alert severity="info" sx={{ mb: 2 }}>活動已結束：現在是補登模式，紀錄的時間是補登當下的時間</Alert>
+    ) : (
+      <Alert severity="warning" sx={{ mb: 2 }}>
+        <AlertTitle>活動已結束</AlertTitle>
+        不能再刷新的紀錄。這台手機還沒上傳的離線紀錄，進入掃描畫面後會繼續上傳，結束後 {STAFF_GRACE_HOURS} 小時內都可以登入上傳；超過時間或要補登，請找活動承辦人。
       </Alert>
     );
   }

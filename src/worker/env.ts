@@ -15,6 +15,7 @@ export interface Scanner {
   eventId: string;
   account: string;
   holder: string;
+  allowEnded: boolean;
 }
 
 export interface AppEnv {

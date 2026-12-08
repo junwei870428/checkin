@@ -3,6 +3,15 @@ import type { StaffMe, StationInfo } from './types';
 
 export type ScanReason = 'ended' | 'not_started' | 'not_found' | 'inactive' | 'out_of_scope' | 'need_checkin';
 
+export const SCAN_REASON_TEXT: Record<ScanReason, string> = {
+  ended: '活動已結束',
+  not_started: '活動尚未開始',
+  not_found: '查無此工號',
+  inactive: '此工號已停用',
+  out_of_scope: '不在本活動名單',
+  need_checkin: '尚未完成入場報到',
+};
+
 export type Device = 'mobile' | 'desktop';
 
 export interface CheckinPerson {

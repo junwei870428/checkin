@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { STAFF_GRACE_MS } from '../src/shared/event';
 import type { Me } from '../src/shared/types';
-import { call, makeEnv, seedEvent, seedStaff, seedUser } from './helpers/d1';
+import { USER_SESSION_MS, verifySession } from '../src/worker/auth';
+import type { Bindings } from '../src/worker/env';
+import { call, cookieFor, makeEnv, seedEvent, seedStaff, seedUser } from './helpers/d1';
+
+const HOUR = 3600_000;
+
+const session = async (env: Bindings, setCookie: string) =>
+  (await verifySession(env.SESSION_SECRET, setCookie.split(';')[0].split('=')[1], Date.now()))!;
 
 describe('POST /api/auth/admin-login', () => {
   it('帳密正確時發 Cookie，帶著 Cookie 可讀 /api/me', async () => {
@@ -57,14 +65,54 @@ describe('GET /api/me', () => {
     });
   });
 
-  it('活動已結束時報到人員被登出', async () => {
+  it('活動結束後的寬限時間內報到人員仍可使用，超過後被登出', async () => {
     const env = makeEnv();
     const owner = await seedUser(env);
-    const ev = await seedEvent(env, { ownerId: owner.id, endAt: Date.now() - 1 });
+    const ev = await seedEvent(env, { ownerId: owner.id, startAt: Date.now() - 5 * HOUR, endAt: Date.now() - STAFF_GRACE_MS + 60_000 });
     const staff = await seedStaff(env, { eventId: ev.id, account: 'END-01' });
+    expect((await call(env, 'GET', '/api/me', { cookie: staff.cookie })).status).toBe(200);
+
+    await env.DB.prepare('UPDATE events SET end_at = ? WHERE id = ?').bind(Date.now() - STAFF_GRACE_MS - 1000, ev.id).run();
     const res = await call(env, 'GET', '/api/me', { cookie: staff.cookie });
     expect(res.status).toBe(401);
     expect(res.json.error.message).toBe('活動已結束，報到帳號已失效');
+  });
+});
+
+describe('POST /api/auth/staff-login', () => {
+  async function setup(endAt: number) {
+    const env = makeEnv();
+    const owner = await seedUser(env);
+    const ev = await seedEvent(env, { ownerId: owner.id, startAt: endAt - 4 * HOUR, endAt });
+    const staff = await seedStaff(env, { eventId: ev.id, account: 'XMAS-01' });
+    const login = () => call(env, 'POST', '/api/auth/staff-login', { body: { account: 'xmas-01', pin: staff.pin } });
+    return { env, login };
+  }
+
+  it('登入的有效期限是活動結束後加上寬限時間，不會在活動中途過期', async () => {
+    const endAt = Date.now() + 72 * HOUR;
+    const { env, login } = await setup(endAt);
+    const res = await login();
+    expect(res.status).toBe(200);
+    expect((await session(env, res.headers.get('set-cookie')!)).exp).toBe(endAt + STAFF_GRACE_MS);
+  });
+
+  it('活動結束後的寬限時間內還可以登入，用來上傳離線紀錄', async () => {
+    const endAt = Date.now() - STAFF_GRACE_MS + 60_000;
+    const { env, login } = await setup(endAt);
+    const res = await login();
+    expect(res.status).toBe(200);
+    const setCookie = res.headers.get('set-cookie')!;
+    expect((await session(env, setCookie)).exp).toBe(endAt + STAFF_GRACE_MS);
+    expect((await call(env, 'GET', '/api/me', { cookie: setCookie.split(';')[0] })).status).toBe(200);
+  });
+
+  it('超過寬限時間後不能登入', async () => {
+    const { login } = await setup(Date.now() - STAFF_GRACE_MS - 1000);
+    const res = await login();
+    expect(res.status).toBe(401);
+    expect(res.json.error).toEqual({ code: 'ended', message: '活動已結束，報到帳號已失效' });
+    expect(res.headers.get('set-cookie')).toBeNull();
   });
 });
 
@@ -132,5 +180,68 @@ describe('POST /api/auth/password', () => {
     const staff = await seedStaff(env, { eventId: ev.id, account: 'XMAS-01' });
     expect((await change(env, staff.cookie, { current: '123456', next: 'new-pass-123' })).status).toBe(403);
     expect((await call(env, 'POST', '/api/auth/password', { body: { current: 'a', next: 'new-pass-123' } })).status).toBe(401);
+  });
+});
+
+describe('登入期限自動延長', () => {
+  it('後台帳號的登入剩不到一半時重發 12 小時的 Cookie，版本不變；還在前半段時不重發', async () => {
+    const env = makeEnv();
+    const u = await seedUser(env);
+    await env.DB.prepare('UPDATE users SET session_ver = 3 WHERE id = ?').bind(u.id).run();
+    const me = (exp: number) => cookieFor(env, { t: 'u', id: u.id, ver: 3, exp }).then(cookie => call(env, 'GET', '/api/me', { cookie }));
+
+    for (const left of [USER_SESSION_MS - 60_000, USER_SESSION_MS / 2 + 60_000]) {
+      const res = await me(Date.now() + left);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('set-cookie')).toBeNull();
+    }
+
+    const before = Date.now();
+    const res = await me(before + USER_SESSION_MS / 2 - 60_000);
+    expect(res.status).toBe(200);
+    const setCookie = res.headers.get('set-cookie')!;
+    const p = await session(env, setCookie);
+    expect(p).toMatchObject({ t: 'u', id: u.id, ver: 3 });
+    expect(p.exp).toBeGreaterThanOrEqual(before + USER_SESSION_MS);
+    expect(p.exp).toBeLessThanOrEqual(Date.now() + USER_SESSION_MS);
+    expect((await call(env, 'GET', '/api/me', { cookie: setCookie.split(';')[0] })).status).toBe(200);
+  });
+
+  it('被停用或版本不符的登入不會被延長', async () => {
+    const env = makeEnv();
+    const u = await seedUser(env);
+    const off = await seedUser(env, { disabled: true });
+    for (const p of [{ id: u.id, ver: 9 }, { id: off.id, ver: 0 }]) {
+      const cookie = await cookieFor(env, { t: 'u', ...p, exp: Date.now() + HOUR });
+      const res = await call(env, 'GET', '/api/me', { cookie });
+      expect(res.status).toBe(401);
+      expect(res.headers.getSetCookie()).toEqual([expect.stringMatching(/^ck_session=;/)]);
+    }
+  });
+
+  it('登入剩不到一半時改密碼：只發一個 Cookie，而且是新版本的', async () => {
+    const env = makeEnv();
+    const u = await seedUser(env);
+    const cookie = await cookieFor(env, { t: 'u', id: u.id, ver: 0, exp: Date.now() + HOUR });
+    const res = await call(env, 'POST', '/api/auth/password', { cookie, body: { current: u.password, next: 'new-pass-123' } });
+    expect(res.status).toBe(200);
+    const cookies = res.headers.getSetCookie();
+    expect(cookies).toHaveLength(1);
+    expect(await session(env, cookies[0])).toMatchObject({ t: 'u', id: u.id, ver: 1 });
+  });
+
+  it('報到人員的登入期限跟著活動結束時間：承辦人延長活動後重發 Cookie，沒有變動時不重發', async () => {
+    const env = makeEnv();
+    const owner = await seedUser(env);
+    const endAt = Date.now() + HOUR;
+    const ev = await seedEvent(env, { ownerId: owner.id, endAt });
+    const staff = await seedStaff(env, { eventId: ev.id, account: 'XMAS-01' });
+    const cookie = await cookieFor(env, { t: 's', id: staff.id, exp: endAt + STAFF_GRACE_MS });
+    expect((await call(env, 'GET', '/api/me', { cookie })).headers.get('set-cookie')).toBeNull();
+
+    await env.DB.prepare('UPDATE events SET end_at = ? WHERE id = ?').bind(endAt + 5 * HOUR, ev.id).run();
+    const res = await call(env, 'GET', '/api/me', { cookie });
+    expect(res.status).toBe(200);
+    expect(await session(env, res.headers.get('set-cookie')!)).toMatchObject({ t: 's', id: staff.id, ver: 0, exp: endAt + 5 * HOUR + STAFF_GRACE_MS });
   });
 });

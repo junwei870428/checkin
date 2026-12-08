@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { Me } from '../shared/types';
 import { api, ApiError, setUnauthorizedHandler } from './api';
+import { clearOfflineCache } from './components/checkin/offlineStorage';
 
 interface AuthState {
   me: Me | null;
@@ -19,12 +20,6 @@ function cachedStaff(): Me | null {
     return m?.type === 'staff' ? m : null;
   } catch {
     return null;
-  }
-}
-function clearOfflineCache() {
-  try {
-    for (const k of Object.keys(localStorage)) if (k.startsWith('ck.off.') && !k.endsWith('.queue')) localStorage.removeItem(k);
-  } catch {
   }
 }
 

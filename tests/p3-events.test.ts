@@ -523,7 +523,7 @@ describe('POST /api/events/:id/open-now', () => {
 });
 
 describe('POST /api/events/:id/close', () => {
-  it('立即結束：結束時間設為現在，報到人員帳號馬上失效', async () => {
+  it('立即結束：結束時間設為現在，報到人員不能再刷新的紀錄，寬限時間內仍是登入狀態', async () => {
     const s = await setup();
     const ev = await seedEvent(s.env, { ownerId: s.owner.id });
     const staff = await seedStaff(s.env, { eventId: ev.id, account: `${ev.code}-01` });
@@ -535,9 +535,9 @@ describe('POST /api/events/:id/close', () => {
     const d = await detail(s, ev.id);
     expect(d.endAt).toBeGreaterThanOrEqual(before);
     expect(d.endAt).toBeLessThanOrEqual(Date.now());
-    const me = await call(s.env, 'GET', '/api/me', { cookie: staff.cookie });
-    expect(me.status).toBe(401);
-    expect(me.json.error.message).toBe('活動已結束，報到帳號已失效');
+    expect((await call(s.env, 'GET', '/api/me', { cookie: staff.cookie })).status).toBe(200);
+    const scan = await call<ScanResponse>(s.env, 'POST', '/api/checkin/scan', { cookie: staff.cookie, body: { stationId: ev.stationIds[0], code: '001' } });
+    expect(scan.json).toMatchObject({ status: 'error', reason: 'ended' });
   });
 
   it('立即結束會遞增版本，結束前開著的設定分頁存不回去', async () => {
