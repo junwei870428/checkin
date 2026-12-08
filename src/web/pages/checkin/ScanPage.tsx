@@ -164,7 +164,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
       const base = { ...attempt, id: clientId, clientId, at: now, rehearsal: d.rehearsal, employee: d.employee, scanId: null, voided: false };
       if (d.kind === 'queue') {
         off.enqueue({ clientId, stationId: station.id, code, manual, device: DEVICE, scannedAt: now }, d.employee.empNo);
-        record = { ...base, status: 'queued', title: `${station.name}已記錄（待上傳）`, detail: serverBusy ? '伺服器暫時沒有回應，稍後會自動上傳' : '離線中，恢復連線後自動上傳' };
+        record = { ...base, status: 'queued', title: `${station.name}已記錄（待上傳）`, detail: serverBusy ? '伺服器暫時沒有回應，稍後會自動上傳' : navigator.onLine ? '連不上伺服器，稍後會自動上傳' :'離線中，恢復連線後自動上傳' };
       } else if (d.kind === 'dup') {
         record = { ...base, status: 'dup', title: `此人已${station.name}`, detail: '離線判斷：這台手機的紀錄顯示已通過' };
       } else {
@@ -210,7 +210,8 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
   };
 
   const rehearsal = phase === 'rehearsal';
-  const pct = ctx.scopeTotal ? Math.min(100, Math.round((count / ctx.scopeTotal) * 100)) : 0;
+  const scopeTotal = off.people?.length ?? ctx.scopeTotal;
+  const pct = scopeTotal ? Math.min(100, Math.round((count / scopeTotal) * 100)) : 0;
 
   return (
     <Box sx={{ minHeight: '100%' }}>
@@ -241,7 +242,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
           <Alert severity={off.online ? 'info' : 'warning'} sx={{ mb: 2 }}>
             {off.online
               ? `正在上傳離線紀錄，還有 ${off.queue.length} 筆`
-              : `離線中：刷卡會先存在這台手機，恢復連線後自動上傳。待上傳 ${off.queue.length} 筆`}
+              : `${navigator.onLine ? '連不上伺服器' : '離線中'}：刷卡會先存在這台手機，恢復連線後自動上傳。待上傳 ${off.queue.length} 筆`}
           </Alert>
         )}
         <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
@@ -249,7 +250,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
             <Typography color="text.secondary">{rehearsal ? '演練人數' : '已通過'}</Typography>
             <Typography>
               <Box component="span" sx={{ fontSize: 30, fontWeight: 700 }}>{count + pendingHere}</Box>
-              <Box component="span" sx={{ color: 'text.secondary' }}> / {ctx.scopeTotal} 人</Box>
+              <Box component="span" sx={{ color: 'text.secondary' }}> / {scopeTotal} 人</Box>
             </Typography>
           </Stack>
           <LinearProgress
