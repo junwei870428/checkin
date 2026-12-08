@@ -135,10 +135,10 @@ export async function call<T = any>(
   env: Bindings,
   method: string,
   path: string,
-  opts: { body?: unknown; cookie?: string } = {},
+  opts: { body?: unknown; cookie?: string; headers?: Record<string, string> } = {},
 ): Promise<CallResult<T>> {
   const write = method !== 'GET' && method !== 'HEAD';
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers };
   if (write) headers['Content-Type'] = 'application/json';
   if (opts.cookie) headers.Cookie = opts.cookie;
   const req = new Request(`http://localhost${path}`, { method, headers, body: write ? JSON.stringify(opts.body ?? {}) : undefined });

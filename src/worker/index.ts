@@ -6,6 +6,7 @@ import { authRoutes } from './routes/auth';
 import { checkinRoutes } from './routes/checkin';
 import { employeeRoutes } from './routes/employees';
 import { eventRoutes } from './routes/events';
+import { passkeyRoutes } from './routes/passkeys';
 import { reportRoutes } from './routes/reports';
 import { staffRoutes } from './routes/staff';
 import { userRoutes } from './routes/users';
@@ -24,6 +25,7 @@ app.use('*', async (c, next) => {
 });
 
 app.route('/', authRoutes);
+app.route('/', passkeyRoutes);
 app.route('/', employeeRoutes);
 app.route('/', userRoutes);
 app.route('/', eventRoutes);
