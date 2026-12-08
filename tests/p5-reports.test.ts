@@ -110,10 +110,10 @@ describe('GET /api/events/:id/roster', () => {
     expect(res.json).toEqual({
       stations: STATIONS(checkin, gift),
       people: [
-        { empNo: '003', name: '陳大同', plant: '台中廠', dept: '人資室', passes: {} },
-        { empNo: '001', name: '王小明', plant: '台中廠', dept: '資訊室', passes: { [checkin]: pass(T, 'XMAS-02', true), [gift]: pass(T) } },
-        { empNo: '002', name: '李小華', plant: '台中廠', dept: '資訊室', passes: { [checkin]: pass(T + 1000) } },
-        { empNo: '004', name: '林美玲', plant: '高雄廠', dept: '資訊室', passes: { [checkin]: pass(T) } },
+        { empNo: '003', name: '陳大同', plant: '台中廠', dept: '人資室', adhoc: false, passes: {} },
+        { empNo: '001', name: '王小明', plant: '台中廠', dept: '資訊室', adhoc: false, passes: { [checkin]: pass(T, 'XMAS-02', true), [gift]: pass(T) } },
+        { empNo: '002', name: '李小華', plant: '台中廠', dept: '資訊室', adhoc: false, passes: { [checkin]: pass(T + 1000) } },
+        { empNo: '004', name: '林美玲', plant: '高雄廠', dept: '資訊室', adhoc: false, passes: { [checkin]: pass(T) } },
       ],
     });
   });
@@ -123,6 +123,26 @@ describe('GET /api/events/:id/roster', () => {
     await seedScan(env, { eventId: ev.id, stationId: checkin, empNo: '003', scannedAt: T + 5000, byAccount: 'XMAS-03', byHolder: '陳小美' });
     const res = await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie });
     expect(res.json.people.find(p => p.empNo === '003')?.passes).toEqual({ [checkin]: { at: T + 5000, by: 'XMAS-03', byHolder: '陳小美', manual: false } });
+  });
+});
+
+describe('臨時加入的人員', () => {
+  it('名單標出只因為臨時加入才在範圍內的人，三支報表的人數都算進去', async () => {
+    const { env, owner, ev } = await setup();
+    const scope: Scope = { type: 'plants', plants: ['台中廠'] };
+    const { scope_type, scope_values } = serializeScope(scope);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE events SET scope_type = ?, scope_values = ? WHERE id = ?').bind(scope_type, scope_values, ev.id),
+      env.DB.prepare('INSERT INTO event_adhoc_members (event_id, emp_no) VALUES (?, ?), (?, ?), (?, ?)').bind(ev.id, '004', ev.id, '002', ev.id, '005'),
+      ...recalcStatements(env.DB, ev.id, scope),
+    ]);
+    const cookie = owner.cookie;
+    const r = (await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie })).json;
+    expect(r.people.map(p => [p.empNo, p.adhoc])).toEqual([['003', false], ['001', false], ['002', false], ['004', true]]);
+    const s = (await call<EventSummary>(env, 'GET', `/api/events/${ev.id}/summary?total=1`, { cookie })).json;
+    expect([s.total, s.stations.map(x => x.passed)]).toEqual([4, [3, 1]]);
+    const b = (await call<EventBreakdown>(env, 'GET', `/api/events/${ev.id}/breakdown`, { cookie })).json;
+    expect(b.plants.map(p => [p.plant, p.expected, p.passed])).toEqual([['台中廠', 3, [2, 1]], ['高雄廠', 1, [1, 0]]]);
   });
 });
 

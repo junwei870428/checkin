@@ -1,16 +1,17 @@
 import { Hono, type Context } from 'hono';
+import { EMP_MAX_LEN, type EmployeeData } from '../../shared/employees';
 import { eventPhase, RETAIN_MS, type EventDetail, type Scope, type StationKind } from '../../shared/event';
 import {
   CODE_RE, END_IN_PAST, MAX_MEMBERS, MAX_STATIONS, NAME_MAX, STATION_NAME_MAX,
   type CreateEventBody, type EventListItem, type MembersResult, type PromoteResult, type ScopeGroup, type ScopeOptions, type StationInput, type UpdateEventBody,
 } from '../../shared/events-admin';
-import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRow } from '../access';
-import { audit, eventLabel } from '../audit';
+import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRecord, type EventRow } from '../access';
+import { audit, employeeLabel, eventLabel } from '../audit';
 import { requireAuth, requireUser } from '../auth';
 import { recalcStatements } from '../counts';
 import { newId } from '../crypto';
 import { apiError, type AppEnv } from '../env';
-import { scopeSql, serializeScope } from '../scope';
+import { adhocOnlySql, scopeSql, serializeScope } from '../scope';
 
 interface StationRow {
   id: string;
@@ -28,7 +29,24 @@ const DEFAULT_STATIONS = [
 
 const bad = (c: Context, message: string) => apiError(c, 400, 'bad_request', message);
 const stale = (c: Context) => apiError(c, 409, 'stale', '活動設定已被其他人或其他裝置修改，請重新整理後再改');
+const isStale = (e: unknown) => String((e as Error).message).includes('NOT NULL constraint failed: events.version');
 const readJson = (c: Context): Promise<any> => c.req.json().catch(() => null);
+
+async function batchAtVersion(db: D1Database, ev: EventRecord, stmts: D1PreparedStatement[]): Promise<D1Result[] | null> {
+  try {
+    const [, ...rest] = await db.batch([
+      db.prepare('UPDATE events SET version = CASE WHEN version = ? THEN version + 1 END WHERE id = ?').bind(ev.version, ev.id),
+      ...stmts,
+    ]);
+    return rest;
+  } catch (e) {
+    if (isStale(e)) return null;
+    throw e;
+  }
+}
+
+const listActiveStmt = (db: D1Database, eventId: string) =>
+  db.prepare('SELECT COUNT(*) AS n FROM event_members m JOIN employees e ON e.emp_no = m.emp_no WHERE m.event_id = ? AND e.active = 1').bind(eventId);
 
 const rehearsalScansStmt = (db: D1Database, eventId: string) =>
   db.prepare('SELECT COUNT(*) AS n FROM scans WHERE event_id = ? AND rehearsal = 1 AND voided_at IS NULL').bind(eventId);
@@ -162,6 +180,28 @@ function planStations(current: CurrentStation[], input: StationInput[]): Station
   return plan;
 }
 
+async function findAddable(
+  c: Context<AppEnv>,
+  ev: EventRecord,
+  input: unknown,
+): Promise<{ ok: true; employee: EmployeeData } | { ok: false; response: Response }> {
+  const fail = (response: Response) => ({ ok: false as const, response });
+  const empNo = typeof input === 'string' ? input.trim() : '';
+  if (!empNo || empNo.length > EMP_MAX_LEN.empNo) return fail(bad(c, '請輸入工號'));
+  if (ev.scope.type === 'all') return fail(bad(c, '參加範圍是全公司在職員工，不需要臨時加入人員'));
+  const s = scopeSql(ev.scope, ev.id);
+  const row = await c.env.DB.prepare(
+    `SELECT e.emp_no AS empNo, e.name, e.dept, e.plant, e.active, ${s.sql} AS inScope FROM employees e WHERE e.emp_no = ?`,
+  ).bind(...s.binds, empNo).first<EmployeeData & { active: number; inScope: number }>();
+  const a = c.get('auth');
+  const who = a.t === 'u' && a.role === 'admin' ? '請先到「員工資料」' : '請先請系統管理員到「員工資料」';
+  if (!row) return fail(apiError(c, 404, 'employee_not_found', `員工資料裡沒有工號 ${empNo}。${who}新增這位員工，再回來加入`));
+  const employee: EmployeeData = { empNo: row.empNo, name: row.name, dept: row.dept, plant: row.plant };
+  if (row.active !== 1) return fail(apiError(c, 400, 'employee_inactive', `${employeeLabel(employee)}已停用。${who}啟用這位員工，再回來加入`));
+  if (row.inScope) return fail(apiError(c, 409, 'already_in_scope', `${employeeLabel(employee)}已經在這場活動的參加名單內，不需要再加入`));
+  return { ok: true, employee };
+}
+
 export const eventRoutes = new Hono<AppEnv>()
   .get('/events', requireAuth, requireUser(), async c => {
     const a = c.get('auth');
@@ -229,16 +269,20 @@ export const eventRoutes = new Hono<AppEnv>()
     const r = await loadEventFor(c, c.req.param('id'));
     if (!r.ok) return r.response;
     const ev = r.event;
-    const [st, mc, rs] = await c.env.DB.batch([
+    const sc = scopeSql(ev.scope, ev.id);
+    const ad = adhocOnlySql(ev.scope, ev.id);
+    const [st, mc, ac, rs] = await c.env.DB.batch([
       c.env.DB.prepare(
         'SELECT id, name, kind, require_checkin, sort_order, passed_count FROM stations WHERE event_id = ? ORDER BY sort_order, rowid',
       ).bind(ev.id),
       c.env.DB.prepare('SELECT COUNT(*) AS n FROM event_members WHERE event_id = ?').bind(ev.id),
+      c.env.DB.prepare(`SELECT COUNT(*) AS n FROM employees e WHERE ${sc.sql} AND ${ad.sql}`).bind(...sc.binds, ...ad.binds),
       rehearsalScansStmt(c.env.DB, ev.id),
     ]);
     const detail: EventDetail = {
       ...ev,
       memberCount: (mc.results[0] as { n: number }).n,
+      adhocCount: (ac.results[0] as { n: number }).n,
       stations: (st.results as StationRow[]).map(s => ({
         id: s.id,
         name: s.name,
@@ -296,10 +340,11 @@ export const eventRoutes = new Hono<AppEnv>()
           db.prepare("INSERT INTO stations (id, event_id, name, kind, require_checkin, sort_order) VALUES (?, ?, ?, 'gift', ?, ?)")
             .bind(newId(), ev.id, s.name, s.requireCheckin ? 1 : 0, s.sortOrder),
         ),
+        ...(next.scope_type !== prev.scope_type ? [db.prepare('DELETE FROM event_adhoc_members WHERE event_id = ?').bind(ev.id)] : []),
         ...(scopeChanged ? recalcStatements(db, ev.id, u.scope) : []),
       ]);
     } catch (e) {
-      if (String((e as Error).message).includes('NOT NULL constraint failed: events.version')) return stale(c);
+      if (isStale(e)) return stale(c);
       throw e;
     }
     await audit(c, 'event_update', eventLabel({ name: u.name, code: ev.code }));
@@ -313,7 +358,6 @@ export const eventRoutes = new Hono<AppEnv>()
     const empNos = parseEmpNos((await readJson(c))?.empNos);
     if (typeof empNos === 'string') return bad(c, empNos);
     const db = c.env.DB;
-    const list = scopeSql({ type: 'list' }, ev.id);
     const res = await db.batch([
       db.prepare('DELETE FROM event_members WHERE event_id = ?').bind(ev.id),
       db.prepare('INSERT INTO event_members (event_id, emp_no) SELECT ?, value FROM json_each(?)').bind(ev.id, JSON.stringify(empNos)),
@@ -321,7 +365,7 @@ export const eventRoutes = new Hono<AppEnv>()
       db.prepare(
         'SELECT m.emp_no FROM event_members m WHERE m.event_id = ? AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.emp_no = m.emp_no) ORDER BY m.emp_no',
       ).bind(ev.id),
-      db.prepare(`SELECT COUNT(*) AS n FROM employees e WHERE ${list.sql}`).bind(...list.binds),
+      listActiveStmt(db, ev.id),
     ]);
     const unknown = res.at(-2)!.results as Array<{ emp_no: string }>;
     const out: MembersResult = {
@@ -331,6 +375,49 @@ export const eventRoutes = new Hono<AppEnv>()
     };
     await audit(c, 'event_members', `${eventLabel(ev)}：${empNos.length} 人`);
     return c.json(out);
+  })
+
+  .get('/events/:id/members/lookup', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const f = await findAddable(c, r.event, c.req.query('empNo'));
+    if (!f.ok) return f.response;
+    return c.json(f.employee);
+  })
+
+  .post('/events/:id/members/add', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const ev = r.event;
+    const f = await findAddable(c, ev, (await readJson(c))?.empNo);
+    if (!f.ok) return f.response;
+    const db = c.env.DB;
+    const res = await batchAtVersion(db, ev, [
+      db.prepare('INSERT INTO event_adhoc_members (event_id, emp_no) VALUES (?, ?) ON CONFLICT DO NOTHING').bind(ev.id, f.employee.empNo),
+      ...recalcStatements(db, ev.id, ev.scope),
+    ]);
+    if (!res) return stale(c);
+    await audit(c, 'event_member_add', `${eventLabel(ev)}：${employeeLabel(f.employee)}`);
+    return c.json(f.employee, 201);
+  })
+
+  .delete('/events/:id/members/:empNo', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const ev = r.event;
+    const empNo = c.req.param('empNo');
+    const db = c.env.DB;
+    const res = await batchAtVersion(db, ev, [
+      db.prepare('DELETE FROM event_adhoc_members WHERE event_id = ? AND emp_no = ?').bind(ev.id, empNo),
+      db.prepare('SELECT name FROM employees WHERE emp_no = ?').bind(empNo),
+      ...recalcStatements(db, ev.id, ev.scope),
+    ]);
+    if (!res) return stale(c);
+    const [del, emp] = res;
+    if (!del.meta.changes) return apiError(c, 404, 'not_found', '這位人員不是臨時加入的');
+    const name = (emp.results[0] as { name: string } | undefined)?.name ?? '';
+    await audit(c, 'event_member_remove', `${eventLabel(ev)}：${employeeLabel({ empNo, name })}`);
+    return c.json({ ok: true });
   })
 
   .post('/events/:id/rehearsal', requireAuth, requireUser(), async c => {
@@ -417,7 +504,7 @@ export const eventRoutes = new Hono<AppEnv>()
     const db = c.env.DB;
     const id = r.event.id;
     await db.batch(
-      ['scans', 'staff_accounts', 'event_members', 'stations'].map(t => db.prepare(`DELETE FROM ${t} WHERE event_id = ?`).bind(id))
+      ['scans', 'staff_accounts', 'event_members', 'event_adhoc_members', 'stations'].map(t => db.prepare(`DELETE FROM ${t} WHERE event_id = ?`).bind(id))
         .concat(db.prepare('DELETE FROM events WHERE id = ?').bind(id)),
     );
     await audit(c, 'event_delete', eventLabel(r.event));
@@ -436,8 +523,7 @@ export const eventRoutes = new Hono<AppEnv>()
     }
     const r = await loadEventFor(c, eventId);
     if (!r.ok) return r.response;
-    const list = scopeSql({ type: 'list' }, r.event.id);
-    const [g, m] = await db.batch([groups, db.prepare(`SELECT COUNT(*) AS n FROM employees e WHERE ${list.sql}`).bind(...list.binds)]);
+    const [g, m] = await db.batch([groups, listActiveStmt(db, r.event.id)]);
     const out: ScopeOptions = { groups: g.results as unknown as ScopeGroup[], listActive: (m.results[0] as { n: number }).n };
     return c.json(out);
   });

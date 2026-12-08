@@ -10,6 +10,7 @@ function snap(o: Partial<Omit<ScanSnapshot, 'event'>> & { event?: Partial<ScanSn
     station: { id: 'ck', kind: 'checkin', requireCheckin: false },
     employee: { ...EMP, active: 1 },
     isMember: false,
+    isAdhoc: false,
     activeScans: [],
     ...o,
     event: { startAt: NOW - HOUR, endAt: NOW + HOUR, rehearsal: false, scope: { type: 'all' }, ...o.event },
@@ -99,6 +100,20 @@ describe('decideScan', () => {
 
   it('list 範圍內的名單成員可通過', () => {
     expect(decideScan(snap({ event: { scope: { type: 'list' } }, isMember: true }), NOW).kind).toBe('insert');
+  });
+
+  it.each([
+    ['plants', { type: 'plants', plants: ['高雄廠'] }],
+    ['depts', { type: 'depts', depts: [['高雄廠', '資訊室']] }],
+    ['list', { type: 'list' }],
+  ] as const)('不符合範圍規則但臨時加入的人可通過：%s', (_, scope) => {
+    const s = snap({ event: { scope: scope as ScanSnapshot['event']['scope'] }, isAdhoc: true });
+    expect(decideScan(s, NOW).kind).toBe('insert');
+  });
+
+  it('臨時加入的人停用後仍不能通過', () => {
+    const s = snap({ employee: { ...EMP, active: 0 }, event: { scope: { type: 'plants', plants: ['高雄廠'] } }, isAdhoc: true });
+    expect(decideScan(s, NOW)).toMatchObject({ kind: 'reject', reason: 'inactive' });
   });
 
   it('不在範圍比重複優先', () => {

@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { CheckinContext, CheckinPerson } from '../../../shared/checkin';
+import type { CheckinContext } from '../../../shared/checkin';
 import { api, ApiError } from '../../api';
 import type { CheckinSession } from './session';
 
 const ctxKey = (cacheKey: string) => `ck.off.${cacheKey}.ctx`;
-const peopleKey = (cacheKey: string) => `ck.off.${cacheKey}.people`;
 function stored<T>(key: string): T | null {
   try {
     const v = localStorage.getItem(key);
@@ -60,15 +59,3 @@ export function updateCachedCount(cacheKey: string, stationId: string, passedCou
 export const loadCheckinContext = ({ apiBase, cacheKey }: CheckinSession) =>
   api.get<CheckinContext>(`${apiBase}/context`)
     .then(c => { store(ctxKey(cacheKey), c); return c; }, offlineFallback<CheckinContext>(ctxKey(cacheKey)));
-
-const peopleCache = new Map<string, Promise<CheckinPerson[]>>();
-
-export function loadPeople({ apiBase, cacheKey }: CheckinSession): Promise<CheckinPerson[]> {
-  const cached = peopleCache.get(cacheKey);
-  if (cached) return cached;
-  const p = api.get<CheckinPerson[]>(`${apiBase}/people`)
-    .then(list => { store(peopleKey(cacheKey), list); return list; }, offlineFallback<CheckinPerson[]>(peopleKey(cacheKey)));
-  peopleCache.set(cacheKey, p);
-  p.catch(() => { if (peopleCache.get(cacheKey) === p) peopleCache.delete(cacheKey); });
-  return p;
-}

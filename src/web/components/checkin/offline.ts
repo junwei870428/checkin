@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PassedSnapshot, ScanRequest, ScanResponse } from '../../../shared/checkin';
+import type { CheckinPerson, PassedSnapshot, ScanRequest, ScanResponse } from '../../../shared/checkin';
 import { api, ApiError } from '../../api';
-import { loadPeople } from './data';
 import type { OfflineData } from './offlineDecide';
 import { uploadQueue, type FailedItem, type OfflineStore, type QueueItem, type ReplayOutcome } from './offlineQueue';
 import { offlineKey, readStored, writeStored } from './offlineStorage';
@@ -54,6 +53,8 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
   const cursor = useRef(stored?.cursor ?? 0);
   const passedItems = useRef<Array<[string, string]>>(stored?.items ?? []);
   const data = useRef<OfflineData>({ people: new Map(), passed: toPassed(passedItems.current), rehearsal: stored?.rehearsal ?? false });
+  const [people, setPeopleState] = useState<CheckinPerson[] | null>(null);
+  const roster = useRef('');
 
   const setStore = useCallback((next: OfflineStore) => {
     const prev = storeRef.current;
@@ -67,6 +68,18 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
     onlineRef.current = v;
     setOnline(v);
   }, []);
+
+  const setPeople = useCallback((list: CheckinPerson[]) => {
+    data.current.people = new Map(list.map(p => [p.empNo, p]));
+    setPeopleState(list);
+  }, []);
+
+  const loadPeople = useCallback(async (version: string) => {
+    const list = await api.get<CheckinPerson[]>(`${apiBase}/people`);
+    writeStored(offlineKey(cacheKey, 'people'), list);
+    setPeople(list);
+    roster.current = version;
+  }, [apiBase, cacheKey, setPeople]);
 
   const savePassed = useCallback(() => {
     writeStored(offlineKey(cacheKey, 'passed'), { cursor: cursor.current, rehearsal: data.current.rehearsal, items: passedItems.current });
@@ -99,7 +112,8 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
     cursor.current = s.cursor;
     lastPoll.current = Date.now();
     savePassed();
-  }, [apiBase, savePassed]);
+    if (s.roster !== roster.current) await loadPeople(s.roster).catch(() => {});
+  }, [apiBase, savePassed, loadPeople]);
 
   const flush = useCallback(async () => {
     if (flushing.current || !storeRef.current.queue.length) return;
@@ -129,9 +143,10 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
   }, [apiBase, refresh, removePassed, setOn, setStore]);
 
   useEffect(() => {
-    loadPeople(session).then(list => { data.current.people = new Map(list.map(p => [p.empNo, p])); }).catch(() => {});
+    const cached = readStored<CheckinPerson[]>(offlineKey(cacheKey, 'people'));
+    if (cached) setPeople(cached);
     refresh(true).catch(e => { if (isNetworkError(e)) setOn(false); });
-  }, [session, refresh, setOn]);
+  }, [cacheKey, refresh, setOn, setPeople]);
 
   useEffect(() => {
     const tick = () => {
@@ -169,6 +184,7 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
     queue: store.queue,
     failed: store.failed,
     event,
+    people,
     data: data.current,
     now: () => Date.now() + offsetRef.current,
     markOffline: () => setOn(false),

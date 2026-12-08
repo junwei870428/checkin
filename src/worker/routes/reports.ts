@@ -12,7 +12,7 @@ import type {
 import { loadEventFor } from '../access';
 import { requireAuth, requireUser } from '../auth';
 import { apiError, type AppEnv } from '../env';
-import { scopeSql } from '../scope';
+import { adhocOnlySql, scopeSql } from '../scope';
 
 const FORMAL = 's.rehearsal = 0 AND s.voided_at IS NULL';
 
@@ -98,10 +98,11 @@ export const reportRoutes = new Hono<AppEnv>()
     const ev = r.event;
     const db = c.env.DB;
     const sc = scopeSql(ev.scope, ev.id);
+    const ad = adhocOnlySql(ev.scope, ev.id);
     const [st, people] = await db.batch([
       db.prepare(STATIONS_SQL).bind(ev.id),
       db.prepare(
-        `SELECT e.emp_no AS empNo, e.name, e.dept, e.plant, p.passes
+        `SELECT e.emp_no AS empNo, e.name, e.dept, e.plant, ${ad.sql} AS adhoc, p.passes
            FROM employees e
            LEFT JOIN (
              SELECT s.emp_no, json_group_object(s.station_id, json_object(
@@ -111,13 +112,13 @@ export const reportRoutes = new Hono<AppEnv>()
            ) p ON p.emp_no = e.emp_no
           WHERE ${sc.sql}
           ORDER BY e.plant, e.dept, e.emp_no`,
-      ).bind(ev.id, ...sc.binds),
+      ).bind(...ad.binds, ev.id, ...sc.binds),
     ]);
     logRowsRead('roster', [st, people]);
     const body: EventRoster = {
       stations: st.results as unknown as ReportStation[],
-      people: (people.results as Array<Omit<RosterPerson, 'passes'> & { passes: string | null }>)
-        .map(p => ({ ...p, passes: p.passes ? JSON.parse(p.passes) : {} })),
+      people: (people.results as Array<Omit<RosterPerson, 'adhoc' | 'passes'> & { adhoc: number; passes: string | null }>)
+        .map(p => ({ ...p, adhoc: p.adhoc === 1, passes: p.passes ? JSON.parse(p.passes) : {} })),
     };
     return c.json(body);
   });

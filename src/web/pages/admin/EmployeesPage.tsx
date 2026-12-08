@@ -1,4 +1,5 @@
 import DescriptionIcon from '@mui/icons-material/Description';
+import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import SearchIcon from '@mui/icons-material/Search';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import {
@@ -26,14 +27,21 @@ import {
 } from '@mui/material';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  EMP_FIELD_LABEL,
+  EMP_FIELDS,
+  EMP_MAX_LEN,
   EMPLOYEE_PAGE_SIZE,
+  type Employee,
+  type EmployeeData,
   type EmployeeList,
   type ImportBody,
   type ImportLog,
   type ImportPreview,
   type ImportResult,
+  type PatchEmployeeBody,
 } from '../../../shared/employees';
 import { api, ApiError } from '../../api';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useNotify } from '../../components/notify';
 import { parseSheet } from '../../excel';
 import { fmtDT } from '../../format';
@@ -48,6 +56,63 @@ interface PendingImport {
 
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : '系統發生錯誤，請稍後再試');
 
+const empUrl = (empNo: string) => `/employees/${encodeURIComponent(empNo)}`;
+
+function EmployeeDialog({ target, onClose, onSaved }: {
+  target: Employee | 'new';
+  onClose: () => void;
+  onSaved: (e: Employee, created: boolean) => void;
+}) {
+  const editing = target !== 'new';
+  const [f, setF] = useState<EmployeeData>(
+    editing ? { empNo: target.empNo, name: target.name, dept: target.dept, plant: target.plant } : { empNo: '', name: '', dept: '', plant: '' },
+  );
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const unchanged = editing && EMP_FIELDS.every(k => f[k].trim() === target[k]);
+  const submit = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const body: PatchEmployeeBody = { name: f.name, dept: f.dept, plant: f.plant };
+      const e = editing ? await api.patch<Employee>(empUrl(target.empNo), body) : await api.post<Employee>('/employees', f);
+      onClose();
+      onSaved(e, !editing);
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>{editing ? '編輯員工資料' : '新增員工'}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          {EMP_FIELDS.map(k => (
+            <TextField
+              key={k}
+              label={EMP_FIELD_LABEL[k]}
+              value={f[k]}
+              disabled={editing && k === 'empNo'}
+              onChange={e => setF({ ...f, [k]: e.target.value })}
+              helperText={k === 'empNo' ? (editing ? '工號不能修改' : '要和識別證 QR code 的內容完全相同，建立後不能修改') : undefined}
+              slotProps={{ htmlInput: { maxLength: EMP_MAX_LEN[k] } }}
+            />
+          ))}
+          {error && <Alert severity="error">{error}</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>取消</Button>
+        <Button variant="contained" disabled={EMP_FIELDS.some(k => !f[k].trim()) || unchanged || busy} onClick={() => void submit()}>
+          {editing ? '儲存' : '新增'}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 export default function EmployeesPage() {
   const notify = useNotify();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -57,6 +122,8 @@ export default function EmployeesPage() {
   const [logs, setLogs] = useState<ImportLog[]>([]);
   const [headerErr, setHeaderErr] = useState<{ error: string; headers: string[] } | null>(null);
   const [pending, setPending] = useState<PendingImport | null>(null);
+  const [dialog, setDialog] = useState<Employee | 'new' | null>(null);
+  const [disableTarget, setDisableTarget] = useState<Employee | null>(null);
   const [busy, setBusy] = useState(false);
   const latest = useRef(0);
 
@@ -131,6 +198,17 @@ export default function EmployeesPage() {
     }
   };
 
+  const setActive = async (e: Employee, active: boolean) => {
+    try {
+      const body: PatchEmployeeBody = { active };
+      await api.patch<Employee>(empUrl(e.empNo), body);
+      notify(active ? `已啟用 ${e.name}` : `已停用 ${e.name}`, 'success');
+      void loadList();
+    } catch (err) {
+      notify(errMsg(err), 'error');
+    }
+  };
+
   return (
     <>
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ mb: 2, alignItems: { md: 'center' } }}>
@@ -140,6 +218,7 @@ export default function EmployeesPage() {
             {list ? `在職 ${list.activeCount} 人，停用 ${list.inactiveCount} 人。` : ''}建議在活動前一天匯入最新名單。
           </Typography>
         </Box>
+        <Button variant="outlined" startIcon={<PersonAddIcon />} onClick={() => setDialog('new')}>新增員工</Button>
         <Button variant="outlined" startIcon={<DescriptionIcon />} onClick={downloadTemplate}>下載匯入範本</Button>
         <Button variant="contained" startIcon={<UploadFileIcon />} disabled={busy} onClick={() => fileRef.current?.click()}>匯入 Excel</Button>
         <input
@@ -176,6 +255,7 @@ export default function EmployeesPage() {
               <TableCell>部門</TableCell>
               <TableCell>廠別</TableCell>
               <TableCell>狀態</TableCell>
+              <TableCell align="right">操作</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -186,11 +266,17 @@ export default function EmployeesPage() {
                 <TableCell>{e.dept}</TableCell>
                 <TableCell>{e.plant}</TableCell>
                 <TableCell>{e.active ? <Chip size="small" color="success" variant="outlined" label="在職" /> : <Chip size="small" label="停用" />}</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                  <Button size="small" onClick={() => setDialog(e)}>編輯</Button>
+                  <Button size="small" color={e.active ? 'error' : 'primary'} onClick={() => (e.active ? setDisableTarget(e) : void setActive(e, true))}>
+                    {e.active ? '停用' : '啟用'}
+                  </Button>
+                </TableCell>
               </TableRow>
             ))}
             {list?.rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5}>沒有符合條件的員工</TableCell>
+                <TableCell colSpan={6}>沒有符合條件的員工</TableCell>
               </TableRow>
             )}
           </TableBody>
@@ -250,6 +336,28 @@ export default function EmployeesPage() {
           <Button variant="contained" onClick={() => setHeaderErr(null)}>關閉</Button>
         </DialogActions>
       </Dialog>
+
+      {dialog && (
+        <EmployeeDialog
+          key={dialog === 'new' ? 'new' : dialog.empNo}
+          target={dialog}
+          onClose={() => setDialog(null)}
+          onSaved={(e, created) => {
+            notify(created ? `已新增 ${e.name}` : `已更新 ${e.name} 的資料`, 'success');
+            void loadList();
+          }}
+        />
+      )}
+
+      <ConfirmDialog
+        open={!!disableTarget}
+        title="停用員工"
+        body={`停用後 ${disableTarget?.name ?? ''}（${disableTarget?.empNo ?? ''}）不能再報到，也不再計入各活動的應到與已通過人數。之後可以再啟用。`}
+        confirmText="停用"
+        danger
+        onClose={() => setDisableTarget(null)}
+        onConfirm={() => disableTarget && void setActive(disableTarget, false)}
+      />
 
       {pending && (
         <ImportPreviewDialog

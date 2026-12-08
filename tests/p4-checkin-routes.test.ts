@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CheckinContext, CheckinPerson, PassedSnapshot, ScanRequest, ScanResponse } from '../src/shared/checkin';
-import type { Scope } from '../src/shared/event';
+import type { EventDetail, Scope } from '../src/shared/event';
 import type { ApiErrorBody } from '../src/shared/types';
 import type { Bindings } from '../src/worker/env';
 import { call, makeEnv, seedEmployees, seedEvent, seedScan, seedStaff, seedUser } from './helpers/d1';
@@ -470,6 +470,62 @@ describe('GET /api/checkin/passed', () => {
     const opened = await call<{ startAt: number }>(env, 'POST', `/api/events/${ev.id}/open-now`, { cookie: owner.cookie });
     const after = await call<PassedSnapshot>(env, 'GET', '/api/checkin/passed', { cookie: staff.cookie });
     expect(after.json).toMatchObject({ rehearsal: false, event: { startAt: opened.json.startAt, endAt, rehearsal: false } });
+  });
+});
+
+describe('GET /api/checkin/passed 的 roster：報到畫面用它判斷要不要重新下載名單', () => {
+  async function rosterSetup() {
+    const s = await setup({ scope: { type: 'plants', plants: ['台中廠'] } });
+    const admin = await seedUser(s.env, { role: 'admin' });
+    const roster = async () => (await call<PassedSnapshot>(s.env, 'GET', '/api/checkin/passed', { cookie: s.staff.cookie })).json.roster;
+    const people = async () => (await call<CheckinPerson[]>(s.env, 'GET', '/api/checkin/people', { cookie: s.staff.cookie })).json.map(p => p.empNo);
+    const changed = async (act: () => Promise<{ status: number }>) => {
+      await s.env.DB.prepare('UPDATE employees SET updated_at = updated_at - 1000').run();
+      const before = await roster();
+      expect((await act()).status).toBeLessThan(300);
+      return (await roster()) !== before;
+    };
+    return { ...s, admin, people, changed };
+  }
+
+  it('掃描與撤銷不會改變', async () => {
+    const { checkin, scan, voidScan, changed } = await rosterSetup();
+    let id = '';
+    expect(await changed(async () => {
+      const res = await scan({ stationId: checkin, code: '001023' });
+      id = res.json.scan!.id;
+      return res;
+    })).toBe(false);
+    expect(await changed(() => voidScan(id))).toBe(false);
+  });
+
+  it('臨時加入、移除、修改參加範圍後改變，重新下載的名單跟著更新', async () => {
+    const { env, owner, ev, people, changed } = await rosterSetup();
+    const url = `/api/events/${ev.id}`;
+    expect(await people()).toEqual(['001023']);
+    expect(await changed(() => call(env, 'POST', `${url}/members/add`, { cookie: owner.cookie, body: { empNo: '002001' } }))).toBe(true);
+    expect(await people()).toEqual(['001023', '002001']);
+    expect(await changed(() => call(env, 'DELETE', `${url}/members/002001`, { cookie: owner.cookie }))).toBe(true);
+    expect(await people()).toEqual(['001023']);
+
+    const d = (await call<EventDetail>(env, 'GET', url, { cookie: owner.cookie })).json;
+    const body = { name: d.name, startAt: d.startAt, endAt: d.endAt, scope: { type: 'all' }, stations: d.stations, version: d.version };
+    expect(await changed(() => call(env, 'PUT', url, { cookie: owner.cookie, body }))).toBe(true);
+    expect(await people()).toEqual(['001023', '002001']);
+  });
+
+  it('系統管理員新增、修改、停用員工或匯入員工資料後改變', async () => {
+    const { env, admin, people, changed } = await rosterSetup();
+    const cookie = admin.cookie;
+    const added = { empNo: '009', name: '新同事', dept: '資訊室', plant: '台中廠' };
+    expect(await changed(() => call(env, 'POST', '/api/employees', { cookie, body: added }))).toBe(true);
+    expect(await people()).toEqual(['001023', '009']);
+    expect(await changed(() => call(env, 'PATCH', '/api/employees/002001', { cookie, body: { plant: '台中廠' } }))).toBe(true);
+    expect(await people()).toEqual(['002001', '001023', '009']);
+    expect(await changed(() => call(env, 'PATCH', '/api/employees/009', { cookie, body: { active: false } }))).toBe(true);
+    expect(await people()).toEqual(['002001', '001023']);
+    expect(await changed(() => call(env, 'POST', '/api/employees/import/commit', { cookie, body: { fileName: 'a.xlsx', rows: [{ r: 2, ...WANG }] } }))).toBe(true);
+    expect(await people()).toEqual(['001023']);
   });
 });
 

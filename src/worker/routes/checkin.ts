@@ -125,9 +125,10 @@ const scanRoutes = new Hono<AppEnv>()
     const a = c.get('scanner');
     const db = c.env.DB;
     const after = Math.max(0, Math.floor(Number(c.req.query('after') ?? 0)) || 0);
-    const [evRes, stRes] = await db.batch([
+    const [evRes, stRes, empRes] = await db.batch([
       eventStmt(db, a.eventId),
       db.prepare('SELECT id FROM stations WHERE event_id = ?').bind(a.eventId),
+      db.prepare('SELECT MAX(updated_at) AS at FROM employees'),
     ]);
     const ev = toEventRecord(first<EventRow>(evRes)!);
     const now = Date.now();
@@ -146,6 +147,7 @@ const scanRoutes = new Hono<AppEnv>()
       rehearsal: rehearsal === 1,
       event: { startAt: ev.startAt, endAt: ev.endAt, rehearsal: ev.rehearsal },
       serverNow: now,
+      roster: `${ev.version}.${first<{ at: number | null }>(empRes)!.at ?? 0}`,
       items: rows.map(x => [x.s, x.e]),
     };
     return c.json(body);
@@ -159,11 +161,12 @@ const scanRoutes = new Hono<AppEnv>()
     const at = p.value.scannedAt ?? now;
     const db = c.env.DB;
 
-    const [evRes, stRes, empRes, memRes, scansRes, mineRes] = await db.batch([
+    const [evRes, stRes, empRes, memRes, adhocRes, scansRes, mineRes] = await db.batch([
       eventStmt(db, a.eventId),
       db.prepare('SELECT kind, require_checkin, passed_count FROM stations WHERE id = ? AND event_id = ?').bind(stationId, a.eventId),
       db.prepare('SELECT emp_no, name, dept, plant, active FROM employees WHERE emp_no = ?').bind(code),
       db.prepare('SELECT 1 FROM event_members WHERE event_id = ? AND emp_no = ?').bind(a.eventId, code),
+      db.prepare('SELECT 1 FROM event_adhoc_members WHERE event_id = ? AND emp_no = ?').bind(a.eventId, code),
       db.prepare(
         `SELECT s.station_id, st.kind, s.rehearsal, s.scanned_at, s.by_account, s.by_holder
            FROM stations st JOIN scans s ON s.station_id = st.id
@@ -193,6 +196,7 @@ const scanRoutes = new Hono<AppEnv>()
       station: { id: stationId, kind: station.kind, requireCheckin: station.require_checkin === 1 },
       employee: emp ? { empNo: emp.emp_no, name: emp.name, dept: emp.dept, plant: emp.plant, active: emp.active } : null,
       isMember: memRes.results.length > 0,
+      isAdhoc: adhocRes.results.length > 0,
       activeScans: scans.map(x => ({
         stationId: x.station_id,
         stationKind: x.kind,

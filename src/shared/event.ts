@@ -38,6 +38,7 @@ export interface EventDetail {
   scope: Scope;
   version: number;
   memberCount: number;
+  adhocCount: number;
   stations: StationDetail[];
   deleteAt: number;
   rehearsalScans: number;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Scope } from '../src/shared/event';
-import { matchesScope, parseScope, scopeSql, serializeScope } from '../src/worker/scope';
+import { adhocOnlySql, matchesScope, parseScope, scopeSql, serializeScope } from '../src/worker/scope';
 import { makeEnv, seedEmployees, seedEvent, seedUser } from './helpers/d1';
 
 describe('parseScope / serializeScope', () => {
@@ -29,21 +29,33 @@ describe('parseScope / serializeScope', () => {
 describe('matchesScope', () => {
   const emp = { plant: '台中廠', dept: '資訊室', active: 1 };
 
-  it('停用的員工不在任何範圍內', () => {
-    expect(matchesScope({ type: 'all' }, { ...emp, active: 0 }, true)).toBe(false);
-    expect(matchesScope({ type: 'list' }, { ...emp, active: 0 }, true)).toBe(false);
+  it('停用的員工不在任何範圍內，臨時加入的也一樣', () => {
+    expect(matchesScope({ type: 'all' }, { ...emp, active: 0 }, true, false)).toBe(false);
+    expect(matchesScope({ type: 'list' }, { ...emp, active: 0 }, true, false)).toBe(false);
+    expect(matchesScope({ type: 'plants', plants: ['高雄廠'] }, { ...emp, active: 0 }, false, true)).toBe(false);
   });
 
   it('指定部門要廠別與部門都相符，不同廠的同名部門不算', () => {
-    expect(matchesScope({ type: 'depts', depts: [['台中廠', '資訊室']] }, emp, false)).toBe(true);
-    expect(matchesScope({ type: 'depts', depts: [['高雄廠', '資訊室']] }, emp, false)).toBe(false);
+    expect(matchesScope({ type: 'depts', depts: [['台中廠', '資訊室']] }, emp, false, false)).toBe(true);
+    expect(matchesScope({ type: 'depts', depts: [['高雄廠', '資訊室']] }, emp, false, false)).toBe(false);
   });
 
   it('指定廠別與名單', () => {
-    expect(matchesScope({ type: 'plants', plants: ['台中廠'] }, emp, false)).toBe(true);
-    expect(matchesScope({ type: 'plants', plants: ['高雄廠'] }, emp, false)).toBe(false);
-    expect(matchesScope({ type: 'list' }, emp, true)).toBe(true);
-    expect(matchesScope({ type: 'list' }, emp, false)).toBe(false);
+    expect(matchesScope({ type: 'plants', plants: ['台中廠'] }, emp, false, false)).toBe(true);
+    expect(matchesScope({ type: 'plants', plants: ['高雄廠'] }, emp, false, false)).toBe(false);
+    expect(matchesScope({ type: 'list' }, emp, true, false)).toBe(true);
+    expect(matchesScope({ type: 'list' }, emp, false, false)).toBe(false);
+  });
+
+  it('不符合規則的人臨時加入後算在範圍內', () => {
+    expect(matchesScope({ type: 'plants', plants: ['高雄廠'] }, emp, false, true)).toBe(true);
+    expect(matchesScope({ type: 'depts', depts: [['高雄廠', '資訊室']] }, emp, false, true)).toBe(true);
+    expect(matchesScope({ type: 'list' }, emp, false, true)).toBe(true);
+  });
+
+  it('匯入的名單只在名單範圍生效，換成指定廠別或部門後不算', () => {
+    expect(matchesScope({ type: 'plants', plants: ['高雄廠'] }, emp, true, false)).toBe(false);
+    expect(matchesScope({ type: 'depts', depts: [['高雄廠', '資訊室']] }, emp, true, false)).toBe(false);
   });
 });
 
@@ -54,28 +66,56 @@ describe('scopeSql', () => {
     { empNo: '003', plant: '高雄廠', dept: '資訊室' },
     { empNo: '004', plant: '台中廠', dept: '資訊室', active: false },
     { empNo: '005', plant: '台北廠', dept: '業務部' },
+    { empNo: '006', plant: '台北廠', dept: '業務部', active: false },
   ];
   const members = ['001', '004', '999'];
-  const cases: Array<[Scope, string[]]> = [
-    [{ type: 'all' }, ['001', '002', '003', '005']],
-    [{ type: 'plants', plants: ['台中廠'] }, ['001', '002']],
-    [{ type: 'plants', plants: [] }, []],
-    [{ type: 'depts', depts: [['高雄廠', '資訊室'], ['台中廠', '人資室']] }, ['002', '003']],
-    [{ type: 'list' }, ['001']],
+  const adhoc = ['002', '005', '006', '888'];
+  const cases: Array<[Scope, string[], string[], string[]]> = [
+    [{ type: 'all' }, ['001', '002', '003', '005'], ['001', '002', '003', '005'], []],
+    [{ type: 'plants', plants: ['台中廠'] }, ['001', '002'], ['001', '002', '005'], ['005']],
+    [{ type: 'plants', plants: [] }, [], ['002', '005'], ['002', '005']],
+    [{ type: 'depts', depts: [['高雄廠', '資訊室'], ['台中廠', '人資室']] }, ['002', '003'], ['002', '003', '005'], ['005']],
+    [{ type: 'list' }, ['001'], ['001', '002', '005'], ['002', '005']],
   ];
 
-  it.each(cases)('篩出範圍內的在職員工，且與 matchesScope 一致：%j', async (scope, expected) => {
+  async function inScope(scope: Scope, seed: { members?: string[]; adhoc?: string[] }) {
     const env = makeEnv();
     await seedEmployees(env, employees);
     const owner = await seedUser(env);
-    const ev = await seedEvent(env, { ownerId: owner.id, scope, members });
+    const ev = await seedEvent(env, { ownerId: owner.id, scope, ...seed });
     const s = scopeSql(scope, ev.id);
+    const a = adhocOnlySql(scope, ev.id);
     const rows = await env.DB.prepare(`SELECT emp_no FROM employees e WHERE ${s.sql} ORDER BY emp_no`).bind(...s.binds).raw();
-    expect(rows.flat()).toEqual(expected);
+    const marked = await env.DB.prepare(`SELECT emp_no FROM employees e WHERE ${s.sql} AND ${a.sql} ORDER BY emp_no`).bind(...s.binds, ...a.binds).raw();
+    return { rows: rows.flat(), marked: marked.flat() };
+  }
 
-    const pure = employees
-      .filter(e => matchesScope(scope, { ...e, active: e.active === false ? 0 : 1 }, members.includes(e.empNo)))
+  const pure = (scope: Scope, seed: { members?: string[]; adhoc?: string[] }) =>
+    employees
+      .filter(e => matchesScope(scope, { ...e, active: e.active === false ? 0 : 1 }, !!seed.members?.includes(e.empNo), !!seed.adhoc?.includes(e.empNo)))
       .map(e => e.empNo);
-    expect(pure).toEqual(expected);
+
+  it.each(cases)('篩出範圍內的在職員工，且與 matchesScope 一致：%j', async (scope, expected) => {
+    expect((await inScope(scope, { members })).rows).toEqual(expected);
+    expect(pure(scope, { members })).toEqual(expected);
+  });
+
+  it.each(cases)('臨時加入的在職員工也算在範圍內，且與 matchesScope 一致：%j', async (scope, _, expected, onlyAdhoc) => {
+    const got = await inScope(scope, { members, adhoc });
+    expect(got.rows).toEqual(expected);
+    expect(got.marked).toEqual(onlyAdhoc);
+    expect(pure(scope, { members, adhoc })).toEqual(expected);
+  });
+
+  it('臨時加入的人只算在自己的活動', async () => {
+    const env = makeEnv();
+    await seedEmployees(env, employees);
+    const owner = await seedUser(env);
+    const scope: Scope = { type: 'plants', plants: ['台中廠'] };
+    await seedEvent(env, { ownerId: owner.id, scope, adhoc: ['005'] });
+    const other = await seedEvent(env, { ownerId: owner.id, scope });
+    const s = scopeSql(scope, other.id);
+    const rows = await env.DB.prepare(`SELECT emp_no FROM employees e WHERE ${s.sql} ORDER BY emp_no`).bind(...s.binds).raw();
+    expect(rows.flat()).toEqual(['001', '002']);
   });
 });

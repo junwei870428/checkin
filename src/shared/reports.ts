@@ -43,6 +43,7 @@ export interface RosterPerson {
   name: string;
   dept: string;
   plant: string;
+  adhoc: boolean;
   passes: Record<string, RosterPass>;
 }
 

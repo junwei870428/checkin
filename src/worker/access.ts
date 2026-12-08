@@ -3,7 +3,7 @@ import type { EventDetail } from '../shared/event';
 import { apiError, type AppEnv } from './env';
 import { parseScope } from './scope';
 
-export type EventRecord = Omit<EventDetail, 'memberCount' | 'stations' | 'deleteAt' | 'rehearsalScans'>;
+export type EventRecord = Omit<EventDetail, 'memberCount' | 'adhocCount' | 'stations' | 'deleteAt' | 'rehearsalScans'>;
 
 export interface EventRow {
   id: string;
