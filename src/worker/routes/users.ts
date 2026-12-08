@@ -51,12 +51,17 @@ export const userRoutes = new Hono<AppEnv>()
     return c.json(res, 201);
   })
   .post('/users/:id/reset-password', requireAuth, requireUser(['admin']), async c => {
+    const id = c.req.param('id');
     const password = genPassword();
     const salt = newSalt();
-    const row = await c.env.DB.prepare(
-      `UPDATE users SET pwd_salt = ?, pwd_hash = ?, session_ver = session_ver + 1, fails = 0, lock_until = 0 WHERE id = ?
-       RETURNING ${USER_COLUMNS}`,
-    ).bind(salt, await hashSecret(c.env.PEPPER, salt, password), c.req.param('id')).first<UserRow>();
+    const [updated] = await c.env.DB.batch<UserRow>([
+      c.env.DB.prepare(
+        `UPDATE users SET pwd_salt = ?, pwd_hash = ?, session_ver = session_ver + 1, fails = 0, lock_until = 0 WHERE id = ?
+         RETURNING ${USER_COLUMNS}`,
+      ).bind(salt, await hashSecret(c.env.PEPPER, salt, password), id),
+      c.env.DB.prepare('DELETE FROM user_passkeys WHERE user_id = ?').bind(id),
+    ]);
+    const row = updated.results[0];
     if (!row) return apiError(c, 404, 'not_found', '找不到這個帳號');
     await audit(c, 'user_reset_password', userLabel(row));
     const res: PasswordIssued = { user: toAccount(row), password };

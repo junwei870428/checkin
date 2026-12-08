@@ -204,8 +204,8 @@ export default function AccountsPage() {
         title="重設密碼"
         body={
           resetTarget?.id === myId
-            ? '重設後舊密碼立即失效，你需要用新密碼重新登入。'
-            : `重設後 ${resetTarget?.name ?? ''} 的舊密碼立即失效，已登入的裝置也會被登出。`
+            ? '重設後舊密碼立即失效，你的通行金鑰也會全部刪除，你需要用新密碼重新登入。'
+            : `重設後 ${resetTarget?.name ?? ''} 的舊密碼立即失效，通行金鑰會全部刪除，已登入的裝置也會被登出。`
         }
         confirmText="重設密碼"
         onClose={() => setResetTarget(null)}

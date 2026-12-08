@@ -220,4 +220,15 @@ describe('通行金鑰的權限', () => {
     expect((await login(env, mine)).json.error.code).toBe('passkey_not_found');
     expect((await logs()).filter(l => l.action === 'passkey_delete').map(l => [l.actor, l.target])).toEqual([['管理員（boss）', '其他裝置']]);
   });
+
+  it('管理員重設密碼時一併刪除對方的通行金鑰，不影響其他人', async () => {
+    const { env, admin, org } = await setup();
+    const orgKey = await makeAuthenticator();
+    const adminKey = await makeAuthenticator();
+    await register(env, org, orgKey);
+    await register(env, admin, adminKey);
+    expect((await call(env, 'POST', `/api/users/${org.id}/reset-password`, { cookie: admin.cookie })).status).toBe(200);
+    expect((await login(env, orgKey)).json.error.code).toBe('passkey_not_found');
+    expect((await login(env, adminKey)).status).toBe(200);
+  });
 });
