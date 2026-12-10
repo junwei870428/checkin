@@ -1,7 +1,9 @@
 import type { EventPhase, GiftMode } from './event';
 import type { StaffMe, StationInfo } from './types';
 
-export type ScanReason = 'ended' | 'not_started' | 'not_found' | 'inactive' | 'out_of_scope' | 'need_checkin' | 'not_winner' | 'sold_out';
+export type ScanReason =
+  | 'ended' | 'not_started' | 'not_found' | 'inactive' | 'out_of_scope' | 'need_checkin' | 'not_winner' | 'sold_out'
+  | 'no_such_prize' | 'prize_taken' | 'already_won';
 
 export const SCAN_REASON_TEXT: Record<ScanReason, string> = {
   ended: '活動已結束',
@@ -12,6 +14,9 @@ export const SCAN_REASON_TEXT: Record<ScanReason, string> = {
   need_checkin: '尚未完成入場報到',
   not_winner: '不在得獎名單',
   sold_out: '禮品已發完',
+  no_such_prize: '沒有這個獎項編號',
+  prize_taken: '這個獎項已經發出',
+  already_won: '此人已經得過獎',
 };
 
 export const GIFT_ONLINE_ONLY = '禮品關卡需要連線才能登記，請恢復連線後重新刷卡';
@@ -22,6 +27,12 @@ export interface PrizeRef {
 }
 
 export const prizeLabel = (p: PrizeRef) => `第 ${p.no} 項：${p.name}`;
+
+/** 結果畫面的大字：「二獎 氣炸鍋」拆成「二獎」「氣炸鍋」兩行，最後一行是編號，例如「(02)」 */
+export function prizeLines(p: PrizeRef): string[] {
+  const m = /^(\S*獎)\s+(.+)$/.exec(p.name.trim());
+  return [...(m ? [m[1], m[2]] : [p.name.trim()]), `(${String(p.no).padStart(2, '0')})`];
+}
 
 export type Device = 'mobile' | 'desktop';
 
@@ -39,6 +50,8 @@ export interface ScanRequest {
   device?: Device;
   clientId?: string;
   scannedAt?: number;
+  /** 現場抽的獎項關卡：扭蛋上的編號 */
+  prizeNo?: number;
 }
 
 export interface PassedSnapshot {
@@ -69,7 +82,7 @@ export type ScanResponse = { rehearsal: boolean; passedCount: number; prize: Pri
   | { status: 'ok'; reason: null; employee: CheckinPerson; scan: ScanRef; previous: null }
   | { status: 'dup'; reason: null; employee: CheckinPerson; scan: null; previous: PreviousScan }
   | { status: 'error'; reason: 'ended' | 'not_started' | 'not_found'; employee: null; scan: null; previous: null }
-  | { status: 'error'; reason: 'inactive' | 'out_of_scope' | 'need_checkin' | 'not_winner' | 'sold_out'; employee: CheckinPerson; scan: null; previous: null }
+  | { status: 'error'; reason: Exclude<ScanReason, 'ended' | 'not_started' | 'not_found'>; employee: CheckinPerson; scan: null; previous: null }
 );
 
 export interface VoidRequest {

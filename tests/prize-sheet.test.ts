@@ -29,6 +29,12 @@ describe('parsePrizeWorkbook', () => {
     expect(parsePrizeWorkbook(book([['編號', '獎項'], [1, 'A'.repeat(100)]]))).toMatchObject({ ok: true });
   });
 
+  it('現場抽的關卡下載時工號欄標成領獎工號，重新匯入時不會當成得獎人', () => {
+    const wb = prizeTemplate([{ no: 1, name: '禮券', winner: '002001' }], true);
+    expect(utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1 })[0]).toEqual(['編號', '獎項', '領獎工號（現場抽自動登記，匯入時不會用到）']);
+    expect(parsePrizeWorkbook(wb)).toEqual({ ok: true, prizes: [{ no: 1, name: '禮券', winner: null }] });
+  });
+
   it('下載的檔案可以原樣匯入', () => {
     const prizes = [{ no: 3, name: '禮券', winner: '002001' }, { no: 4, name: '耳機', winner: null }];
     expect(parsePrizeWorkbook(prizeTemplate(prizes))).toEqual({ ok: true, prizes });

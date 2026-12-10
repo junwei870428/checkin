@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { EMP_MAX_LEN, type EmployeeData } from '../../shared/employees';
 import { eventPhase, RETAIN_MS, type EventDetail, type GiftMode, type Scope, type StationKind } from '../../shared/event';
+import { giftModeColumns, giftModeSql } from '../scan';
 import {
   CODE_RE, END_IN_PAST, GIFT_QUANTITY_MAX, MAX_MEMBERS, MAX_STATIONS, NAME_MAX, STATION_NAME_MAX,
   type CreateEventBody, type EventListItem, type MembersResult, type PromoteResult, type ScopeGroup, type ScopeOptions, type StationInput, type UpdateEventBody,
@@ -132,7 +133,7 @@ function parseUpdate(b: any): UpdateEventBody | string {
     if (!sname) return `請輸入關卡名稱（${STATION_NAME_MAX} 字以內）`;
     if (s.id !== undefined && typeof s.id !== 'string') return '關卡格式錯誤';
     const { giftMode, giftQuantity: q } = s;
-    if (giftMode !== undefined && giftMode !== 'souvenir' && giftMode !== 'prize') return '禮品類型格式錯誤';
+    if (giftMode !== undefined && giftMode !== 'souvenir' && giftMode !== 'prize' && giftMode !== 'draw') return '禮品類型格式錯誤';
     if (q !== undefined && q !== null && (!Number.isSafeInteger(q) || q < 1 || q > GIFT_QUANTITY_MAX)) {
       return `「${sname}」的數量要填 1 到 ${GIFT_QUANTITY_MAX} 的整數，不限數量請留空`;
     }
@@ -293,7 +294,7 @@ export const eventRoutes = new Hono<AppEnv>()
     const ad = adhocOnlySql(ev.scope, ev.id);
     const [st, mc, ac, rs] = await c.env.DB.batch([
       c.env.DB.prepare(
-        `SELECT s.id, s.name, s.kind, s.require_checkin, s.gift_mode, s.gift_quantity, s.sort_order, s.passed_count,
+        `SELECT s.id, s.name, s.kind, s.require_checkin, ${giftModeSql('s')} AS gift_mode, s.gift_quantity, s.sort_order, s.passed_count,
                 (SELECT COUNT(*) FROM prizes p WHERE p.station_id = s.id) AS prize_count
            FROM stations s WHERE s.event_id = ? ORDER BY s.sort_order, s.rowid`,
       ).bind(ev.id),
@@ -337,7 +338,7 @@ export const eventRoutes = new Hono<AppEnv>()
     }
     const db = c.env.DB;
     const { results: current } = await db.prepare(
-      `SELECT s.id, s.name, s.kind, s.gift_mode, s.gift_quantity, EXISTS (SELECT 1 FROM scans x WHERE x.event_id = s.event_id AND x.station_id = s.id) AS used
+      `SELECT s.id, s.name, s.kind, ${giftModeSql('s')} AS gift_mode, s.gift_quantity, EXISTS (SELECT 1 FROM scans x WHERE x.event_id = s.event_id AND x.station_id = s.id) AS used
          FROM stations s WHERE s.event_id = ?`,
     ).bind(ev.id).all<CurrentStation>();
     const plan = planStations(current, u.stations);
@@ -361,14 +362,19 @@ export const eventRoutes = new Hono<AppEnv>()
         ]),
         // 改成紀念品時清掉原本的獎項清單，避免得獎人被看不到的獎項佔住（已有紀錄的關卡不能改類型，所以沒有已領的獎項）
         ...plan.updates.filter(s => s.giftMode === 'souvenir').map(s => db.prepare('DELETE FROM prizes WHERE station_id = ?').bind(s.id)),
-        ...plan.updates.map(s =>
-          db.prepare('UPDATE stations SET name = ?, require_checkin = ?, sort_order = ?, gift_mode = ?, gift_quantity = ? WHERE id = ?')
-            .bind(s.name, s.requireCheckin ? 1 : 0, s.sortOrder, s.giftMode, s.giftQuantity, s.id),
-        ),
-        ...plan.inserts.map(s =>
-          db.prepare("INSERT INTO stations (id, event_id, name, kind, require_checkin, sort_order, gift_mode, gift_quantity) VALUES (?, ?, ?, 'gift', ?, ?, ?, ?)")
-            .bind(newId(), ev.id, s.name, s.requireCheckin ? 1 : 0, s.sortOrder, s.giftMode, s.giftQuantity),
-        ),
+        // 改成現場抽時清掉事先指定的得獎人，得獎人改由刷卡時決定
+        ...plan.updates.filter(s => s.giftMode === 'draw').map(s => db.prepare('UPDATE prizes SET winner = NULL WHERE station_id = ?').bind(s.id)),
+        ...plan.updates.map(s => {
+          const m = giftModeColumns(s.giftMode);
+          return db.prepare('UPDATE stations SET name = ?, require_checkin = ?, sort_order = ?, gift_mode = ?, prize_draw = ?, gift_quantity = ? WHERE id = ?')
+            .bind(s.name, s.requireCheckin ? 1 : 0, s.sortOrder, m.gift_mode, m.prize_draw, s.giftQuantity, s.id);
+        }),
+        ...plan.inserts.map(s => {
+          const m = giftModeColumns(s.giftMode);
+          return db.prepare(
+            "INSERT INTO stations (id, event_id, name, kind, require_checkin, sort_order, gift_mode, prize_draw, gift_quantity) VALUES (?, ?, ?, 'gift', ?, ?, ?, ?, ?)",
+          ).bind(newId(), ev.id, s.name, s.requireCheckin ? 1 : 0, s.sortOrder, m.gift_mode, m.prize_draw, s.giftQuantity);
+        }),
         ...(next.scope_type !== prev.scope_type ? [db.prepare('DELETE FROM event_adhoc_members WHERE event_id = ?').bind(ev.id)] : []),
         ...(scopeChanged ? recalcStatements(db, ev.id, u.scope) : []),
       ]);
@@ -506,6 +512,11 @@ export const eventRoutes = new Hono<AppEnv>()
             SELECT 1 FROM scans f
              WHERE f.station_id = scans.station_id AND f.emp_no = scans.emp_no AND f.rehearsal = 0 AND f.voided_at IS NULL
           )
+          AND (scans.prize_no IS NULL OR NOT EXISTS (
+            SELECT 1 FROM scans f
+             WHERE f.rehearsal = 0 AND f.voided_at IS NULL AND f.prize_no IS NOT NULL
+               AND ((f.station_id = scans.station_id AND f.prize_no = scans.prize_no) OR (f.event_id = scans.event_id AND f.emp_no = scans.emp_no))
+          ))
           AND ${where}`,
     ).bind(ev.id, ev.id);
     const res = await db.batch([

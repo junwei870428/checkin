@@ -54,7 +54,8 @@ export function StationsEditor({ stations, onChange }: { stations: DraftStation[
               <TextField select size="small" label="禮品類型" value={s.giftMode} sx={{ minWidth: 130 }}
                 onChange={e => set(s.key, { giftMode: e.target.value as GiftMode })}>
                 <MenuItem value="souvenir">紀念品</MenuItem>
-                <MenuItem value="prize">獎項</MenuItem>
+                <MenuItem value="prize">獎項（指定得獎人）</MenuItem>
+                <MenuItem value="draw">獎項（現場抽）</MenuItem>
               </TextField>
             )}
             {s.kind === 'gift' && s.giftMode === 'souvenir' && (
@@ -64,6 +65,9 @@ export function StationsEditor({ stations, onChange }: { stations: DraftStation[
             )}
             {s.kind === 'gift' && s.giftMode === 'prize' && (
               <Typography variant="body2" color="text.secondary">得獎名單在「獎項」分頁設定</Typography>
+            )}
+            {s.kind === 'gift' && s.giftMode === 'draw' && (
+              <Typography variant="body2" color="text.secondary">獎項清單在「獎項」分頁設定，刷卡時輸入扭蛋編號</Typography>
             )}
             {s.kind === 'gift'
               ? <FormControlLabel control={<Switch checked={s.requireCheckin} onChange={e => set(s.key, { requireCheckin: e.target.checked })} />} label="需先完成入場報到" />

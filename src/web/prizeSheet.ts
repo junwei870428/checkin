@@ -36,9 +36,10 @@ export async function parsePrizeFile(file: File): Promise<PrizeSheet> {
   return parsePrizeWorkbook(read(await file.arrayBuffer(), { type: 'array' }));
 }
 
-export function prizeTemplate(prizes: PrizeInput[]): WorkBook {
+/** draw：現場抽的關卡，工號欄是實際領取的人，標題寫清楚匯入時不會用到 */
+export function prizeTemplate(prizes: PrizeInput[], draw = false): WorkBook {
   const rows = prizes.length ? prizes : [1, 2, 3].map(n => ({ no: n, name: `獎項名稱 ${n}`, winner: null }));
-  const ws = utils.aoa_to_sheet([['編號', '獎項', '工號'], ...rows.map(p => [p.no, p.name, p.winner ?? ''])]);
+  const ws = utils.aoa_to_sheet([['編號', '獎項', draw ? '領獎工號（現場抽自動登記，匯入時不會用到）' : '工號'], ...rows.map(p => [p.no, p.name, p.winner ?? ''])]);
   ws['!cols'] = [{ wch: 8 }, { wch: 30 }, { wch: 14 }];
   const wb = utils.book_new();
   utils.book_append_sheet(wb, ws, '獎項');

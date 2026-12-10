@@ -4,7 +4,7 @@ import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import { Alert, Button, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { eventPhase, STAFF_GRACE_MS, type EventDetail } from '../../../shared/event';
+import { eventPhase, isPrizeMode, STAFF_GRACE_MS, type EventDetail } from '../../../shared/event';
 import { api, ApiError } from '../../api';
 import { useAuth } from '../../auth';
 import { pendingCount } from '../../components/checkin/offlineStorage';
@@ -77,7 +77,7 @@ export default function EventDetailPage() {
   );
   if (!event) return error ? <>{back}<Alert severity="error">{error}</Alert></> : <Loading />;
 
-  const hasPrizes = event.stations.some(s => s.kind === 'gift' && s.giftMode === 'prize');
+  const hasPrizes = event.stations.some(s => s.kind === 'gift' && isPrizeMode(s.giftMode));
   const tabs = TABS.filter(t => t.value !== 'prizes' || hasPrizes);
   const tab = tabs.find(t => t.value === params.get('tab')) ?? tabs[0];
   const now = Date.now();

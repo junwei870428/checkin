@@ -8,6 +8,7 @@ import {
   TextField, Tooltip, Typography,
 } from '@mui/material';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isPrizeMode } from '../../../../shared/event';
 import { MAX_PRIZES, PRIZE_NAME_MAX, PRIZE_NO_MAX, type PrizeInput, type PrizeRow, type PutPrizesBody } from '../../../../shared/events-admin';
 import { api, ApiError } from '../../../api';
 import { Loading } from '../../../components/Loading';
@@ -32,11 +33,11 @@ const fromInput = (p: PrizeInput, saved: PrizeRow[]): DraftPrize => {
   const s = saved.find(x => x.no === p.no) ?? null;
   return { key: `p-${++seq}`, no: String(p.no), name: p.name, winner: p.winner ?? '', saved: s };
 };
-const toInput = (d: DraftPrize): PrizeInput => ({ no: Number(d.no), name: d.name.trim(), winner: d.winner.trim() || null });
+const rawInput = (d: DraftPrize): PrizeInput => ({ no: Number(d.no), name: d.name.trim(), winner: d.winner.trim() || null });
 
 export default function PrizesTab({ event }: EventTabProps) {
   const notify = useNotify();
-  const stations = event.stations.filter(s => s.kind === 'gift' && s.giftMode === 'prize');
+  const stations = event.stations.filter(s => s.kind === 'gift' && isPrizeMode(s.giftMode));
   const [stationId, setStationId] = useState(stations[0]?.id ?? '');
   const [saved, setSaved] = useState<PrizeRow[] | null>(null);
   const [draft, setDraft] = useState<DraftPrize[]>([]);
@@ -59,6 +60,10 @@ export default function PrizesTab({ event }: EventTabProps) {
   }
   if (!saved) return error ? <Alert severity="error">{error}</Alert> : <Loading />;
 
+  // 現場抽的關卡沒有事先指定的得獎人，畫面上的得獎人是領取紀錄上的人，不會送出
+  const draw = stations.find(s => s.id === stationId)?.giftMode === 'draw';
+  const toInput = (d: DraftPrize): PrizeInput => (draw ? { ...rawInput(d), winner: null } : rawInput(d));
+
   const set = (key: string, patch: Partial<DraftPrize>) => setDraft(d => d.map(x => (x.key === key ? { ...x, ...patch } : x)));
   const nextNo = () => draft.reduce((m, x) => Math.max(m, Number(x.no) || 0), 0) + 1;
   const counts = (pick: (d: DraftPrize) => string) => draft.reduce((m, d) => m.set(pick(d), (m.get(pick(d)) ?? 0) + 1), new Map<string, number>());
@@ -68,7 +73,7 @@ export default function PrizesTab({ event }: EventTabProps) {
   const badWinner = (d: DraftPrize) => !!d.winner.trim() && winnerCount.get(d.winner.trim())! > 1;
   const tooMany = draft.length > MAX_PRIZES;
   const valid = !tooMany && draft.every(d => !badNo(d) && d.name.trim() && !badWinner(d));
-  const dirty = JSON.stringify(draft.map(toInput)) !== JSON.stringify(saved.map(p => ({ no: p.no, name: p.name, winner: p.winner })));
+  const dirty = JSON.stringify(draft.map(toInput)) !== JSON.stringify(saved.map(p => ({ no: p.no, name: p.name, winner: draw ? null : p.winner })));
   const claimed = saved.filter(p => p.claimedAt !== null).length;
   const assigned = saved.filter(p => p.winner).length;
 
@@ -94,7 +99,7 @@ export default function PrizesTab({ event }: EventTabProps) {
       return;
     }
     setError('');
-    setDraft(r.prizes.map(p => fromInput(p, saved)));
+    setDraft(r.prizes.map(p => fromInput(draw ? { ...p, winner: saved.find(x => x.no === p.no)?.winner ?? null } : p, saved)));
     notify(`已讀入 ${r.prizes.length} 項，確認無誤後請按「儲存」`, 'info');
   };
 
@@ -109,13 +114,17 @@ export default function PrizesTab({ event }: EventTabProps) {
             </TextField>
           )}
           <Typography sx={{ fontWeight: 700 }}>
-            共 {saved.length} 項，已填得獎人 {assigned} 項，已領 {claimed} 項
+            {draw ? `共 ${saved.length} 項，已領 ${claimed} 項` : `共 ${saved.length} 項，已填得獎人 ${assigned} 項，已領 ${claimed} 項`}
           </Typography>
         </Stack>
         <Typography variant="body2" color="text.secondary">
-          {'報到人員在這個關卡刷得獎人的識別證時，系統會自動找出他得到第幾項並記錄領取；不在得獎名單的人會顯示「不在得獎名單」。'
-            + '一人最多得一項。已領取的獎項不能刪除或更換得獎人，要更換請先到「名單與報表」撤銷領獎紀錄。'
-            + '可以從 Excel 匯入，欄位是「編號、獎項、工號」，工號可以先空白，抽出後再填。'}
+          {draw
+            ? '這是現場抽（扭蛋）的關卡：報到人員刷識別證後輸入扭蛋上的編號，系統記錄這個人領了第幾項。'
+              + '同一項只能發一次，一人最多得一項。已領取的獎項不能刪除，輸錯編號請在掃描畫面或「名單與報表」撤銷後重刷。'
+              + '可以從 Excel 匯入，欄位是「編號、獎項」。'
+            : '報到人員在這個關卡刷得獎人的識別證時，系統會自動找出他得到第幾項並記錄領取；不在得獎名單的人會顯示「不在得獎名單」。'
+              + '一人最多得一項。已領取的獎項不能刪除或更換得獎人，要更換請先到「名單與報表」撤銷領獎紀錄。'
+              + '可以從 Excel 匯入，欄位是「編號、獎項、工號」，工號可以先空白，抽出後再填。'}
         </Typography>
       </Paper>
 
@@ -125,7 +134,7 @@ export default function PrizesTab({ event }: EventTabProps) {
           新增一項
         </Button>
         <Button startIcon={<UploadFileIcon />} onClick={() => fileRef.current?.click()}>匯入 Excel</Button>
-        <Button startIcon={<DownloadIcon />} onClick={() => downloadWorkbook(`${event.name}_獎項.xlsx`, prizeTemplate(draft.map(toInput)))}>
+        <Button startIcon={<DownloadIcon />} onClick={() => downloadWorkbook(`${event.name}_獎項.xlsx`, prizeTemplate(draft.map(rawInput), draw))}>
           下載 Excel
         </Button>
         <input ref={fileRef} hidden type="file" accept=".xlsx,.xls,.csv"
@@ -138,7 +147,7 @@ export default function PrizesTab({ event }: EventTabProps) {
             <TableRow>
               <TableCell sx={{ width: 90 }}>編號</TableCell>
               <TableCell>獎項名稱</TableCell>
-              <TableCell sx={{ width: 150 }}>得獎工號</TableCell>
+              <TableCell sx={{ width: 150 }}>{draw ? '領獎工號' : '得獎工號'}</TableCell>
               <TableCell>得獎人</TableCell>
               <TableCell>領取</TableCell>
               <TableCell align="right" />
@@ -160,8 +169,10 @@ export default function PrizesTab({ event }: EventTabProps) {
                       slotProps={{ htmlInput: { maxLength: PRIZE_NAME_MAX, 'aria-label': '獎項名稱' } }} />
                   </TableCell>
                   <TableCell>
-                    <TextField size="small" value={d.winner} disabled={locked} error={badWinner(d)} placeholder="尚未抽出"
-                      onChange={e => set(d.key, { winner: e.target.value })} slotProps={{ htmlInput: { 'aria-label': '得獎工號' } }} />
+                    {draw
+                      ? <Typography variant="body2" color={d.winner ? 'text.primary' : 'text.secondary'}>{d.winner || '尚未領取'}</Typography>
+                      : <TextField size="small" value={d.winner} disabled={locked} error={badWinner(d)} placeholder="尚未抽出"
+                          onChange={e => set(d.key, { winner: e.target.value })} slotProps={{ htmlInput: { 'aria-label': '得獎工號' } }} />}
                   </TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>
                     {badWinner(d)

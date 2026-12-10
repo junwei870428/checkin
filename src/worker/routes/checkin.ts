@@ -6,7 +6,8 @@ import { requireAuth } from '../auth';
 import { recalcStatements } from '../counts';
 import { newId } from '../crypto';
 import { apiError, type AppEnv } from '../env';
-import { decideScan, isPrizeStation, quotaOf, type ScanDecision } from '../scan';
+import { decideScan, giftModeSql, isPrizeStation, quotaOf, type ScanDecision } from '../scan';
+import { PRIZE_NO_MAX } from '../../shared/events-admin';
 import { scopeSql } from '../scope';
 
 const MAX_CODE = 64;
@@ -16,6 +17,12 @@ const MAX_BEHIND_MS = 86_400_000;
 const BAD_TIME = '掃描時間不正確，請確認裝置的日期與時間';
 
 const first = <T>(r: D1Result) => r.results[0] as T | undefined;
+
+/** 查一筆掃描紀錄與它領到的獎項名稱 */
+const SCAN_PRIZE_COLUMNS = `s.scanned_at, s.rehearsal, s.by_account, s.by_holder, s.prize_no, p.name AS prize_name
+  FROM scans s LEFT JOIN prizes p ON p.station_id = s.station_id AND p.no = s.prize_no`;
+interface ScanPrizeRow { scanned_at: number; rehearsal: number; by_account: string; by_holder: string; prize_no: number | null; prize_name: string | null }
+const prizeOf = (r: ScanPrizeRow): PrizeRef | null => (r.prize_no === null ? null : { no: r.prize_no, name: r.prize_name ?? '' });
 
 const staffScanner: MiddlewareHandler<AppEnv> = async (c, next) => {
   const a = c.get('auth');
@@ -48,11 +55,12 @@ interface ScanInput {
   device: Device;
   clientId: string | null;
   scannedAt: number | null;
+  prizeNo: number | null;
 }
 
 function parseScan(b: unknown, userAgent: string | undefined, now: number): { ok: true; value: ScanInput } | { ok: false; message: string } {
   if (typeof b !== 'object' || b === null) return { ok: false, message: '掃描資料格式錯誤' };
-  const { stationId, code, manual = false, device, clientId, scannedAt } = b as Record<string, unknown>;
+  const { stationId, code, manual = false, device, clientId, scannedAt, prizeNo } = b as Record<string, unknown>;
   if (typeof stationId !== 'string' || !stationId) return { ok: false, message: '請選擇關卡' };
   const empNo = typeof code === 'string' ? code.trim() : '';
   if (!empNo) return { ok: false, message: '沒有讀到工號' };
@@ -63,10 +71,13 @@ function parseScan(b: unknown, userAgent: string | undefined, now: number): { ok
   if (scannedAt !== undefined && (typeof scannedAt !== 'number' || !Number.isFinite(scannedAt) || scannedAt > now + MAX_AHEAD_MS)) {
     return { ok: false, message: BAD_TIME };
   }
+  if (prizeNo !== undefined && (!Number.isSafeInteger(prizeNo) || (prizeNo as number) < 1 || (prizeNo as number) > PRIZE_NO_MAX)) {
+    return { ok: false, message: `獎項編號要是 1 到 ${PRIZE_NO_MAX} 的整數` };
+  }
   const fromUA: Device = /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent ?? '') ? 'mobile' : 'desktop';
   return {
     ok: true,
-    value: { stationId, code: empNo, manual, device: device ?? fromUA, clientId: clientId ?? null, scannedAt: scannedAt === undefined ? null : Math.min(scannedAt, now) },
+    value: { stationId, code: empNo, manual, device: device ?? fromUA, clientId: clientId ?? null, scannedAt: scannedAt === undefined ? null : Math.min(scannedAt, now), prizeNo: (prizeNo as number | undefined) ?? null },
   };
 }
 
@@ -74,7 +85,7 @@ function toResponse(d: Exclude<ScanDecision, { kind: 'insert' }>, passedCount: n
   const base = { rehearsal: d.rehearsal, passedCount, scan: null, prize: null };
   if (d.kind === 'dup') return { ...base, status: 'dup', reason: null, employee: d.employee, previous: d.previous, prize: d.prize };
   return 'employee' in d
-    ? { ...base, status: 'error', reason: d.reason, employee: d.employee, previous: null }
+    ? { ...base, status: 'error', reason: d.reason, employee: d.employee, previous: null, prize: d.prize ?? null }
     : { ...base, status: 'error', reason: d.reason, employee: null, previous: null };
 }
 
@@ -85,7 +96,7 @@ const scanRoutes = new Hono<AppEnv>()
     const [evRes, stRes] = await db.batch([
       eventStmt(db, a.eventId),
       db.prepare(
-        `SELECT s.id, s.name, s.kind, s.require_checkin, s.passed_count, s.gift_mode, s.gift_quantity,
+        `SELECT s.id, s.name, s.kind, s.require_checkin, s.passed_count, ${giftModeSql('s')} AS gift_mode, s.gift_quantity,
                 (SELECT COUNT(*) FROM prizes p WHERE p.station_id = s.id) AS prize_count
            FROM stations s WHERE s.event_id = ? ORDER BY s.sort_order, s.rowid`,
       ).bind(a.eventId),
@@ -167,36 +178,53 @@ const scanRoutes = new Hono<AppEnv>()
     const now = Date.now();
     const p = parseScan(await c.req.json().catch(() => null), c.req.header('user-agent'), now);
     if (!p.ok) return apiError(c, 400, 'bad_request', p.message);
-    const { stationId, code, manual, device, clientId } = p.value;
+    const { stationId, code, manual, device, clientId, prizeNo } = p.value;
     const at = p.value.scannedAt ?? now;
     const db = c.env.DB;
 
-    const [evRes, stRes, empRes, memRes, adhocRes, scansRes, mineRes, prizeRes] = await db.batch([
+    const [evRes, stRes, empRes, memRes, adhocRes, scansRes, mineRes, prizeRes, drawRes, claimedRes, presetRes] = await db.batch([
       eventStmt(db, a.eventId),
-      db.prepare('SELECT kind, require_checkin, passed_count, gift_mode, gift_quantity FROM stations WHERE id = ? AND event_id = ?').bind(stationId, a.eventId),
+      db.prepare(`SELECT s.kind, s.require_checkin, s.passed_count, ${giftModeSql('s')} AS gift_mode, s.gift_quantity FROM stations s WHERE s.id = ? AND s.event_id = ?`)
+        .bind(stationId, a.eventId),
       db.prepare('SELECT emp_no, name, dept, plant, active FROM employees WHERE emp_no = ?').bind(code),
       db.prepare('SELECT 1 FROM event_members WHERE event_id = ? AND emp_no = ?').bind(a.eventId, code),
       db.prepare('SELECT 1 FROM event_adhoc_members WHERE event_id = ? AND emp_no = ?').bind(a.eventId, code),
       db.prepare(
-        `SELECT s.station_id, st.kind, s.rehearsal, s.scanned_at, s.by_account, s.by_holder
+        `SELECT s.station_id, st.kind, s.rehearsal, s.scanned_at, s.by_account, s.by_holder, s.prize_no
            FROM stations st JOIN scans s ON s.station_id = st.id
           WHERE st.event_id = ? AND s.emp_no = ? AND s.voided_at IS NULL`,
       ).bind(a.eventId, code),
-      db.prepare('SELECT scanned_at, rehearsal, by_account, by_holder FROM scans WHERE id = ? AND event_id = ? AND station_id = ?')
-        .bind(clientId ?? '', a.eventId, stationId),
+      db.prepare(`SELECT ${SCAN_PRIZE_COLUMNS} WHERE s.id = ? AND s.event_id = ? AND s.station_id = ?`).bind(clientId ?? '', a.eventId, stationId),
       db.prepare('SELECT no, name FROM prizes WHERE station_id = ? AND winner = ?').bind(stationId, code),
+      // 以下給現場抽的關卡：輸入的編號與這個人已領到的獎項、這一項是否已發出、是否為其他關卡指定的得獎人
+      db.prepare(
+        `SELECT no, name FROM prizes WHERE station_id = ?
+            AND (no = ? OR no IN (SELECT prize_no FROM scans WHERE station_id = ? AND emp_no = ? AND voided_at IS NULL))`,
+      ).bind(stationId, prizeNo ?? 0, stationId, code),
+      db.prepare('SELECT rehearsal FROM scans WHERE station_id = ? AND prize_no = ? AND voided_at IS NULL').bind(stationId, prizeNo ?? 0),
+      db.prepare('SELECT 1 FROM prizes WHERE event_id = ? AND winner = ?').bind(a.eventId, code),
     ]);
     const station = first<{ kind: StationKind; require_checkin: number; passed_count: number; gift_mode: GiftMode; gift_quantity: number | null }>(stRes);
     if (!station) return apiError(c, 400, 'bad_station', '這個關卡不屬於本活動');
     const st = { kind: station.kind, giftMode: station.gift_mode, giftQuantity: station.gift_quantity };
-    const prize = isPrizeStation(st) ? first<PrizeRef>(prizeRes) ?? null : null;
+    const prize = st.kind === 'gift' && st.giftMode === 'prize' ? first<PrizeRef>(prizeRes) ?? null : null;
+    const drawPrizes = drawRes.results as PrizeRef[];
+    const draw = st.giftMode === 'draw' ? {
+      // 沒帶編號時先用假的獎項跑完其他檢查，全部通過才請報到人員輸入編號（避免先拆了扭蛋才發現不能領）
+      requested: prizeNo === null ? { no: 0, name: '' } : drawPrizes.find(x => x.no === prizeNo) ?? null,
+      claimedIn: (claimedRes.results as Array<{ rehearsal: number }>).map(x => x.rehearsal === 1),
+      presetWinner: presetRes.results.length > 0,
+      names: new Map(drawPrizes.map(x => [x.no, x.name])),
+    } : null;
     const ev = toEventRecord(first<EventRow>(evRes)!);
     const emp = first<{ emp_no: string; name: string; dept: string; plant: string; active: number }>(empRes);
-    const scans = scansRes.results as Array<{ station_id: string; kind: StationKind; rehearsal: number; scanned_at: number; by_account: string; by_holder: string }>;
-    const mine = first<{ scanned_at: number; rehearsal: number; by_account: string; by_holder: string }>(mineRes);
+    const scans = scansRes.results as Array<{
+      station_id: string; kind: StationKind; rehearsal: number; scanned_at: number; by_account: string; by_holder: string; prize_no: number | null;
+    }>;
+    const mine = first<ScanPrizeRow>(mineRes);
     if (mine && emp) {
       const body: ScanResponse = {
-        status: 'ok', reason: null, rehearsal: mine.rehearsal === 1, previous: null, prize,
+        status: 'ok', reason: null, rehearsal: mine.rehearsal === 1, previous: null, prize: prizeOf(mine),
         employee: { empNo: emp.emp_no, name: emp.name, dept: emp.dept, plant: emp.plant },
         scan: { id: clientId!, scannedAt: mine.scanned_at, byAccount: mine.by_account, byHolder: mine.by_holder },
         passedCount: mine.rehearsal === 1 ? (await countStmt(db, stationId, true).first<number>('n'))! : station.passed_count,
@@ -214,6 +242,7 @@ const scanRoutes = new Hono<AppEnv>()
       event: { startAt: ev.startAt, endAt: ev.endAt, rehearsal: ev.rehearsal, scope: ev.scope },
       station: { id: stationId, ...st, requireCheckin: station.require_checkin === 1 },
       prize,
+      draw,
       issued: { formal: station.passed_count, rehearsal: rehearsalIssued },
       employee: emp ? { empNo: emp.emp_no, name: emp.name, dept: emp.dept, plant: emp.plant, active: emp.active } : null,
       isMember: memRes.results.length > 0,
@@ -225,9 +254,11 @@ const scanRoutes = new Hono<AppEnv>()
         scannedAt: x.scanned_at,
         byAccount: x.by_account,
         byHolder: x.by_holder,
+        prizeNo: x.prize_no,
       })),
     }, at, now, { allowEnded: a.allowEnded });
 
+    if (d.kind === 'insert' && draw && prizeNo === null) return apiError(c, 400, 'need_prize_no', '請輸入扭蛋上的獎項編號');
     if (d.kind !== 'insert') {
       const passedCount = d.rehearsal ? (await countStmt(db, stationId, true).first<number>('n'))! : station.passed_count;
       return c.json(toResponse(d, passedCount));
@@ -239,7 +270,7 @@ const scanRoutes = new Hono<AppEnv>()
     const issued = d.rehearsal
       ? { sql: 'SELECT COUNT(*) FROM scans WHERE event_id = ? AND station_id = ? AND rehearsal = 1 AND voided_at IS NULL', binds: [a.eventId, stationId] }
       : { sql: 'SELECT passed_count FROM stations WHERE id = ?', binds: [stationId] };
-    const [ins, activeRes, countRes] = await db.batch([
+    const [ins, activeRes, countRes, takenRes] = await db.batch([
       db.prepare(
         `INSERT INTO scans (id, event_id, station_id, emp_no, rehearsal, scanned_at, by_account, by_holder, by_user_id, device, manual, prize_no)
          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? IS NULL OR (${issued.sql}) < ?
@@ -248,16 +279,23 @@ const scanRoutes = new Hono<AppEnv>()
         id, a.eventId, stationId, d.employee.empNo, rehearsal, at, account, holder, a.userId, device, manual ? 1 : 0, d.prize?.no ?? null,
         quota, ...issued.binds, quota,
       ),
-      db.prepare('SELECT scanned_at, by_account, by_holder FROM scans WHERE station_id = ? AND emp_no = ? AND rehearsal = ? AND voided_at IS NULL')
+      db.prepare(`SELECT ${SCAN_PRIZE_COLUMNS} WHERE s.station_id = ? AND s.emp_no = ? AND s.rehearsal = ? AND s.voided_at IS NULL`)
         .bind(stationId, d.employee.empNo, rehearsal),
       countStmt(db, stationId, d.rehearsal),
+      db.prepare('SELECT 1 FROM scans WHERE station_id = ? AND prize_no = ? AND rehearsal = ? AND voided_at IS NULL AND emp_no <> ?')
+        .bind(stationId, d.prize?.no ?? 0, rehearsal, d.employee.empNo),
     ]);
     const passedCount = first<{ n: number }>(countRes)!.n;
     if (ins.meta.changes === 0) {
-      const prev = first<{ scanned_at: number; by_account: string; by_holder: string }>(activeRes);
-      if (!prev) return c.json(toResponse({ kind: 'reject', reason: 'sold_out', rehearsal: d.rehearsal, employee: d.employee }, passedCount));
+      const prev = first<ScanPrizeRow>(activeRes);
+      if (!prev) {
+        // 同時有人刷：數量剛好用完、這一項剛被別人領走，或這個人剛在其他關卡領到獎
+        const reason = quota !== null ? 'sold_out' : takenRes.results.length ? 'prize_taken' : 'already_won';
+        return c.json(toResponse({ kind: 'reject', reason, rehearsal: d.rehearsal, employee: d.employee, prize: reason === 'prize_taken' ? d.prize : null }, passedCount));
+      }
       const previous = { scannedAt: prev.scanned_at, byAccount: prev.by_account, byHolder: prev.by_holder };
-      return c.json(toResponse({ kind: 'dup', rehearsal: d.rehearsal, employee: d.employee, previous, prize: d.prize }, passedCount));
+      // 同一人同時在兩台裝置刷：回傳實際寫入的那一項，不是這台輸入的編號
+      return c.json(toResponse({ kind: 'dup', rehearsal: d.rehearsal, employee: d.employee, previous, prize: prizeOf(prev) }, passedCount));
     }
     const body: ScanResponse = {
       status: 'ok', reason: null, rehearsal: d.rehearsal, employee: d.employee, prize: d.prize,

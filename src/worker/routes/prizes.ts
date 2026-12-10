@@ -1,9 +1,11 @@
 import { Hono, type Context } from 'hono';
+import type { GiftMode } from '../../shared/event';
 import { MAX_PRIZES, PRIZE_NAME_MAX, PRIZE_NO_MAX, type PrizeInput, type PrizeRow } from '../../shared/events-admin';
 import { loadEventFor } from '../access';
 import { audit, eventLabel } from '../audit';
 import { requireAuth, requireUser } from '../auth';
 import { apiError, type AppEnv } from '../env';
+import { giftModeSql } from '../scan';
 import { scopeSql } from '../scope';
 
 const WINNER_MAX = 64;
@@ -42,8 +44,8 @@ export function parsePrizes(v: unknown): PrizeInput[] | string {
 }
 
 const loadStation = (db: D1Database, eventId: string, stationId: string) =>
-  db.prepare("SELECT name, gift_mode FROM stations WHERE id = ? AND event_id = ? AND kind = 'gift'")
-    .bind(stationId, eventId).first<{ name: string; gift_mode: string }>();
+  db.prepare(`SELECT s.name, ${giftModeSql('s')} AS gift_mode FROM stations s WHERE s.id = ? AND s.event_id = ? AND s.kind = 'gift'`)
+    .bind(stationId, eventId).first<{ name: string; gift_mode: GiftMode }>();
 
 export const prizeRoutes = new Hono<AppEnv>()
   .get('/events/:id/stations/:sid/prizes', requireAuth, requireUser(), async c => {
@@ -53,11 +55,11 @@ export const prizeRoutes = new Hono<AppEnv>()
     const sid = c.req.param('sid');
     if (!await loadStation(db, r.event.id, sid)) return apiError(c, 404, 'not_found', '找不到這個關卡');
     const { results } = await db.prepare(
-      `SELECT p.no, p.name, p.winner, e.name AS winnerName, e.dept AS winnerDept,
-              (SELECT MIN(s.scanned_at) FROM scans s
-                WHERE s.event_id = p.event_id AND s.station_id = p.station_id AND s.prize_no = p.no
-                  AND s.rehearsal = 0 AND s.voided_at IS NULL) AS claimedAt
-         FROM prizes p LEFT JOIN employees e ON e.emp_no = p.winner
+      // 現場抽的關卡沒有事先指定得獎人，得獎人就是領取紀錄上的人
+      `SELECT p.no, p.name, COALESCE(p.winner, s.emp_no) AS winner, e.name AS winnerName, e.dept AS winnerDept, s.scanned_at AS claimedAt
+         FROM prizes p
+         LEFT JOIN scans s ON s.event_id = p.event_id AND s.station_id = p.station_id AND s.prize_no = p.no AND s.rehearsal = 0 AND s.voided_at IS NULL
+         LEFT JOIN employees e ON e.emp_no = COALESCE(p.winner, s.emp_no)
         WHERE p.station_id = ? ORDER BY p.no`,
     ).bind(sid).all<PrizeRow>();
     return c.json(results);
@@ -73,16 +75,24 @@ export const prizeRoutes = new Hono<AppEnv>()
     if (typeof prizes === 'string') return bad(c, prizes);
     const station = await loadStation(db, ev.id, sid);
     if (!station) return apiError(c, 404, 'not_found', '找不到這個關卡');
-    if (station.gift_mode !== 'prize') return bad(c, `「${station.name}」不是獎項關卡，請先到活動設定把禮品類型改成「獎項」`);
+    if (station.gift_mode === 'souvenir') return bad(c, `「${station.name}」不是獎項關卡，請先到活動設定把禮品類型改成「獎項」`);
 
     const winners = prizes.flatMap(p => (p.winner ? [p.winner] : []));
+    if (station.gift_mode === 'draw' && winners.length) {
+      return bad(c, `「${station.name}」是現場抽的關卡，得獎人在刷卡時輸入扭蛋編號決定，不用填得獎工號`);
+    }
     const sc = scopeSql(ev.scope, ev.id);
-    const [known, taken, claimed] = await db.batch([
+    const [known, taken, drawn, claimed] = await db.batch([
       db.prepare(`SELECT e.emp_no, e.name, e.active, ${sc.sql} AS inScope FROM employees e WHERE e.emp_no IN (SELECT value FROM json_each(?))`)
         .bind(...sc.binds, JSON.stringify(winners)),
       db.prepare(
         `SELECT p.winner, p.no, s.name AS station FROM prizes p JOIN stations s ON s.id = p.station_id
           WHERE p.event_id = ? AND p.station_id <> ? AND p.winner IN (SELECT value FROM json_each(?))`,
+      ).bind(ev.id, sid, JSON.stringify(winners)),
+      db.prepare(
+        `SELECT s.emp_no AS winner, s.prize_no AS no, st.name AS station FROM scans s JOIN stations st ON st.id = s.station_id
+          WHERE s.event_id = ? AND s.station_id <> ? AND s.prize_no IS NOT NULL AND s.rehearsal = 0 AND s.voided_at IS NULL
+            AND s.emp_no IN (SELECT value FROM json_each(?))`,
       ).bind(ev.id, sid, JSON.stringify(winners)),
       db.prepare(
         `SELECT DISTINCT p.no, p.winner FROM prizes p JOIN scans s
@@ -98,7 +108,7 @@ export const prizeRoutes = new Hono<AppEnv>()
     if (inactive.length) return bad(c, `這些員工已停用，不能當得獎人：${list(inactive.map(label))}`);
     const outside = winners.filter(w => !emps.get(w)!.inScope);
     if (outside.length) return bad(c, `這些員工不在這場活動的參加名單，刷卡時會被擋下：${list(outside.map(label))}。請先到「名單與報表」臨時加入`);
-    const other = taken.results as Array<{ winner: string; no: number; station: string }>;
+    const other = [...taken.results, ...drawn.results] as Array<{ winner: string; no: number; station: string }>;
     if (other.length) {
       const o = other[0];
       return bad(c, `工號 ${o.winner} 已經是「${o.station}」第 ${o.no} 項的得獎人，一人最多得一項`);
