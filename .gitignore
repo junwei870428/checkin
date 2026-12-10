@@ -3,3 +3,5 @@ dist/
 .wrangler/
 .dev.vars
 create-admin.sql
+
+docs/manual/.work/
