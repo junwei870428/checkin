@@ -1,0 +1,273 @@
+import { Box, Typography } from '@mui/material';
+import { keyframes } from '@mui/material/styles';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { encode } from 'uqr';
+import type { BoardPrize, BoardStation } from '../../../shared/board';
+import type { BoardWidget } from '../../../shared/board-layout';
+import { prizeLines } from '../../../shared/checkin';
+import { f, usePal } from './palette';
+
+// 看板上的各種元件。每個區塊都是 CSS container，字級用 cqh／cqw 跟著區塊大小縮放，放在小區塊也不會被切掉
+
+export type Claim = BoardPrize & { stationName: string; key: string };
+
+export interface WidgetData {
+  claims: Claim[];
+  all: Claim[];
+  latest: Claim | null;
+  multi: boolean;
+  showDept: boolean;
+  stations: BoardStation[];
+  imageUrl: (id: string) => string;
+}
+
+const pop = keyframes`0% { transform: scale(.9); opacity: 0 } 60% { transform: scale(1.02); opacity: 1 } 100% { transform: scale(1) }`;
+const fade = keyframes`from { opacity: 0 } to { opacity: 1 }`;
+
+/** 每 ms 毫秒更新一次的目前時間 */
+function useNow(ms: number) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(t);
+  }, [ms]);
+  return now;
+}
+
+export function Widget({ w, d }: { w: BoardWidget; d: WidgetData }) {
+  switch (w.type) {
+    case 'hero': return <Hero claim={d.latest} multi={d.multi} showDept={d.showDept} />;
+    case 'list': return <PrizeList d={d} />;
+    case 'stats': return <Stats stations={d.stations} />;
+    case 'clock': return <Clock />;
+    case 'countdown': return <Countdown label={w.label} at={w.at} done={w.done} />;
+    case 'notice': return <Notice title={w.title} text={w.text} />;
+    case 'qr': return <Qr url={w.url} caption={w.caption} />;
+    case 'images': return <Images ids={w.ids} seconds={w.seconds} url={d.imageUrl} />;
+  }
+}
+
+/** 白底卡片外框，公告、倒數、時鐘、QR Code、統計共用 */
+function Card({ children, center = true }: { children: ReactNode; center?: boolean }) {
+  const pal = usePal();
+  return (
+    <Box sx={{
+      height: '100%', boxSizing: 'border-box', borderRadius: '24px', bgcolor: '#fff', border: `3px solid ${pal.accent}`, color: pal.cardInk,
+      display: 'flex', flexDirection: 'column', alignItems: center ? 'center' : 'stretch', justifyContent: 'center', textAlign: center ? 'center' : 'left',
+      gap: '2cqh', p: '4cqh 4cqw', overflow: 'hidden', animation: `${fade} .5s ease-out`,
+    }}>
+      {children}
+    </Box>
+  );
+}
+
+function GiftIcon() {
+  const pal = usePal();
+  return (
+    <Box component="svg" viewBox="0 0 64 64" aria-hidden sx={{ width: 'min(110px, 13cqh)', height: 'min(110px, 13cqh)' }}>
+      <rect x="9" y="27" width="46" height="31" rx="3" fill={pal.giftBox} />
+      <rect x="6" y="19" width="52" height="10" rx="3" fill={pal.giftBox} />
+      <rect x="28" y="19" width="8" height="39" fill={pal.pill} />
+      <path d="M32 19c-4-9-15-11-15-4 0 4 7 5 15 4zM32 19c4-9 15-11 15-4 0 4-7 5-15 4z" fill={pal.pill} />
+    </Box>
+  );
+}
+
+export function Hero({ claim, multi, showDept }: { claim: Claim | null; multi: boolean; showDept: boolean }) {
+  const pal = usePal();
+  const { s } = pal;
+  const lines = claim ? prizeLines(claim) : [];
+  return (
+    <Box key={claim ? `${claim.key}:${claim.at}` : 'empty'} sx={{
+      height: '100%', boxSizing: 'border-box', borderRadius: '32px', bgcolor: pal.primary, border: `4px solid ${pal.primary}`, boxShadow: 'inset 0 0 0 6px #fff', color: pal.heroText,
+      display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: 'min(16px, 2cqh)',
+      px: 4, py: 'min(40px, 4cqh)', overflow: 'hidden', animation: claim ? `${pop} .7s ease-out` : undefined,
+    }}>
+      <Box sx={{ flexShrink: 0, lineHeight: 0 }}><GiftIcon /></Box>
+      {!claim && <Typography sx={{ fontSize: `min(${f(40, s)}px, 9cqh, 7cqw)`, fontWeight: 900 }}>等待抽出<br />第一位得獎者</Typography>}
+      {claim && (
+        <>
+          <Box sx={{ bgcolor: pal.pill, color: pal.pillText, fontSize: `min(${f(22, s)}px, 5cqh)`, fontWeight: 900, px: 3, py: 0.75, borderRadius: 999 }}>
+            {multi ? `${claim.stationName}｜` : ''}恭喜得獎
+          </Box>
+          <Typography sx={{ fontSize: `min(${f(34, s)}px, 6cqh, 6cqw)`, fontWeight: 900, lineHeight: 1.3, overflowWrap: 'anywhere' }}>
+            {lines.slice(0, -1).join(' ')}
+            <Box component="span" sx={{ display: 'block', color: pal.heroAccent }}>{lines.at(-1)}</Box>
+          </Typography>
+          <Typography sx={{ fontSize: { xs: `min(${f(72, s)}px, 16cqh, 18cqw)`, md: `min(${f(108, s)}px, 16cqh, 18cqw)` }, fontWeight: 900, lineHeight: 1.1, overflowWrap: 'anywhere' }}>
+            {claim.winnerName ?? ''}
+          </Typography>
+          {showDept && <Typography sx={{ fontSize: `min(${f(30, s)}px, 6cqh, 6cqw)`, fontWeight: 700, color: pal.heroSub }}>{claim.winnerDept ?? ''}</Typography>}
+        </>
+      )}
+    </Box>
+  );
+}
+
+function PrizeList({ d }: { d: WidgetData }) {
+  // 已得獎的排前面（最新的在最上面），還沒抽出的照獎號排在後面
+  const list = [...d.claims, ...d.all.filter(x => x.at === null)];
+  if (d.all.length === 0) return <Typography sx={{ fontSize: 28, fontWeight: 700, opacity: 0.6, textAlign: 'center', mt: 8 }}>還沒有設定獎項</Typography>;
+  return (
+    <AutoScroll top={d.latest ? `${d.latest.key}:${d.latest.at}` : ''}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 460px), 1fr))', gap: 1.5 }}>
+        {list.map(x => <PrizeCard key={x.key} claim={x} multi={d.multi} showDept={d.showDept} fresh={x.key === d.latest?.key} />)}
+      </Box>
+    </AutoScroll>
+  );
+}
+
+function PrizeCard({ claim, multi, showDept, fresh }: { claim: Claim; multi: boolean; showDept: boolean; fresh: boolean }) {
+  const pal = usePal();
+  const { s } = pal;
+  const lines = prizeLines(claim);
+  const won = claim.at !== null;
+  return (
+    <Box sx={{
+      display: 'flex', alignItems: 'center', gap: 2, py: 1.5, px: 2, borderRadius: '18px', bgcolor: '#fff', border: `2px solid ${pal.accent}`,
+      animation: fresh ? `${pal.glow} 1.6s ease-in-out 3` : undefined,
+    }}>
+      <Box sx={{ flexShrink: 0, minWidth: f(76, s), height: f(52, s), px: 1, borderRadius: '12px', bgcolor: pal.accent, color: pal.badgeText, fontSize: f(24, s), fontWeight: 900, display: 'grid', placeItems: 'center' }}>
+        {lines.at(-1)}
+      </Box>
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography sx={{ fontSize: f(18, s), fontWeight: 700, color: pal.cardInk, overflowWrap: 'anywhere', lineHeight: 1.35 }}>
+          {multi && `${claim.stationName}｜`}{lines.slice(0, -1).join(' ')}
+        </Typography>
+        <Typography sx={{ fontSize: f(22, s), fontWeight: 900, color: pal.winner, lineHeight: 1.4 }} noWrap>
+          {won
+            ? <>{claim.winnerName ?? ''}{showDept && <Box component="span" sx={{ fontSize: f(18, s), fontWeight: 700, ml: 1.5 }}>{claim.winnerDept ?? ''}</Box>}</>
+            : '—'}
+        </Typography>
+      </Box>
+    </Box>
+  );
+}
+
+/** 清單比區塊長時自動慢慢往下捲，到底停一下再回到最上面；有新得獎者時（top 改變）回到最上面停久一點 */
+function AutoScroll({ top, children }: { top: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.scrollTop = 0;
+    let wait = 250;
+    const t = setInterval(() => {
+      if (el.scrollHeight <= el.clientHeight + 4) return;
+      if (wait > 0) { wait--; return; }
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) {
+        el.scrollTop = 0;
+        wait = 80;
+        return;
+      }
+      el.scrollTop += 1;
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) wait = 80;
+    }, 40);
+    return () => clearInterval(t);
+  }, [top]);
+  const mask = 'linear-gradient(transparent, #000 16px, #000 calc(100% - 24px), transparent)';
+  return <Box ref={ref} sx={{ height: '100%', overflow: 'hidden', py: 1, boxSizing: 'border-box', maskImage: mask, WebkitMaskImage: mask }}>{children}</Box>;
+}
+
+function Stats({ stations }: { stations: BoardStation[] }) {
+  const pal = usePal();
+  const { s } = pal;
+  const rows = stations.map(st => ({ id: st.id, name: st.name, done: st.prizes.filter(p => p.at !== null).length, total: st.prizes.length }));
+  const done = rows.reduce((n, r) => n + r.done, 0);
+  const total = rows.reduce((n, r) => n + r.total, 0);
+  return (
+    <Card center={false}>
+      <Typography sx={{ fontSize: `min(${f(28, s)}px, 8cqh)`, fontWeight: 900, color: pal.cardInk }}>
+        獎項進度　<Box component="span" sx={{ color: pal.primary }}>{done}</Box> / {total}
+      </Typography>
+      {rows.map(r => (
+        <Box key={r.id}>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, fontSize: `min(${f(22, s)}px, 6cqh)`, fontWeight: 700 }}>
+            <Box sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</Box>
+            <Box sx={{ flexShrink: 0 }}>已抽出 {r.done} / {r.total}，剩 {r.total - r.done}</Box>
+          </Box>
+          <Box sx={{ mt: 0.5, height: 'min(14px, 3cqh)', borderRadius: 999, bgcolor: `${pal.accent}33`, overflow: 'hidden' }}>
+            <Box sx={{ height: '100%', width: `${r.total ? (r.done / r.total) * 100 : 0}%`, bgcolor: pal.accent, transition: 'width .6s' }} />
+          </Box>
+        </Box>
+      ))}
+      {rows.length === 0 && <Typography sx={{ fontSize: 22, opacity: 0.6 }}>還沒有設定獎項</Typography>}
+    </Card>
+  );
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+function Clock() {
+  const pal = usePal();
+  const now = new Date(useNow(1000));
+  const date = now.toLocaleDateString('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' });
+  return (
+    <Card>
+      <Typography sx={{ fontSize: 'min(48px, 12cqh, 8cqw)', fontWeight: 700 }}>{date}</Typography>
+      <Typography sx={{ fontSize: 'min(200px, 40cqh, 22cqw)', fontWeight: 900, lineHeight: 1, color: pal.primary, fontVariantNumeric: 'tabular-nums' }}>
+        {pad(now.getHours())}:{pad(now.getMinutes())}
+      </Typography>
+    </Card>
+  );
+}
+
+function Countdown({ label, at, done }: { label: string; at: number; done: string }) {
+  const pal = usePal();
+  const left = Math.max(0, Math.ceil((at - useNow(500)) / 1000));
+  const d = Math.floor(left / 86400);
+  const time = `${d ? `${d} 天 ` : ''}${pad(Math.floor(left / 3600) % 24)}:${pad(Math.floor(left / 60) % 60)}:${pad(left % 60)}`;
+  return (
+    <Card>
+      {label && <Typography sx={{ fontSize: 'min(56px, 12cqh, 8cqw)', fontWeight: 900 }}>{label}</Typography>}
+      <Typography sx={{ fontSize: left ? 'min(180px, 34cqh, 15cqw)' : 'min(140px, 30cqh, 14cqw)', fontWeight: 900, lineHeight: 1.05, color: pal.primary, fontVariantNumeric: 'tabular-nums' }}>
+        {left ? time : done || '時間到！'}
+      </Typography>
+    </Card>
+  );
+}
+
+function Notice({ title, text }: { title: string; text: string }) {
+  const pal = usePal();
+  const { s } = pal;
+  return (
+    <Card>
+      {title && <Typography sx={{ fontSize: `min(${f(72, s)}px, 18cqh, 10cqw)`, fontWeight: 900, color: pal.primary, lineHeight: 1.2, overflowWrap: 'anywhere' }}>{title}</Typography>}
+      {text && <Typography sx={{ fontSize: `min(${f(40, s)}px, 9cqh, 6cqw)`, fontWeight: 700, lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</Typography>}
+    </Card>
+  );
+}
+
+function Qr({ url, caption }: { url: string; caption: string }) {
+  const { data, size } = encode(url, { border: 2 });
+  const path = data.flatMap((row, y) => row.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : ''))).join('');
+  return (
+    <Card>
+      <Box component="svg" viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" role="img" aria-label={caption || 'QR Code'}
+        sx={{ width: 'min(70cqh, 80cqw)', height: 'min(70cqh, 80cqw)', flexShrink: 0 }}>
+        <rect width={size} height={size} fill="#fff" />
+        <path d={path} fill="#000" />
+      </Box>
+      {caption && <Typography sx={{ fontSize: 'min(44px, 10cqh, 7cqw)', fontWeight: 900 }}>{caption}</Typography>}
+    </Card>
+  );
+}
+
+function Images({ ids, seconds, url }: { ids: string[]; seconds: number; url: (id: string) => string }) {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    setI(0);
+    if (ids.length < 2) return;
+    const t = setInterval(() => setI(n => (n + 1) % ids.length), seconds * 1000);
+    return () => clearInterval(t);
+  }, [ids.join(','), seconds]);
+  const id = ids[i % ids.length];
+  if (!id) return null;
+  return (
+    <Box sx={{ height: '100%', position: 'relative', borderRadius: '24px', overflow: 'hidden', bgcolor: '#fff' }}>
+      <Box key={id} component="img" src={url(id)} alt="" sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', animation: `${fade} .8s ease-out` }} />
+      {/* 下一張先載好，換圖時不會閃白 */}
+      {ids.length > 1 && <Box component="img" src={url(ids[(i + 1) % ids.length]!)} alt="" sx={{ display: 'none' }} />}
+    </Box>
+  );
+}

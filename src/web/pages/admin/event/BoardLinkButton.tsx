@@ -19,13 +19,14 @@ export function BoardLinkButton({ eventId, eventName }: { eventId: string; event
   const [ask, setAsk] = useState(false);
   const [theme, setTheme] = useState<BoardTheme | null>(null);
   const [styling, setStyling] = useState(false);
+  const [images, setImages] = useState<string[]>([]);
   const base = `/events/${encodeURIComponent(eventId)}/board`;
   const url = token ? `${location.origin}/board/${token}` : '';
 
   const show = () => {
     setOpen(true);
     setError('');
-    api.get<BoardLink>(base).then(r => { setToken(r.token); setTheme(r.theme); }).catch(e => setError(e instanceof ApiError ? e.message : '無法載入看板連結'));
+    api.get<BoardLink>(base).then(r => { setToken(r.token); setTheme(r.theme); setImages(r.images); }).catch(e => setError(e instanceof ApiError ? e.message : '無法載入看板連結'));
   };
   const reset = () => {
     api.post<BoardLink>(base, {})
@@ -60,13 +61,13 @@ export function BoardLinkButton({ eventId, eventName }: { eventId: string; event
           )}
         </DialogContent>
         <DialogActions>
-          {theme && <Button startIcon={<PaletteIcon />} onClick={() => setStyling(true)} sx={{ mr: 'auto' }}>外觀設定</Button>}
+          {theme && <Button startIcon={<PaletteIcon />} onClick={() => setStyling(true)} sx={{ mr: 'auto' }}>外觀與版面</Button>}
           {token === null && <Button variant="contained" onClick={reset}>建立看板連結</Button>}
           {token && <Button color="error" onClick={() => setAsk(true)}>重新產生</Button>}
           <Button onClick={() => setOpen(false)}>關閉</Button>
         </DialogActions>
       </Dialog>
-      <BoardThemeDialog open={styling} eventId={eventId} eventName={eventName} theme={theme ?? DEFAULT_BOARD_THEME}
+      <BoardThemeDialog open={styling} eventId={eventId} eventName={eventName} theme={theme ?? DEFAULT_BOARD_THEME} images={images} setImages={setImages}
         onClose={() => setStyling(false)} onSaved={setTheme} />
       <ConfirmDialog
         open={ask}

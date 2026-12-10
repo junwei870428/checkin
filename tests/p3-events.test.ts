@@ -968,25 +968,26 @@ describe('POST /api/events/:id/promote-rehearsal', () => {
 describe('DELETE /api/events/:id', () => {
   const countRows = async (s: Setup, eventId: string) => {
     const out: Record<string, number> = {};
-    for (const t of ['scans', 'staff_accounts', 'event_members', 'event_adhoc_members', 'stations']) {
+    for (const t of ['scans', 'staff_accounts', 'event_members', 'event_adhoc_members', 'stations', 'board_images']) {
       out[t] = (await s.env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE event_id = ?`).bind(eventId).first<{ n: number }>())!.n;
     }
     return out;
   };
 
-  it('連同名單、帳號、關卡與紀錄一起刪除，其他活動不受影響', async () => {
+  it('連同名單、帳號、關卡、紀錄與看板圖片一起刪除，其他活動不受影響', async () => {
     const s = await setup();
     const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: { type: 'list' }, members: ['001'], adhoc: ['002'] });
     const keep = await seedEvent(s.env, { ownerId: s.owner.id, scope: { type: 'list' }, members: ['001'], adhoc: ['002'] });
     for (const e of [ev, keep]) {
       await seedStaff(s.env, { eventId: e.id, account: `${e.code}-01` });
       await seedScan(s.env, { eventId: e.id, stationId: e.stationIds[0], empNo: '001' });
+      await s.env.DB.prepare("INSERT INTO board_images (id, event_id, mime, data, created_at) VALUES (?, ?, 'image/png', 'AA==', 0)").bind(`${e.code}-image-000000`.slice(0, 16), e.id).run();
     }
     const res = await call(s.env, 'DELETE', `/api/events/${ev.id}`, { cookie: s.owner.cookie });
     expect(res.status).toBe(200);
     expect((await call(s.env, 'GET', `/api/events/${ev.id}`, { cookie: s.owner.cookie })).status).toBe(404);
-    expect(await countRows(s, ev.id)).toEqual({ scans: 0, staff_accounts: 0, event_members: 0, event_adhoc_members: 0, stations: 0 });
-    expect(await countRows(s, keep.id)).toEqual({ scans: 1, staff_accounts: 1, event_members: 1, event_adhoc_members: 1, stations: 2 });
+    expect(await countRows(s, ev.id)).toEqual({ scans: 0, staff_accounts: 0, event_members: 0, event_adhoc_members: 0, stations: 0, board_images: 0 });
+    expect(await countRows(s, keep.id)).toEqual({ scans: 1, staff_accounts: 1, event_members: 1, event_adhoc_members: 1, stations: 2, board_images: 1 });
   });
 
   it('其他承辦人的活動與不存在的活動回 404', async () => {

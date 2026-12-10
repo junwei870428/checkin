@@ -1,3 +1,5 @@
+import { defaultZones, parseBoardLayout, upgradeLegacyLayout, type BoardLayoutId, type BoardReveal, type BoardWidget, type BoardZone } from './board-layout';
+
 /** 得獎看板上的一個獎項；還沒抽出時得獎人與時間是 null */
 export interface BoardPrize {
   no: number;
@@ -24,6 +26,8 @@ export interface BoardData {
 export interface BoardLink {
   token: string | null;
   theme: BoardTheme;
+  /** 這場活動上傳過的輪播圖片 */
+  images: string[];
 }
 
 /** 看板連結上的隨機碼 */
@@ -38,7 +42,6 @@ export const BOARD_PRESETS = {
   simple: { ink: '#222222', label: '簡約', bg: '#F4F4F4', primary: '#2B2B2B', accent: '#5A5A5A', highlight: '#FFD24A', flags: ['#2B2B2B', '#5A5A5A', '#9A9A9A', '#D0D0D0'] },
 } as const;
 export type BoardPreset = keyof typeof BOARD_PRESETS;
-export type BoardLayout = 'both' | 'list' | 'hero';
 export type BoardScale = 'normal' | 'large';
 
 export interface BoardTheme {
@@ -53,7 +56,12 @@ export interface BoardTheme {
   accent: string;
   bunting: boolean;
   showDept: boolean;
-  layout: BoardLayout;
+  layout: BoardLayoutId;
+  /** 依版型的區塊順序，每區放的元件 */
+  zones: BoardZone[];
+  /** 底部跑馬燈文字；空白表示不顯示 */
+  ticker: string;
+  reveal: BoardReveal;
   scale: BoardScale;
   /** data URL；null 表示不放 Logo */
   logo: string | null;
@@ -61,7 +69,7 @@ export interface BoardTheme {
 
 export const presetTheme = (preset: BoardPreset): BoardTheme => {
   const p = BOARD_PRESETS[preset];
-  return { preset, title: '', subtitle: '', bg: p.bg, primary: p.primary, accent: p.accent, bunting: preset !== 'simple', showDept: true, layout: 'both', scale: 'normal', logo: null };
+  return { preset, title: '', subtitle: '', bg: p.bg, primary: p.primary, accent: p.accent, bunting: preset !== 'simple', showDept: true, layout: 'split23', zones: defaultZones('split23'), ticker: '', reveal: 'none', scale: 'normal', logo: null };
 };
 export const DEFAULT_BOARD_THEME = presetTheme('xmas');
 
@@ -83,7 +91,8 @@ export function parseBoardTheme(v: unknown): { ok: true; theme: BoardTheme } | {
     if (typeof t[k] !== 'string' || !HEX.test(t[k])) return { ok: false, message: '顏色格式不對' };
   }
   if (typeof t.bunting !== 'boolean' || typeof t.showDept !== 'boolean') return { ok: false, message: '看板外觀設定格式不對' };
-  if (!['both', 'list', 'hero'].includes(t.layout as string)) return { ok: false, message: '請選擇版面' };
+  const lay = parseBoardLayout(t);
+  if (!lay.ok) return lay;
   if (!['normal', 'large'].includes(t.scale as string)) return { ok: false, message: '請選擇字體大小' };
   if (t.logo !== null && (typeof t.logo !== 'string' || !LOGO.test(t.logo))) return { ok: false, message: 'Logo 只能是 PNG、JPG、WebP 或 SVG 圖片' };
   if (typeof t.logo === 'string' && Math.floor((t.logo.length - t.logo.indexOf(',') - 1) * 3 / 4) > BOARD_LOGO_MAX_BYTES) {
@@ -94,7 +103,7 @@ export function parseBoardTheme(v: unknown): { ok: true; theme: BoardTheme } | {
     theme: {
       preset: t.preset as BoardPreset, title: t.title.trim(), subtitle: t.subtitle.trim(),
       bg: (t.bg as string).toUpperCase(), primary: (t.primary as string).toUpperCase(), accent: (t.accent as string).toUpperCase(),
-      bunting: t.bunting, showDept: t.showDept, layout: t.layout as BoardLayout, scale: t.scale as BoardScale, logo: t.logo as string | null,
+      bunting: t.bunting, showDept: t.showDept, ...lay.value, scale: t.scale as BoardScale, logo: t.logo as string | null,
     },
   };
 }
@@ -103,7 +112,8 @@ export function parseBoardTheme(v: unknown): { ok: true; theme: BoardTheme } | {
 export function storedBoardTheme(json: string | null): BoardTheme {
   if (!json) return DEFAULT_BOARD_THEME;
   try {
-    const r = parseBoardTheme(JSON.parse(json));
+    const v: unknown = JSON.parse(json);
+    const r = parseBoardTheme(v && typeof v === 'object' ? upgradeLegacyLayout(v as Record<string, unknown>) : v);
     return r.ok ? r.theme : DEFAULT_BOARD_THEME;
   } catch {
     return DEFAULT_BOARD_THEME;
@@ -121,3 +131,14 @@ export const contrast = (a: string, b: string) => {
 /** 文字色在底色上看不清楚時（對比不到 min），改用深色或白色裡比較清楚的那個 */
 export const readable = (fg: string, bg: string, min = 4.5, dark = '#2A1A14') =>
   contrast(fg, bg) >= min ? fg : contrast(dark, bg) >= contrast('#FFFFFF', bg) ? dark : '#FFFFFF';
+
+/** 拿掉已經刪除的圖片；圖片輪播變空時保留元件（看板上會跳過），設定才能照常儲存 */
+export function withImages(t: BoardTheme, exists: Set<string>): BoardTheme {
+  return {
+    ...t,
+    zones: t.zones.map(z => ({
+      ...z,
+      widgets: z.widgets.map((w): BoardWidget => (w.type === 'images' ? { ...w, ids: w.ids.filter(id => exists.has(id)) } : w)),
+    })),
+  };
+}

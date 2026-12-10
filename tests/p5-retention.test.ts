@@ -15,6 +15,7 @@ async function seedEnded(env: Bindings, ownerId: string, endAt: number, scans: n
      SELECT ? || '-' || i, ?, ?, printf('%06d', i), 0, ?, 'TEST-01', 'desktop', 0 FROM n`,
   ).bind(scans, ev.id, ev.id, ev.stationIds[0], endAt - 3600_000).run();
   await env.DB.prepare("INSERT INTO prizes (station_id, event_id, no, name, winner) VALUES (?, ?, 1, '頭獎', '001')").bind(ev.stationIds[1], ev.id).run();
+  await env.DB.prepare("INSERT INTO board_images (id, event_id, mime, data, created_at) VALUES (?, ?, 'image/png', 'AA==', 0)").bind(`img-${ev.id}`.slice(0, 16), ev.id).run();
   return ev;
 }
 
@@ -27,11 +28,12 @@ async function rows(env: Bindings, eventId: string) {
     event_adhoc_members: await n('SELECT COUNT(*) AS n FROM event_adhoc_members WHERE event_id = ?'),
     prizes: await n('SELECT COUNT(*) AS n FROM prizes WHERE event_id = ?'),
     stations: await n('SELECT COUNT(*) AS n FROM stations WHERE event_id = ?'),
+    board_images: await n('SELECT COUNT(*) AS n FROM board_images WHERE event_id = ?'),
     events: await n('SELECT COUNT(*) AS n FROM events WHERE id = ?'),
   };
 }
 
-const GONE = { scans: 0, staff_accounts: 0, event_members: 0, event_adhoc_members: 0, prizes: 0, stations: 0, events: 0 };
+const GONE = { scans: 0, staff_accounts: 0, event_members: 0, event_adhoc_members: 0, prizes: 0, stations: 0, board_images: 0, events: 0 };
 
 function metered(env: Bindings) {
   const changes: number[] = [];
@@ -55,7 +57,7 @@ function metered(env: Bindings) {
 }
 
 describe('runRetention', () => {
-  it('刪除結束滿 10 天的活動與所有相關資料，含超過 1,000 筆掃描；未滿 10 天與員工資料不動', async () => {
+  it('刪除結束滿 10 天的活動與所有相關資料（含看板圖片），含超過 1,000 筆掃描；未滿 10 天與員工資料不動', async () => {
     const env = makeEnv();
     await seedEmployees(env, [{ empNo: '001' }, { empNo: '002' }]);
     const owner = await seedUser(env);
@@ -69,8 +71,8 @@ describe('runRetention', () => {
 
     expect(await rows(env, exactly.id)).toEqual(GONE);
     expect(await rows(env, older.id)).toEqual(GONE);
-    expect(await rows(env, recent.id)).toEqual({ scans: 3, staff_accounts: 1, event_members: 2, event_adhoc_members: 1, prizes: 1, stations: 2, events: 1 });
-    expect(await rows(env, live.id)).toEqual({ scans: 1, staff_accounts: 0, event_members: 0, event_adhoc_members: 0, prizes: 0, stations: 2, events: 1 });
+    expect(await rows(env, recent.id)).toEqual({ scans: 3, staff_accounts: 1, event_members: 2, event_adhoc_members: 1, prizes: 1, stations: 2, board_images: 1, events: 1 });
+    expect(await rows(env, live.id)).toEqual({ scans: 1, staff_accounts: 0, event_members: 0, event_adhoc_members: 0, prizes: 0, stations: 2, board_images: 0, events: 1 });
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM employees').first('n')).toBe(2);
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE id = ?').bind(owner.id).first('n')).toBe(1);
   });
@@ -83,7 +85,7 @@ describe('runRetention', () => {
     await runRetention(env, NOW);
     await runRetention(env, NOW);
     expect(await rows(env, old.id)).toEqual(GONE);
-    expect(await rows(env, recent.id)).toEqual({ scans: 10, staff_accounts: 1, event_members: 2, event_adhoc_members: 1, prizes: 1, stations: 2, events: 1 });
+    expect(await rows(env, recent.id)).toEqual({ scans: 10, staff_accounts: 1, event_members: 2, event_adhoc_members: 1, prizes: 1, stations: 2, board_images: 1, events: 1 });
   });
 
   it('每次最多 40 個查詢、每個語句最多刪 1,000 列，刪不完的下一次繼續', async () => {

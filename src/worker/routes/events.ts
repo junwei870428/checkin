@@ -553,7 +553,7 @@ export const eventRoutes = new Hono<AppEnv>()
     const db = c.env.DB;
     const id = r.event.id;
     await db.batch(
-      ['scans', 'staff_accounts', 'event_members', 'event_adhoc_members', 'prizes', 'stations'].map(t => db.prepare(`DELETE FROM ${t} WHERE event_id = ?`).bind(id))
+      ['scans', 'staff_accounts', 'event_members', 'event_adhoc_members', 'prizes', 'stations', 'board_images'].map(t => db.prepare(`DELETE FROM ${t} WHERE event_id = ?`).bind(id))
         .concat(db.prepare('DELETE FROM events WHERE id = ?').bind(id)),
     );
     await audit(c, 'event_delete', eventLabel(r.event));

@@ -1,51 +1,19 @@
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import { Box, Button, Chip, Typography } from '@mui/material';
 import { keyframes } from '@mui/material/styles';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
-import { BOARD_POLL_MS, BOARD_PRESETS, DEFAULT_BOARD_THEME, contrast, readable, type BoardData, type BoardPrize, type BoardTheme } from '../../../shared/board';
+import { BOARD_POLL_MS, DEFAULT_BOARD_THEME, type BoardData } from '../../../shared/board';
+import { BOARD_LAYOUTS, ZONE_AREAS, type BoardReveal, type BoardZone } from '../../../shared/board-layout';
 import { prizeLines } from '../../../shared/checkin';
+import { Widget, type Claim, type WidgetData } from './BoardWidgets';
+import { f, Pal, palette, usePal } from './palette';
 
-// 電視用的得獎看板：不用登入，每 3 秒檢查一次，資料有變才重新下載；有新得獎者時放大顯示
-// 外觀由承辦人在「得獎看板 → 外觀設定」調整，文字色會依底色自動換成看得清楚的顏色；全部純色不用漸層
-const pop = keyframes`0% { transform: scale(.9); opacity: 0 } 60% { transform: scale(1.02); opacity: 1 } 100% { transform: scale(1) }`;
+// 電視用的得獎看板：不用登入，每 3 秒檢查一次，資料有變才重新下載
+// 版型、元件與外觀由承辦人在「得獎看板 → 外觀設定」調整；文字色會依底色自動換成看得清楚的顏色，全部純色不用漸層
 
-type Claim = BoardPrize & { stationName: string; key: string };
-
-/** 兩個顏色依比例混合，w 是 b 的比例 */
-const mix = (a: string, b: string, w: number) =>
-  `#${[1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - w) + parseInt(b.slice(i, i + 2), 16) * w).toString(16).padStart(2, '0')).join('')}`;
-
-/** 由外觀設定算出畫面上每個地方用的顏色與字級倍率 */
-function palette(t: BoardTheme) {
-  const p = BOARD_PRESETS[t.preset];
-  const heroText = readable('#FFFFFF', t.primary);
-  return {
-    s: t.scale === 'large' ? 1.2 : 1,
-    bg: t.bg,
-    ink: readable(p.ink, t.bg),
-    title: readable(t.primary, t.bg, 3),
-    primary: t.primary,
-    heroText,
-    // 獎號與部門用淡化的亮色點綴；跟大字報底色太接近時改用一般文字色
-    heroAccent: readable(mix(p.highlight, '#FFFFFF', 0.4), t.primary, 3, heroText),
-    heroSub: readable(mix(p.highlight, '#FFFFFF', 0.55), t.primary, 3, heroText),
-    pill: p.highlight,
-    pillText: readable(p.ink, p.highlight),
-    giftBox: contrast(t.bg, t.primary) >= 2 ? t.bg : heroText,
-    cardInk: p.ink,
-    accent: t.accent,
-    badgeText: readable('#FFFFFF', t.accent, 3),
-    // 得獎人姓名用清單色再壓深一點
-    winner: readable(mix(t.accent, p.ink, 0.25), '#FFFFFF', 3, p.ink),
-    flags: p.flags,
-    glow: keyframes`0%, 100% { box-shadow: 0 0 0 0 ${t.primary}00 } 50% { box-shadow: 0 0 0 6px ${t.primary}59 }`,
-  };
-}
-type Palette = ReturnType<typeof palette>;
-const Pal = createContext<Palette>(palette(DEFAULT_BOARD_THEME));
-const usePal = () => useContext(Pal);
-const f = (px: number, s: number) => Math.round(px * s);
+const ROLL_MS = 2500;
+const SHOW_MS = 8000;
 
 export default function BoardPage() {
   const { token = '' } = useParams();
@@ -91,7 +59,7 @@ export default function BoardPage() {
     return () => { document.title = prev; };
   }, [title]);
 
-  if (data) return <BoardView data={data} offline={offline} />;
+  if (data) return <BoardView data={data} offline={offline} imageUrl={id => `/api/board/${encodeURIComponent(token)}/images/${id}`} />;
   const pal = palette(DEFAULT_BOARD_THEME);
   return (
     <Pal.Provider value={pal}>
@@ -104,19 +72,20 @@ export default function BoardPage() {
   );
 }
 
-/** 看板畫面本體；外觀設定的預覽也用這個（preview 時不藏滑鼠、不顯示全螢幕按鈕） */
-export function BoardView({ data, offline = false, preview = false }: { data: BoardData; offline?: boolean; preview?: boolean }) {
+/**
+ * 看板畫面本體；外觀設定的預覽也用這個（preview 時不藏滑鼠、不顯示全螢幕按鈕）。
+ * revealDemo 每次改變就用最新得獎者播一次揭曉效果，給預覽用。
+ */
+export function BoardView({ data, offline = false, preview = false, imageUrl, revealDemo = 0 }: {
+  data: BoardData; offline?: boolean; preview?: boolean; imageUrl: (id: string) => string; revealDemo?: number;
+}) {
   const t = data.theme;
   const pal = palette(t);
   const { s } = pal;
   const all: Claim[] = data.stations.flatMap(st => st.prizes.map(p => ({ ...p, stationName: st.name, key: `${st.id}:${p.no}` })));
-  // 已得獎的排前面（最新的在最上面），還沒抽出的照獎號排在後面
   const claims = all.filter(x => x.at !== null).sort((a, b) => b.at! - a.at!);
-  const list = [...claims, ...all.filter(x => x.at === null)];
-  const latest = claims[0] ?? null;
-  const multi = data.stations.length > 1;
-  const showList = t.layout !== 'hero';
-  const showHero = t.layout !== 'list';
+  const d: WidgetData = { claims, all, latest: claims[0] ?? null, multi: data.stations.length > 1, showDept: t.showDept, stations: data.stations, imageUrl };
+  const lay = BOARD_LAYOUTS[t.layout];
 
   return (
     <Pal.Provider value={pal}>
@@ -140,23 +109,135 @@ export function BoardView({ data, offline = false, preview = false }: { data: Bo
 
         <Box sx={{
           flex: { xs: '0 0 auto', md: '1 1 0' }, minHeight: 0, display: 'grid', gap: 3, px: { xs: 2, md: 4 }, pb: 3,
-          gridTemplateColumns: { xs: '1fr', md: showHero && showList ? 'minmax(0, 2fr) minmax(0, 3fr)' : '1fr' },
+          gridTemplateColumns: { xs: '1fr', md: lay.cols }, gridTemplateRows: { md: lay.rows }, gridTemplateAreas: { md: lay.areas },
         }}>
-          {showHero && <Hero claim={latest} multi={multi} showDept={t.showDept} />}
-          {showList && (
-            <AutoScroll top={latest ? `${latest.key}:${latest.at}` : ''}>
-              {all.length === 0
-                ? <Typography sx={{ fontSize: 28, fontWeight: 700, opacity: 0.6, textAlign: 'center', mt: 8 }}>還沒有設定獎項</Typography>
-                : (
-                  <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: `repeat(${showHero ? 2 : 3}, minmax(0, 1fr))` }, gap: 1.5 }}>
-                    {list.map(x => <PrizeCard key={x.key} claim={x} multi={multi} showDept={t.showDept} fresh={x.key === latest?.key} />)}
-                  </Box>
-                )}
-            </AutoScroll>
-          )}
+          {t.zones.map((z, i) => <Zone key={i} area={ZONE_AREAS[i]!} zone={z} d={d} />)}
         </Box>
+
+        {t.ticker && <Ticker text={t.ticker} />}
+        <Reveal mode={t.reveal} claims={claims} demo={revealDemo} />
       </Screen>
     </Pal.Provider>
+  );
+}
+
+/** 一個區塊：多個元件時每隔 zone.seconds 秒換下一個 */
+function Zone({ area, zone, d }: { area: string; zone: BoardZone; d: WidgetData }) {
+  const [i, setI] = useState(0);
+  // 沒有圖片的圖片輪播跳過
+  const widgets = zone.widgets.filter(w => w.type !== 'images' || w.ids.length > 0);
+  const n = widgets.length;
+  useEffect(() => {
+    setI(0);
+    if (n < 2) return;
+    const t = setInterval(() => setI(x => (x + 1) % n), zone.seconds * 1000);
+    return () => clearInterval(t);
+  }, [n, zone.seconds]);
+  const w = widgets[i % Math.max(n, 1)];
+  return (
+    <Box sx={{ gridArea: { md: area }, minHeight: 0, minWidth: 0, height: { xs: '70vh', md: 'auto' }, containerType: 'size', position: 'relative' }}>
+      {w && <Box key={i} sx={{ position: 'absolute', inset: 0 }}><Widget w={w} d={d} /></Box>}
+      {n > 1 && (
+        <Box aria-hidden sx={{ position: 'absolute', right: 16, bottom: 10, display: 'flex', gap: 0.75 }}>
+          {widgets.map((_, k) => <Dot key={k} on={k === i % n} />)}
+        </Box>
+      )}
+    </Box>
+  );
+}
+
+function Dot({ on }: { on: boolean }) {
+  const pal = usePal();
+  return <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: pal.accent, opacity: on ? 1 : 0.3 }} />;
+}
+
+/** 底部跑馬燈：文字從右往左跑，長度越長跑越久，速度固定 */
+function Ticker({ text }: { text: string }) {
+  const pal = usePal();
+  const run = keyframes`from { transform: translateX(0) } to { transform: translateX(-100%) }`;
+  return (
+    <Box sx={{ flexShrink: 0, bgcolor: pal.primary, color: pal.heroText, overflow: 'hidden', whiteSpace: 'nowrap', py: 1.25 }}>
+      <Box component="span" sx={{
+        display: 'inline-block', pl: '100%', fontSize: f(30, pal.s), fontWeight: 900,
+        animation: `${run} ${Math.max(12, text.length * 0.45 + 10)}s linear infinite`,
+      }}>{text}</Box>
+    </Box>
+  );
+}
+
+const fall = keyframes`from { transform: translateY(-10cqh) rotate(0deg) } to { transform: translateY(110cqh) rotate(720deg) }`;
+const zoom = keyframes`0% { transform: scale(.6); opacity: 0 } 70% { transform: scale(1.06); opacity: 1 } 100% { transform: scale(1) }`;
+const CONFETTI = Array.from({ length: 48 }, (_, i) => ({ left: (i * 37) % 100, delay: (i % 12) * 0.25, dur: 3 + (i % 5) * 0.6, size: 10 + (i % 4) * 4 }));
+
+/** 有人新得獎時全螢幕顯示；同時多人得獎就依序播。mode 是 none 時不打斷 */
+function Reveal({ mode, claims, demo }: { mode: BoardReveal; claims: Claim[]; demo: number }) {
+  const seen = useRef<Set<string> | null>(null);
+  const [queue, setQueue] = useState<Claim[]>([]);
+  const ids = claims.map(c => `${c.key}:${c.at}`).join(',');
+
+  useEffect(() => {
+    const keys = claims.map(c => `${c.key}:${c.at}`);
+    // 第一次載入的得獎者不播，只記下來
+    if (!seen.current) { seen.current = new Set(keys); return; }
+    const fresh = claims.filter(c => !seen.current!.has(`${c.key}:${c.at}`)).reverse();
+    keys.forEach(k => seen.current!.add(k));
+    if (mode !== 'none' && fresh.length) setQueue(q => [...q, ...fresh]);
+  }, [ids]);
+
+  useEffect(() => {
+    // 複製一份，播放中再按也會從頭播
+    if (demo && claims[0]) setQueue([{ ...claims[0] }]);
+  }, [demo]);
+
+  const cur = queue[0];
+  const roll = mode === 'roll';
+  useEffect(() => {
+    if (!cur) return;
+    const t = setTimeout(() => setQueue(q => q.slice(1)), (roll ? ROLL_MS : 0) + SHOW_MS);
+    return () => clearTimeout(t);
+  }, [cur]);
+  if (!cur || mode === 'none') return null;
+  return <RevealCard key={`${cur.key}:${cur.at}:${demo}`} claim={cur} roll={roll} names={claims.map(c => c.winnerName ?? '').filter(Boolean)} />;
+}
+
+function RevealCard({ claim, roll, names }: { claim: Claim; roll: boolean; names: string[] }) {
+  const pal = usePal();
+  const [rolling, setRolling] = useState(roll);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!roll) return;
+    const t = setInterval(() => setN(x => x + 1), 80);
+    const end = setTimeout(() => { clearInterval(t); setRolling(false); }, ROLL_MS);
+    return () => { clearInterval(t); clearTimeout(end); };
+  }, [roll]);
+  // 名字不夠多時用問號湊，看起來還在跑
+  const pool = names.length >= 3 ? names : [...names, '？？？', '？ ？ ？'];
+  const lines = prizeLines(claim);
+  return (
+    <Box sx={{
+      position: 'absolute', inset: 0, zIndex: 10, bgcolor: pal.primary, color: pal.heroText, overflow: 'hidden', containerType: 'size',
+      display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: '3cqh',
+    }}>
+      {!rolling && CONFETTI.map((c, i) => (
+        <Box key={i} aria-hidden sx={{
+          position: 'absolute', top: 0, left: `${c.left}%`, width: c.size, height: c.size * 0.6, bgcolor: pal.flags[i % pal.flags.length],
+          animation: `${fall} ${c.dur}s linear ${c.delay}s infinite`, transform: 'translateY(-10cqh)',
+        }} />
+      ))}
+      <Box sx={{ bgcolor: pal.pill, color: pal.pillText, fontSize: 'min(48px, 6cqh)', fontWeight: 900, px: 5, py: 1, borderRadius: 999 }}>
+        {rolling ? '抽獎中…' : '恭喜得獎'}
+      </Box>
+      <Typography sx={{ fontSize: 'min(72px, 8cqh, 6cqw)', fontWeight: 900, lineHeight: 1.25 }}>
+        {lines.slice(0, -1).join(' ')} <Box component="span" sx={{ color: pal.heroAccent }}>{lines.at(-1)}</Box>
+      </Typography>
+      <Typography key={rolling ? 'r' : 'w'} sx={{
+        fontSize: 'min(260px, 26cqh, 20cqw)', fontWeight: 900, lineHeight: 1.05, overflowWrap: 'anywhere',
+        animation: rolling ? undefined : `${zoom} .8s ease-out`, opacity: rolling ? 0.85 : 1,
+      }}>
+        {rolling ? pool[n % pool.length] : claim.winnerName ?? ''}
+      </Typography>
+      {!rolling && claim.winnerDept && <Typography sx={{ fontSize: 'min(64px, 7cqh)', fontWeight: 700, color: pal.heroSub }}>{claim.winnerDept}</Typography>}
+    </Box>
   );
 }
 
@@ -178,99 +259,6 @@ function Bunting() {
   const { flags } = usePal();
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="40">${flags.map((c, i) => `<path d="M${i * 60 + 2} 0h56l-28 40z" fill="${c}"/>`).join('')}</svg>`;
   return <Box aria-hidden sx={{ flexShrink: 0, height: 40, backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(svg)}")`, backgroundRepeat: 'repeat-x' }} />;
-}
-
-function GiftIcon() {
-  const pal = usePal();
-  return (
-    <svg width="110" height="110" viewBox="0 0 64 64" aria-hidden>
-      <rect x="9" y="27" width="46" height="31" rx="3" fill={pal.giftBox} />
-      <rect x="6" y="19" width="52" height="10" rx="3" fill={pal.giftBox} />
-      <rect x="28" y="19" width="8" height="39" fill={pal.pill} />
-      <path d="M32 19c-4-9-15-11-15-4 0 4 7 5 15 4zM32 19c4-9 15-11 15-4 0 4-7 5-15 4z" fill={pal.pill} />
-    </svg>
-  );
-}
-
-function Hero({ claim, multi, showDept }: { claim: Claim | null; multi: boolean; showDept: boolean }) {
-  const pal = usePal();
-  const { s } = pal;
-  const lines = claim ? prizeLines(claim) : [];
-  return (
-    <Box key={claim ? `${claim.key}:${claim.at}` : 'empty'} sx={{
-      borderRadius: '32px', bgcolor: pal.primary, border: `4px solid ${pal.primary}`, boxShadow: 'inset 0 0 0 6px #fff', color: pal.heroText,
-      display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: 2,
-      px: 4, py: 5, minHeight: 0, overflow: 'hidden', animation: claim ? `${pop} .7s ease-out` : undefined,
-    }}>
-      <Box sx={{ flexShrink: 0, lineHeight: 0 }}><GiftIcon /></Box>
-      {!claim && <Typography sx={{ fontSize: f(40, s), fontWeight: 900 }}>等待抽出<br />第一位得獎者</Typography>}
-      {claim && (
-        <>
-          <Box sx={{ bgcolor: pal.pill, color: pal.pillText, fontSize: f(22, s), fontWeight: 900, px: 3, py: 0.75, borderRadius: 999 }}>
-            {multi ? `${claim.stationName}｜` : ''}恭喜得獎
-          </Box>
-          <Typography sx={{ fontSize: f(34, s), fontWeight: 900, lineHeight: 1.3, overflowWrap: 'anywhere' }}>
-            {lines.slice(0, -1).join(' ')}
-            <Box component="span" sx={{ display: 'block', color: pal.heroAccent }}>{lines.at(-1)}</Box>
-          </Typography>
-          <Typography sx={{ fontSize: { xs: f(72, s), md: f(108, s) }, fontWeight: 900, lineHeight: 1.1, overflowWrap: 'anywhere' }}>{claim.winnerName ?? ''}</Typography>
-          {showDept && <Typography sx={{ fontSize: f(30, s), fontWeight: 700, color: pal.heroSub }}>{claim.winnerDept ?? ''}</Typography>}
-        </>
-      )}
-    </Box>
-  );
-}
-
-function PrizeCard({ claim, multi, showDept, fresh }: { claim: Claim; multi: boolean; showDept: boolean; fresh: boolean }) {
-  const pal = usePal();
-  const { s } = pal;
-  const lines = prizeLines(claim);
-  const won = claim.at !== null;
-  return (
-    <Box sx={{
-      display: 'flex', alignItems: 'center', gap: 2, py: 1.5, px: 2, borderRadius: '18px', bgcolor: '#fff', border: `2px solid ${pal.accent}`,
-      animation: fresh ? `${pal.glow} 1.6s ease-in-out 3` : undefined,
-    }}>
-      <Box sx={{ flexShrink: 0, minWidth: f(76, s), height: f(52, s), px: 1, borderRadius: '12px', bgcolor: pal.accent, color: pal.badgeText, fontSize: f(24, s), fontWeight: 900, display: 'grid', placeItems: 'center' }}>
-        {lines.at(-1)}
-      </Box>
-      <Box sx={{ minWidth: 0, flex: 1 }}>
-        <Typography sx={{ fontSize: f(18, s), fontWeight: 700, color: pal.cardInk, overflowWrap: 'anywhere', lineHeight: 1.35 }}>
-          {multi && `${claim.stationName}｜`}{lines.slice(0, -1).join(' ')}
-        </Typography>
-        <Typography sx={{ fontSize: f(22, s), fontWeight: 900, color: pal.winner, lineHeight: 1.4 }} noWrap>
-          {won
-            ? <>{claim.winnerName ?? ''}{showDept && <Box component="span" sx={{ fontSize: f(18, s), fontWeight: 700, ml: 1.5 }}>{claim.winnerDept ?? ''}</Box>}</>
-            : '—'}
-        </Typography>
-      </Box>
-    </Box>
-  );
-}
-
-/** 清單比畫面長時自動慢慢往下捲，到底停一下再回到最上面；有新得獎者時（top 改變）回到最上面停久一點 */
-function AutoScroll({ top, children }: { top: string; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.scrollTop = 0;
-    let wait = 250;
-    const t = setInterval(() => {
-      if (el.scrollHeight <= el.clientHeight + 4) return;
-      if (wait > 0) { wait--; return; }
-      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) {
-        el.scrollTop = 0;
-        wait = 80;
-        return;
-      }
-      el.scrollTop += 1;
-      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) wait = 80;
-    }, 40);
-    return () => clearInterval(t);
-  }, [top]);
-  const fade = 'linear-gradient(transparent, #000 16px, #000 calc(100% - 24px), transparent)';
-  return <Box ref={ref} sx={{ minHeight: 0, overflow: { xs: 'visible', md: 'hidden' }, py: 1, maskImage: { md: fade }, WebkitMaskImage: { md: fade } }}>{children}</Box>;
 }
 
 function FullscreenButton() {
