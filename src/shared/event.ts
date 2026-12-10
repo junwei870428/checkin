@@ -18,7 +18,10 @@ export function eventPhase(e: { startAt: number; endAt: number; rehearsal: boole
 
 export type StationKind = 'checkin' | 'gift';
 
-export type GiftMode = 'souvenir' | 'prize';
+/** souvenir：紀念品；prize：獎項，事先指定得獎人；draw：獎項，現場抽（扭蛋），刷卡時輸入抽到的編號 */
+export type GiftMode = 'souvenir' | 'prize' | 'draw';
+
+export const isPrizeMode = (m: GiftMode) => m === 'prize' || m === 'draw';
 
 export interface StationDetail {
   id: string;

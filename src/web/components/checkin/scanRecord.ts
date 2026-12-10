@@ -25,6 +25,8 @@ export interface ScanRecord {
 export interface ScanAttempt {
   code: string;
   manual: boolean;
+  /** 現場抽的獎項關卡輸入的扭蛋編號 */
+  prizeNo?: number;
 }
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -36,7 +38,7 @@ export function recordFromResponse(
   stations: CheckinStation[],
 ): ScanRecord {
   const prize = res.prize ? prizeLabel(res.prize) : null;
-  const base = { ...attempt, id: newId(), at: Date.now(), rehearsal: res.rehearsal, employee: res.employee, prize, scanId: null, voided: false };
+  const base = { code: attempt.code, manual: attempt.manual, id: newId(), at: Date.now(), rehearsal: res.rehearsal, employee: res.employee, prize, scanId: null, voided: false };
   switch (res.status) {
     case 'ok':
       return { ...base, status: 'ok', title: `${station.name}完成`, detail: null, scanId: res.scan.id };
@@ -46,6 +48,9 @@ export function recordFromResponse(
     case 'error': {
       let detail: string | null = null;
       if (res.reason === 'not_found') detail = `讀到的內容：${attempt.code}`;
+      if (res.reason === 'no_such_prize') detail = `輸入的編號：${attempt.prizeNo ?? ''}，請確認扭蛋編號`;
+      if (res.reason === 'prize_taken') detail = '請確認扭蛋編號；輸錯的紀錄請撤銷後重刷';
+      if (res.reason === 'already_won') detail = '一人最多得一項';
       if (res.reason === 'need_checkin') {
         const checkin = stations.find(s => s.kind === 'checkin');
         if (checkin) detail = `請先到「${checkin.name}」報到`;

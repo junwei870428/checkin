@@ -9,6 +9,7 @@ function snap(o: Partial<Omit<ScanSnapshot, 'event'>> & { event?: Partial<ScanSn
   return {
     station: { id: 'ck', kind: 'checkin', requireCheckin: false, giftMode: 'souvenir', giftQuantity: null },
     prize: null,
+    draw: null,
     issued: { formal: 0, rehearsal: 0 },
     employee: { ...EMP, active: 1 },
     isMember: false,
@@ -25,7 +26,7 @@ const P47 = { no: 47, name: '保溫瓶' };
 const PRE_START = { startAt: NOW + HOUR, endAt: NOW + 2 * HOUR };
 
 function scan(o: Partial<ActiveScan> = {}): ActiveScan {
-  return { stationId: 'ck', stationKind: 'checkin', rehearsal: false, scannedAt: NOW - 60_000, byAccount: 'XMAS-03', byHolder: '王小明', ...o };
+  return { stationId: 'ck', stationKind: 'checkin', rehearsal: false, scannedAt: NOW - 60_000, byAccount: 'XMAS-03', byHolder: '王小明', prizeNo: null, ...o };
 }
 
 describe('decideScan', () => {
@@ -240,5 +241,36 @@ describe('decideScan', () => {
     it('紀念品關卡就算查得到獎項也不帶出', () => {
       expect(decideScan(snap({ station: { ...GIFT, requireCheckin: false }, prize: P47 }), NOW)).toMatchObject({ kind: 'insert', prize: null });
     });
+  });
+});
+
+describe('decideScan：現場抽（扭蛋）', () => {
+  const DRAW_ST = { ...GIFT, requireCheckin: false, giftMode: 'draw' } as const;
+  const draw = (o: Partial<NonNullable<ScanSnapshot['draw']>> = {}) => ({ requested: P47, claimedIn: [], presetWinner: false, names: new Map([[47, '保溫瓶']]), ...o });
+
+  it('輸入的編號存在且沒發出時寫入，帶出獎項', () => {
+    expect(decideScan(snap({ station: DRAW_ST, draw: draw() }), NOW)).toEqual({ kind: 'insert', rehearsal: false, employee: EMP, prize: P47 });
+  });
+
+  it('沒有這一項、已得過獎、這一項已發出時拒絕，依序檢查', () => {
+    expect(decideScan(snap({ station: DRAW_ST, draw: draw({ requested: null, presetWinner: true }) }), NOW)).toMatchObject({ reason: 'no_such_prize' });
+    expect(decideScan(snap({ station: DRAW_ST, draw: draw({ presetWinner: true, claimedIn: [false] }) }), NOW)).toMatchObject({ reason: 'already_won' });
+    expect(decideScan(snap({ station: DRAW_ST, draw: draw(), activeScans: [scan({ stationId: 'other', stationKind: 'gift', prizeNo: 3 })] }), NOW))
+      .toMatchObject({ reason: 'already_won' });
+    expect(decideScan(snap({ station: DRAW_ST, draw: draw({ claimedIn: [false] }) }), NOW)).toEqual({ kind: 'reject', reason: 'prize_taken', rehearsal: false, employee: EMP, prize: P47 });
+  });
+
+  it('正式與演練分開算：正式已發出的項目在演練時還能抽', () => {
+    const d = decideScan(snap({ station: DRAW_ST, draw: draw({ claimedIn: [false] }), event: { ...PRE_START, rehearsal: true } }), NOW);
+    expect(d).toMatchObject({ kind: 'insert', rehearsal: true, prize: P47 });
+  });
+
+  it('已在這個關卡領過時顯示重複並帶出已領的那一項', () => {
+    const d = decideScan(snap({ station: DRAW_ST, draw: draw({ requested: { no: 1, name: 'iPad' } }), activeScans: [scan({ stationId: 'gift', stationKind: 'gift', prizeNo: 47 })] }), NOW);
+    expect(d).toMatchObject({ kind: 'dup', prize: P47 });
+  });
+
+  it('需先報到時比獎項檢查優先', () => {
+    expect(decideScan(snap({ station: { ...DRAW_ST, requireCheckin: true }, draw: draw({ requested: null }) }), NOW)).toMatchObject({ reason: 'need_checkin' });
   });
 });

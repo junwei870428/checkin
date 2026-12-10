@@ -211,6 +211,115 @@ describe('獎項', () => {
   });
 });
 
+describe('現場抽（扭蛋）', () => {
+  async function drawSetup() {
+    const s = await setup();
+    expect((await s.putStations({ giftMode: 'draw' })).status).toBe(200);
+    expect((await s.putPrizes([{ no: 1, name: '頭獎 iPad', winner: null }, { no: 2, name: '禮券', winner: null }])).status).toBe(200);
+    const addPresetStation = async () => {
+      const d = await s.detail();
+      await call(s.env, 'PUT', `/api/events/${s.ev.id}`, {
+        cookie: s.owner.cookie,
+        body: {
+          name: d.name, startAt: d.startAt, endAt: d.endAt, scope: d.scope, version: d.version,
+          stations: [...d.stations.map(x => ({ id: x.id, name: x.name, requireCheckin: x.requireCheckin })), { name: '指定獎', requireCheckin: false, giftMode: 'prize' }],
+        },
+      });
+      return (await s.detail()).stations[2].id;
+    };
+    return { ...s, addPresetStation };
+  }
+
+  it('刷卡時輸入編號就記錄領了第幾項；同一項不能再發；沒有這一項時拒絕；重複刷顯示已領的那一項', async () => {
+    const { env, ev, scan, gift, detail, getPrizes } = await drawSetup();
+    expect((await detail()).stations[1]).toMatchObject({ giftMode: 'draw', prizeCount: 2 });
+
+    const missing = await scan({ stationId: gift, code: WANG.empNo });
+    expect(missing.status).toBe(400);
+    expect(missing.json.error).toEqual({ code: 'need_prize_no', message: '請輸入扭蛋上的獎項編號' });
+    expect((await scan({ stationId: gift, code: WANG.empNo, prizeNo: 0 })).json.error!.message).toBe('獎項編號要是 1 到 9999 的整數');
+
+    const ok = await scan({ stationId: gift, code: WANG.empNo, prizeNo: 2 });
+    expect(ok.json).toMatchObject({ status: 'ok', employee: WANG, prize: { no: 2, name: '禮券' }, passedCount: 1 });
+    expect((await scan({ stationId: gift, code: WANG.empNo, prizeNo: 1 })).json).toMatchObject({ status: 'dup', prize: { no: 2, name: '禮券' } });
+    expect((await scan({ stationId: gift, code: LEE.empNo, prizeNo: 2 })).json).toMatchObject({ status: 'error', reason: 'prize_taken', employee: LEE, prize: { no: 2, name: '禮券' } });
+    expect((await scan({ stationId: gift, code: LEE.empNo, prizeNo: 9 })).json).toMatchObject({ status: 'error', reason: 'no_such_prize', employee: LEE, prize: null });
+    expect((await scan({ stationId: gift, code: '009001', prizeNo: 1 })).json).toMatchObject({ status: 'error', reason: 'inactive' });
+
+    expect(await getPrizes()).toEqual([
+      { no: 1, name: '頭獎 iPad', winner: null, winnerName: null, winnerDept: null, claimedAt: null },
+      { no: 2, name: '禮券', winner: WANG.empNo, winnerName: WANG.name, winnerDept: WANG.dept, claimedAt: ok.json.scan!.scannedAt },
+    ]);
+    const ctx = (await call<CheckinContext>(env, 'GET', '/api/checkin/context', { cookie: (await seedStaff(env, { eventId: ev.id, account: 'XMAS-03' })).cookie })).json;
+    expect(ctx.stations[1]).toMatchObject({ giftMode: 'draw', prizeCount: 2, passedCount: 1 });
+  });
+
+  it('撤銷後這一項可以再發給別人，這個人也可以重抽', async () => {
+    const { env, ev, scan, gift } = await drawSetup();
+    const ok = await scan({ stationId: gift, code: WANG.empNo, prizeNo: 2 });
+    const staff = await seedStaff(env, { eventId: ev.id, account: 'XMAS-02' });
+    expect((await call(env, 'POST', '/api/checkin/void', { body: { scanId: ok.json.scan!.id }, cookie: staff.cookie })).status).toBe(200);
+    expect((await scan({ stationId: gift, code: LEE.empNo, prizeNo: 2 })).json).toMatchObject({ status: 'ok', prize: { no: 2 } });
+    expect((await scan({ stationId: gift, code: WANG.empNo, prizeNo: 1 })).json).toMatchObject({ status: 'ok', prize: { no: 1 } });
+  });
+
+  it('一人最多得一項：其他關卡已指定或已領獎的人拒絕', async () => {
+    const { env, ev, owner, scan, gift, addPresetStation } = await drawSetup();
+    const preset = await addPresetStation();
+    await call(env, 'PUT', `/api/events/${ev.id}/stations/${preset}/prizes`, { cookie: owner.cookie, body: { prizes: [{ no: 5, name: '腳踏車', winner: WANG.empNo }] } });
+    expect((await scan({ stationId: gift, code: WANG.empNo, prizeNo: 1 })).json).toMatchObject({ status: 'error', reason: 'already_won', employee: WANG });
+
+    expect((await scan({ stationId: gift, code: LEE.empNo, prizeNo: 1 })).json.status).toBe('ok');
+    const res = await call<ApiErrorBody>(env, 'PUT', `/api/events/${ev.id}/stations/${preset}/prizes`, {
+      cookie: owner.cookie, body: { prizes: [{ no: 5, name: '腳踏車', winner: LEE.empNo }] },
+    });
+    expect(res.json.error.message).toBe('工號 002001 已經是「領取紀念品」第 1 項的得獎人，一人最多得一項');
+  });
+
+  it('同時寫入同一項時由資料庫擋下，不會發出兩次', async () => {
+    const { env, ev, gift } = await drawSetup();
+    const insert = (id: string, emp: string) => env.DB.prepare(
+      `INSERT INTO scans (id, event_id, station_id, emp_no, rehearsal, scanned_at, by_account, by_holder, device, manual, prize_no)
+       VALUES (?, ?, ?, ?, 0, 1, 'x', '', 'mobile', 0, 1) ON CONFLICT DO NOTHING`,
+    ).bind(id, ev.id, gift, emp).run();
+    await insert('a', WANG.empNo);
+    await insert('b', LEE.empNo);
+    expect((await env.DB.prepare('SELECT emp_no FROM scans WHERE prize_no = 1').all()).results).toEqual([{ emp_no: WANG.empNo }]);
+  });
+
+  it('現場抽的關卡不能填得獎工號；已領取的獎項不能刪除，改名稱可以', async () => {
+    const { scan, gift, putPrizes } = await drawSetup();
+    expect((await putPrizes([{ no: 1, name: 'A', winner: WANG.empNo }])).json.error.message)
+      .toBe('「領取紀念品」是現場抽的關卡，得獎人在刷卡時輸入扭蛋編號決定，不用填得獎工號');
+    await scan({ stationId: gift, code: WANG.empNo, prizeNo: 2 });
+    expect((await putPrizes([{ no: 1, name: '頭獎 iPad', winner: null }])).json.error.message).toContain('第 2 項已經領取');
+    expect((await putPrizes([{ no: 1, name: '頭獎 iPad', winner: null }, { no: 2, name: '禮券 500 元', winner: null }])).status).toBe(200);
+  });
+
+  it('從指定得獎人改成現場抽時清掉得獎人；已有紀錄後不能再改', async () => {
+    const { env, putStations, putPrizes, scan, gift } = await setup();
+    await putStations({ giftMode: 'prize' });
+    await putPrizes([{ no: 1, name: 'A', winner: WANG.empNo }]);
+    expect((await putStations({ giftMode: 'draw' })).status).toBe(200);
+    expect(await env.DB.prepare('SELECT winner FROM prizes').first('winner')).toBeNull();
+    await scan({ stationId: gift, code: WANG.empNo, prizeNo: 1 });
+    expect((await putStations({ giftMode: 'prize' })).json.error.message).toBe('「領取紀念品」已有掃描紀錄，不能變更禮品類型');
+  });
+
+  it('演練紀錄轉正式時，跟正式紀錄衝突的領獎紀錄略過', async () => {
+    const { env, ev, owner, scan, gift } = await drawSetup();
+    await env.DB.prepare(
+      `INSERT INTO scans (id, event_id, station_id, emp_no, rehearsal, scanned_at, by_account, by_holder, device, manual, prize_no)
+       VALUES ('r1', ?, ?, ?, 1, 1, 'x', '', 'mobile', 0, 2)`,
+    ).bind(ev.id, gift, CHEN.empNo).run();
+    await scan({ stationId: gift, code: WANG.empNo, prizeNo: 2 });
+    const res = await call<{ promoted: number; skipped: number }>(env, 'POST', `/api/events/${ev.id}/promote-rehearsal`, { cookie: owner.cookie });
+    expect(res.status).toBe(200);
+    expect(res.json.promoted).toBe(0);
+    expect(await env.DB.prepare("SELECT rehearsal FROM scans WHERE id = 'r1'").first('rehearsal')).toBe(1);
+  });
+});
+
 describe('紀念品與獎項並用', () => {
   it('同一人可以各領一次紀念品和獎項；即時概況依類型回傳數量', async () => {
     const s = await setup();

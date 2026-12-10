@@ -5,13 +5,13 @@ import PersonSearchIcon from '@mui/icons-material/PersonSearch';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import {
-  Alert, AppBar, Box, Button, Chip, Container, IconButton, LinearProgress, Paper, Stack,
-  ToggleButton, ToggleButtonGroup, Toolbar, Tooltip, Typography, useMediaQuery,
+  Alert, AppBar, Box, Button, Chip, Container, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, Paper, Stack,
+  TextField, ToggleButton, ToggleButtonGroup, Toolbar, Tooltip, Typography, useMediaQuery,
 } from '@mui/material';
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import type { CheckinContext, CheckinStation, Device, ScanRequest, ScanResponse, VoidRequest, VoidResponse } from '../../../shared/checkin';
-import { STAFF_GRACE_HOURS } from '../../../shared/event';
+import { isPrizeMode, STAFF_GRACE_HOURS } from '../../../shared/event';
 import { api, ApiError } from '../../api';
 import { useAuth } from '../../auth';
 import { CameraPanel } from '../../components/checkin/CameraPanel';
@@ -32,6 +32,7 @@ import { classifyUploadError, replaySummary, type ReplayOutcome } from '../../co
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Loading } from '../../components/Loading';
 import { useNotify } from '../../components/notify';
+import { PRIZE_NO_MAX } from '../../../shared/events-admin';
 
 const MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
   || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
@@ -135,16 +136,16 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     return () => timers.forEach(clearTimeout);
   }, [event, ctx.event, syncContext]);
 
-  const handleCode = useCallback(async (raw: string, manual = false) => {
+  const submit = useCallback(async (raw: string, manual = false, prizeNo?: number) => {
     const code = raw.trim();
     if (!code) return;
-    const attempt = { code, manual };
+    const attempt = { code, manual, prizeNo };
     const clientId = newClientId();
     let record: ScanRecord | null = null;
     let serverBusy = false;
     if (off.online) {
       try {
-        const body: ScanRequest = { stationId: station.id, code, manual, device: DEVICE, clientId };
+        const body: ScanRequest = { stationId: station.id, code, manual, device: DEVICE, clientId, prizeNo };
         const res = await api.post<ScanResponse>(`${session.apiBase}/scan`, body, { timeoutMs: SCAN_TIMEOUT_MS });
         setCount(res.passedCount);
         setPhase(p => phaseAfterScan(res, p, event.endAt));
@@ -179,6 +180,16 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     add(record);
   }, [session.apiBase, session.backTo, station, ctx.stations, event, add, off]);
 
+  // 現場抽的獎項關卡：刷卡後先問扭蛋上的編號再送出；離線時直接送，會顯示需要連線
+  const draw = station.kind === 'gift' && station.giftMode === 'draw';
+  const [drawFor, setDrawFor] = useState<{ code: string; manual: boolean } | null>(null);
+  const handleCode = useCallback((raw: string, manual = false) => {
+    const code = raw.trim();
+    if (!code) return;
+    if (!draw || !off.online) return void submit(code, manual);
+    setDrawFor(cur => cur ?? { code, manual });
+  }, [draw, off.online, submit]);
+
   const voidScan = async (r: ScanRecord) => {
     if (r.status === 'queued' && r.clientId) {
       if (off.dequeue(r.clientId, r.employee?.empNo ?? null)) update(r.clientId, { voided: true });
@@ -212,7 +223,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
 
   const rehearsal = phase === 'rehearsal';
   const gift = station.kind === 'gift';
-  const prizeMode = gift && station.giftMode === 'prize';
+  const prizeMode = gift && isPrizeMode(station.giftMode);
   const quota = gift && station.giftMode === 'souvenir' ? station.giftQuantity : null;
   const total = prizeMode ? station.prizeCount : quota ?? off.people?.length ?? ctx.scopeTotal;
   const done = count + pendingHere;
@@ -296,6 +307,14 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         <RecentList records={list} stationName={station.name} canRescan={!!session.backTo || phase !== 'ended'} onVoid={voidScan} />
       </Container>
 
+      {drawFor && (
+        <DrawDialog
+          person={off.people?.find(x => x.empNo === drawFor.code)?.name ?? null}
+          code={drawFor.code}
+          onCancel={() => setDrawFor(null)}
+          onSubmit={no => { setDrawFor(null); void submit(drawFor.code, drawFor.manual, no); }}
+        />
+      )}
       {overlay && <ResultOverlay key={overlay.id} record={overlay} onClose={closeOverlay} />}
       <ConfirmDialog
         open={leaveAsk}
@@ -309,5 +328,36 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         onConfirm={leave}
       />
     </Box>
+  );
+}
+
+function DrawDialog({ person, code, onCancel, onSubmit }: { person: string | null; code: string; onCancel: () => void; onSubmit: (no: number) => void }) {
+  const [value, setValue] = useState('');
+  const no = /^\d{1,4}$/.test(value.trim()) ? Number(value.trim()) : 0;
+  const ok = no >= 1 && no <= PRIZE_NO_MAX;
+  return (
+    <Dialog open fullWidth maxWidth="xs" onClose={onCancel}>
+      <DialogTitle sx={{ fontWeight: 700 }}>輸入扭蛋編號</DialogTitle>
+      <DialogContent>
+        <Typography sx={{ mb: 2 }}>
+          {person ? `${person}（${code}）` : `工號 ${code}`} 抽到第幾項？
+        </Typography>
+        <TextField
+          autoFocus
+          fullWidth
+          label="扭蛋上的編號"
+          value={value}
+          onChange={e => setValue(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter' && ok) { e.preventDefault(); onSubmit(no); } }}
+          error={value.trim() !== '' && !ok}
+          helperText={value.trim() !== '' && !ok ? `請輸入 1 到 ${PRIZE_NO_MAX} 的數字` : ' '}
+          slotProps={{ htmlInput: { inputMode: 'numeric', autoComplete: 'off', style: { fontSize: 32, textAlign: 'center' } } }}
+        />
+      </DialogContent>
+      <DialogActions>
+        <Button size="large" onClick={onCancel}>取消</Button>
+        <Button size="large" variant="contained" disabled={!ok} onClick={() => onSubmit(no)}>登記</Button>
+      </DialogActions>
+    </Dialog>
   );
 }

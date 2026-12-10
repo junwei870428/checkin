@@ -13,6 +13,7 @@ import type {
 import { loadEventFor } from '../access';
 import { requireAuth, requireUser } from '../auth';
 import { apiError, type AppEnv } from '../env';
+import { giftModeSql } from '../scan';
 import { adhocOnlySql, scopeSql } from '../scope';
 
 const FORMAL = 's.rehearsal = 0 AND s.voided_at IS NULL';
@@ -43,7 +44,7 @@ export const reportRoutes = new Hono<AppEnv>()
     const sc = scopeSql(ev.scope, ev.id);
     const [st, tot, reh] = await Promise.all([
       db.prepare(
-        `SELECT s.id, s.name, s.kind, s.passed_count AS passed, s.gift_mode AS giftMode, s.gift_quantity AS giftQuantity,
+        `SELECT s.id, s.name, s.kind, s.passed_count AS passed, ${giftModeSql('s')} AS giftMode, s.gift_quantity AS giftQuantity,
                 (SELECT COUNT(*) FROM prizes p WHERE p.station_id = s.id) AS prizeCount
            FROM stations s WHERE s.event_id = ? ORDER BY s.sort_order, s.rowid`,
       )

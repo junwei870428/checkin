@@ -18,6 +18,7 @@ import {
 } from '@mui/material';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type { BreakdownCounts, EventBreakdown, EventSummary } from '../../../../shared/reports';
+import { isPrizeMode } from '../../../../shared/event';
 import { api, ApiError } from '../../../api';
 import { Loading } from '../../../components/Loading';
 import { fmtTime } from '../../../format';
@@ -88,7 +89,7 @@ export default function OverviewTab({ event }: EventTabProps) {
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(260px, 1fr))' }, gap: 2, mb: 3 }}>
         {summary.stations.map(s => {
-          const prize = s.kind === 'gift' && s.giftMode === 'prize';
+          const prize = s.kind === 'gift' && isPrizeMode(s.giftMode);
           const quota = s.kind === 'gift' && s.giftMode === 'souvenir' ? s.giftQuantity : null;
           const of = prize ? s.prizeCount : quota ?? total;
           const unit = prize ? '項' : quota !== null ? '份' : '人';
