@@ -47,7 +47,7 @@ export function ResultOverlay({ record, onClose }: { record: ScanRecord; onClose
       <Typography sx={{ fontSize: { xs: 28, sm: 40 }, fontWeight: 700, mt: 1 }}>{record.title}</Typography>
       {record.prize && (
         <Typography sx={{ fontSize: { xs: 34, sm: 52 }, fontWeight: 800, mt: 2, px: 2, py: 0.5, borderRadius: 2, bgcolor: 'rgba(255,255,255,.2)', overflowWrap: 'anywhere' }}>
-          {record.prize}
+          {record.prizeLines?.map((line, i) => <Box key={i} component="span" sx={{ display: 'block' }}>{line}</Box>) ?? record.prize}
         </Typography>
       )}
       {e && <Typography sx={{ fontSize: { xs: 46, sm: 68 }, fontWeight: 700, mt: 2, lineHeight: 1.15 }}>{e.name}</Typography>}

@@ -28,6 +28,12 @@ export interface PrizeRef {
 
 export const prizeLabel = (p: PrizeRef) => `第 ${p.no} 項：${p.name}`;
 
+/** 結果畫面的大字：「二獎 氣炸鍋」拆成「二獎」「氣炸鍋」兩行，最後一行是編號，例如「(02)」 */
+export function prizeLines(p: PrizeRef): string[] {
+  const m = /^(\S*獎)\s+(.+)$/.exec(p.name.trim());
+  return [...(m ? [m[1], m[2]] : [p.name.trim()]), `(${String(p.no).padStart(2, '0')})`];
+}
+
 export type Device = 'mobile' | 'desktop';
 
 export interface CheckinPerson {
