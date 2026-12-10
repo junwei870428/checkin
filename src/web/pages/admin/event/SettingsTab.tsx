@@ -10,7 +10,7 @@ import { fromLocalInput, toLocalInput } from '../../../format';
 import type { EventTabProps } from '../EventDetailPage';
 import { AdvancedActions } from './settings/AdvancedActions';
 import { ScopeEditor } from './settings/ScopeEditor';
-import { StationsEditor, toDraftStation, type DraftStation } from './settings/StationsEditor';
+import { parseQuantity, StationsEditor, toDraftStation, type DraftStation } from './settings/StationsEditor';
 
 interface Draft {
   name: string;
@@ -56,7 +56,7 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
   const endAt = ended ? event.endAt : fromLocalInput(draft.end);
   const scopeEmpty = (draft.scope.type === 'plants' && !draft.scope.plants.length) || (draft.scope.type === 'depts' && !draft.scope.depts.length);
   const endPast = !ended && endAt <= Date.now();
-  const valid = !!draft.name.trim() && endAt > startAt && !endPast && !scopeEmpty && draft.stations.every(s => s.name.trim());
+  const valid = !!draft.name.trim() && endAt > startAt && !endPast && !scopeEmpty && draft.stations.every(s => s.name.trim() && parseQuantity(s.giftQuantity) !== undefined);
   const clearsAdhoc = draft.scope.type !== event.scope.type && event.adhocCount > 0;
 
   const save = async () => {
@@ -69,7 +69,10 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
         startAt,
         endAt,
         scope: draft.scope,
-        stations: draft.stations.map(s => ({ id: s.id, name: s.name.trim(), requireCheckin: s.requireCheckin })),
+        stations: draft.stations.map(s => ({
+          id: s.id, name: s.name.trim(), requireCheckin: s.requireCheckin,
+          giftMode: s.giftMode, giftQuantity: s.giftMode === 'souvenir' ? parseQuantity(s.giftQuantity) ?? null : null,
+        })),
         version: draft.version,
       };
       await api.put(`/events/${encodeURIComponent(event.id)}`, body);

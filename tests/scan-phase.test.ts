@@ -5,10 +5,10 @@ import { phaseAfterScan } from '../src/web/components/checkin/scanRecord';
 const WANG = { empNo: '001023', name: '王小明', dept: '資訊室', plant: '台中廠' };
 const END = 1_800_000_000_000;
 const ok = (rehearsal: boolean, scannedAt = END - 60_000): ScanResponse => ({
-  status: 'ok', reason: null, rehearsal, passedCount: 1, employee: WANG, previous: null,
+  status: 'ok', reason: null, rehearsal, passedCount: 1, employee: WANG, previous: null, prize: null,
   scan: { id: 'x', scannedAt, byAccount: 'XMAS-01', byHolder: '' },
 });
-const rejected = (reason: 'ended' | 'not_started'): ScanResponse => ({ status: 'error', reason, rehearsal: false, passedCount: 0, employee: null, scan: null, previous: null });
+const rejected = (reason: 'ended' | 'not_started'): ScanResponse => ({ status: 'error', reason, rehearsal: false, passedCount: 0, employee: null, scan: null, previous: null, prize: null });
 
 describe('phaseAfterScan', () => {
   it('伺服器說尚未開始或已結束時照著改', () => {

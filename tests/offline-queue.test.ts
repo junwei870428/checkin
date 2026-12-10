@@ -11,7 +11,7 @@ const WANG = { empNo: '001023', name: '王小明', dept: '資訊室', plant: '�
 const item = (clientId: string, code = '001023'): QueueItem => ({ clientId, stationId: 'ck', code, manual: false, device: 'mobile', scannedAt: 1_800_000_000_000 });
 const http = (status: number, message = `HTTP ${status}`) => new ApiError(status, 'x', message);
 const fail = (error: unknown): UploadResult => ({ ok: false, error });
-const base = { rehearsal: false, passedCount: 1 };
+const base = { rehearsal: false, passedCount: 1, prize: null };
 const OK: StoredResponse = { ...base, status: 'ok', reason: null, employee: WANG, scan: { id: 'x', scannedAt: 1, byAccount: 'XMAS-01', byHolder: '' }, previous: null };
 const DUP: StoredResponse = { ...base, status: 'dup', reason: null, employee: WANG, scan: null, previous: { scannedAt: 1, byAccount: 'XMAS-02', byHolder: '' } };
 const ENDED: ScanResponse = { ...base, status: 'error', reason: 'ended', employee: null, scan: null, previous: null };

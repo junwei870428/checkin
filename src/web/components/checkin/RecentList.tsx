@@ -10,7 +10,7 @@ const who = (r: ScanRecord) => (r.employee ? r.employee.name : r.code);
 
 function summary(r: ScanRecord): string {
   const label = r.voided ? '已撤銷' : r.status === 'ok' ? '通過' : r.status === 'dup' ? '重複' : r.status === 'queued' ? '待上傳' : r.title;
-  return [fmtTime(r.at), label, r.manual && '手動', r.rehearsal && '演練'].filter(Boolean).join('｜');
+  return [fmtTime(r.at), label, r.prize, r.manual && '手動', r.rehearsal && '演練'].filter(Boolean).join('｜');
 }
 
 export function RecentList({ records, stationName, canRescan, onVoid }: {

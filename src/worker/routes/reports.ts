@@ -42,7 +42,11 @@ export const reportRoutes = new Hono<AppEnv>()
     const db = c.env.DB;
     const sc = scopeSql(ev.scope, ev.id);
     const [st, tot, reh] = await Promise.all([
-      db.prepare('SELECT id, name, kind, passed_count AS passed FROM stations WHERE event_id = ? ORDER BY sort_order, rowid')
+      db.prepare(
+        `SELECT s.id, s.name, s.kind, s.passed_count AS passed, s.gift_mode AS giftMode, s.gift_quantity AS giftQuantity,
+                (SELECT COUNT(*) FROM prizes p WHERE p.station_id = s.id) AS prizeCount
+           FROM stations s WHERE s.event_id = ? ORDER BY s.sort_order, s.rowid`,
+      )
         .bind(ev.id).all<EventSummary['stations'][number]>(),
       total ? db.prepare(`SELECT COUNT(*) AS n FROM employees e WHERE ${sc.sql}`).bind(...sc.binds).all<{ n: number }>() : null,
       eventPhase(ev, Date.now()) === 'rehearsal'
@@ -116,7 +120,8 @@ export const reportRoutes = new Hono<AppEnv>()
            LEFT JOIN (
              SELECT s.emp_no, json_group_object(s.station_id, json_object(
                       'id', s.id, 'at', s.scanned_at, 'by', ${SCANNED_BY.account}, 'byHolder', ${SCANNED_BY.holder},
-                      'byUser', json(iif(s.by_user_id IS NULL, 'false', 'true')), 'manual', json(iif(s.manual = 1, 'true', 'false')))) AS passes
+                      'byUser', json(iif(s.by_user_id IS NULL, 'false', 'true')), 'manual', json(iif(s.manual = 1, 'true', 'false')),
+                      'prize', s.prize_no)) AS passes
                FROM scans s ${SCANNED_BY.join} WHERE s.event_id = ? AND ${FORMAL}
               GROUP BY s.emp_no
            ) p ON p.emp_no = e.emp_no

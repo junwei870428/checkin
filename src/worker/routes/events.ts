@@ -1,8 +1,8 @@
 import { Hono, type Context } from 'hono';
 import { EMP_MAX_LEN, type EmployeeData } from '../../shared/employees';
-import { eventPhase, RETAIN_MS, type EventDetail, type Scope, type StationKind } from '../../shared/event';
+import { eventPhase, RETAIN_MS, type EventDetail, type GiftMode, type Scope, type StationKind } from '../../shared/event';
 import {
-  CODE_RE, END_IN_PAST, MAX_MEMBERS, MAX_STATIONS, NAME_MAX, STATION_NAME_MAX,
+  CODE_RE, END_IN_PAST, GIFT_QUANTITY_MAX, MAX_MEMBERS, MAX_STATIONS, NAME_MAX, STATION_NAME_MAX,
   type CreateEventBody, type EventListItem, type MembersResult, type PromoteResult, type ScopeGroup, type ScopeOptions, type StationInput, type UpdateEventBody,
 } from '../../shared/events-admin';
 import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRecord, type EventRow } from '../access';
@@ -18,6 +18,9 @@ interface StationRow {
   name: string;
   kind: StationKind;
   require_checkin: number;
+  gift_mode: GiftMode;
+  gift_quantity: number | null;
+  prize_count: number;
   sort_order: number;
   passed_count: number;
 }
@@ -128,7 +131,12 @@ function parseUpdate(b: any): UpdateEventBody | string {
     const sname = text(s?.name, STATION_NAME_MAX);
     if (!sname) return `請輸入關卡名稱（${STATION_NAME_MAX} 字以內）`;
     if (s.id !== undefined && typeof s.id !== 'string') return '關卡格式錯誤';
-    stations.push({ id: s.id, name: sname, requireCheckin: s.requireCheckin === true });
+    const { giftMode, giftQuantity: q } = s;
+    if (giftMode !== undefined && giftMode !== 'souvenir' && giftMode !== 'prize') return '禮品類型格式錯誤';
+    if (q !== undefined && q !== null && (!Number.isSafeInteger(q) || q < 1 || q > GIFT_QUANTITY_MAX)) {
+      return `「${sname}」的數量要填 1 到 ${GIFT_QUANTITY_MAX} 的整數，不限數量請留空`;
+    }
+    stations.push({ id: s.id, name: sname, requireCheckin: s.requireCheckin === true, giftMode, giftQuantity: q });
   }
   return { name, ...t, scope, stations, version: b.version };
 }
@@ -148,12 +156,16 @@ interface CurrentStation {
   id: string;
   name: string;
   kind: StationKind;
+  gift_mode: GiftMode;
+  gift_quantity: number | null;
   used: number;
 }
 
+type GiftSettings = { giftMode: GiftMode; giftQuantity: number | null };
+
 interface StationPlan {
-  updates: Array<{ id: string; name: string; requireCheckin: boolean; sortOrder: number }>;
-  inserts: Array<{ name: string; requireCheckin: boolean; sortOrder: number }>;
+  updates: Array<{ id: string; name: string; requireCheckin: boolean; sortOrder: number } & GiftSettings>;
+  inserts: Array<{ name: string; requireCheckin: boolean; sortOrder: number } & GiftSettings>;
   deletes: string[];
 }
 
@@ -163,13 +175,21 @@ function planStations(current: CurrentStation[], input: StationInput[]): Station
   const plan: StationPlan = { updates: [], inserts: [], deletes: [] };
   for (const [sortOrder, s] of input.entries()) {
     if (s.id === undefined) {
-      plan.inserts.push({ name: s.name, requireCheckin: s.requireCheckin, sortOrder });
+      const giftMode = s.giftMode ?? 'souvenir';
+      plan.inserts.push({ name: s.name, requireCheckin: s.requireCheckin, sortOrder, giftMode, giftQuantity: giftMode === 'souvenir' ? s.giftQuantity ?? null : null });
       continue;
     }
     const cur = byId.get(s.id);
     if (!cur || kept.has(s.id)) return '關卡資料已變更，請重新整理後再試';
     kept.add(s.id);
-    plan.updates.push({ id: s.id, name: s.name, requireCheckin: cur.kind === 'gift' && s.requireCheckin, sortOrder });
+    if (cur.kind === 'checkin') {
+      plan.updates.push({ id: s.id, name: s.name, requireCheckin: false, sortOrder, giftMode: 'souvenir', giftQuantity: null });
+      continue;
+    }
+    const giftMode = s.giftMode ?? cur.gift_mode;
+    if (cur.used && giftMode !== cur.gift_mode) return `「${cur.name}」已有掃描紀錄，不能變更禮品類型`;
+    const giftQuantity = giftMode === 'souvenir' ? (s.giftQuantity === undefined ? cur.gift_quantity : s.giftQuantity) : null;
+    plan.updates.push({ id: s.id, name: s.name, requireCheckin: s.requireCheckin, sortOrder, giftMode, giftQuantity });
   }
   for (const s of current) {
     if (kept.has(s.id)) continue;
@@ -273,7 +293,9 @@ export const eventRoutes = new Hono<AppEnv>()
     const ad = adhocOnlySql(ev.scope, ev.id);
     const [st, mc, ac, rs] = await c.env.DB.batch([
       c.env.DB.prepare(
-        'SELECT id, name, kind, require_checkin, sort_order, passed_count FROM stations WHERE event_id = ? ORDER BY sort_order, rowid',
+        `SELECT s.id, s.name, s.kind, s.require_checkin, s.gift_mode, s.gift_quantity, s.sort_order, s.passed_count,
+                (SELECT COUNT(*) FROM prizes p WHERE p.station_id = s.id) AS prize_count
+           FROM stations s WHERE s.event_id = ? ORDER BY s.sort_order, s.rowid`,
       ).bind(ev.id),
       c.env.DB.prepare('SELECT COUNT(*) AS n FROM event_members WHERE event_id = ?').bind(ev.id),
       c.env.DB.prepare(`SELECT COUNT(*) AS n FROM employees e WHERE ${sc.sql} AND ${ad.sql}`).bind(...sc.binds, ...ad.binds),
@@ -288,6 +310,9 @@ export const eventRoutes = new Hono<AppEnv>()
         name: s.name,
         kind: s.kind,
         requireCheckin: s.require_checkin === 1,
+        giftMode: s.gift_mode,
+        giftQuantity: s.gift_quantity,
+        prizeCount: s.prize_count,
         sortOrder: s.sort_order,
         passedCount: s.passed_count,
       })),
@@ -312,7 +337,7 @@ export const eventRoutes = new Hono<AppEnv>()
     }
     const db = c.env.DB;
     const { results: current } = await db.prepare(
-      `SELECT s.id, s.name, s.kind, EXISTS (SELECT 1 FROM scans x WHERE x.event_id = s.event_id AND x.station_id = s.id) AS used
+      `SELECT s.id, s.name, s.kind, s.gift_mode, s.gift_quantity, EXISTS (SELECT 1 FROM scans x WHERE x.event_id = s.event_id AND x.station_id = s.id) AS used
          FROM stations s WHERE s.event_id = ?`,
     ).bind(ev.id).all<CurrentStation>();
     const plan = planStations(current, u.stations);
@@ -328,17 +353,21 @@ export const eventRoutes = new Hono<AppEnv>()
                   version = CASE WHEN version = ? THEN version + 1 END
             WHERE id = ?`,
         ).bind(u.name, u.startAt, u.endAt, next.scope_type, next.scope_values, u.version, ev.id),
-        ...plan.deletes.map(id =>
+        ...plan.deletes.flatMap(id => [
+          db.prepare('DELETE FROM prizes WHERE station_id = ? AND NOT EXISTS (SELECT 1 FROM scans WHERE event_id = ? AND station_id = ?)')
+            .bind(id, ev.id, id),
           db.prepare('DELETE FROM stations WHERE id = ? AND NOT EXISTS (SELECT 1 FROM scans WHERE event_id = ? AND station_id = ?)')
             .bind(id, ev.id, id),
-        ),
+        ]),
+        // 改成紀念品時清掉原本的獎項清單，避免得獎人被看不到的獎項佔住（已有紀錄的關卡不能改類型，所以沒有已領的獎項）
+        ...plan.updates.filter(s => s.giftMode === 'souvenir').map(s => db.prepare('DELETE FROM prizes WHERE station_id = ?').bind(s.id)),
         ...plan.updates.map(s =>
-          db.prepare('UPDATE stations SET name = ?, require_checkin = ?, sort_order = ? WHERE id = ?')
-            .bind(s.name, s.requireCheckin ? 1 : 0, s.sortOrder, s.id),
+          db.prepare('UPDATE stations SET name = ?, require_checkin = ?, sort_order = ?, gift_mode = ?, gift_quantity = ? WHERE id = ?')
+            .bind(s.name, s.requireCheckin ? 1 : 0, s.sortOrder, s.giftMode, s.giftQuantity, s.id),
         ),
         ...plan.inserts.map(s =>
-          db.prepare("INSERT INTO stations (id, event_id, name, kind, require_checkin, sort_order) VALUES (?, ?, ?, 'gift', ?, ?)")
-            .bind(newId(), ev.id, s.name, s.requireCheckin ? 1 : 0, s.sortOrder),
+          db.prepare("INSERT INTO stations (id, event_id, name, kind, require_checkin, sort_order, gift_mode, gift_quantity) VALUES (?, ?, ?, 'gift', ?, ?, ?, ?)")
+            .bind(newId(), ev.id, s.name, s.requireCheckin ? 1 : 0, s.sortOrder, s.giftMode, s.giftQuantity),
         ),
         ...(next.scope_type !== prev.scope_type ? [db.prepare('DELETE FROM event_adhoc_members WHERE event_id = ?').bind(ev.id)] : []),
         ...(scopeChanged ? recalcStatements(db, ev.id, u.scope) : []),
@@ -512,7 +541,7 @@ export const eventRoutes = new Hono<AppEnv>()
     const db = c.env.DB;
     const id = r.event.id;
     await db.batch(
-      ['scans', 'staff_accounts', 'event_members', 'event_adhoc_members', 'stations'].map(t => db.prepare(`DELETE FROM ${t} WHERE event_id = ?`).bind(id))
+      ['scans', 'staff_accounts', 'event_members', 'event_adhoc_members', 'prizes', 'stations'].map(t => db.prepare(`DELETE FROM ${t} WHERE event_id = ?`).bind(id))
         .concat(db.prepare('DELETE FROM events WHERE id = ?').bind(id)),
     );
     await audit(c, 'event_delete', eventLabel(r.event));

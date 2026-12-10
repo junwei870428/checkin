@@ -10,12 +10,11 @@ export interface OfflineData {
 export type OfflineDecision =
   | { kind: 'queue'; employee: CheckinPerson; rehearsal: boolean }
   | { kind: 'dup'; employee: CheckinPerson; rehearsal: boolean }
-  | { kind: 'error'; reason: 'ended' | 'not_started' | 'not_in_list' | 'need_checkin'; employee: CheckinPerson | null; rehearsal: boolean };
+  | { kind: 'error'; reason: 'ended' | 'not_started' | 'not_in_list' | 'need_online'; employee: CheckinPerson | null; rehearsal: boolean };
 
 export function decideOffline(
   event: { startAt: number; endAt: number; rehearsal: boolean },
   station: CheckinStation,
-  stations: CheckinStation[],
   code: string,
   data: OfflineData,
   now: number,
@@ -26,12 +25,9 @@ export function decideOffline(
   if (phase === 'not_started') return { kind: 'error', reason: 'not_started', employee: null, rehearsal: false };
   const rehearsal = phase === 'rehearsal';
   const employee = data.people.get(code) ?? null;
+  // 禮品關卡要即時檢查得獎名單與剩餘數量，離線時一律不記錄
+  if (station.kind === 'gift') return { kind: 'error', reason: 'need_online', employee, rehearsal };
   if (!employee) return { kind: 'error', reason: 'not_in_list', employee: null, rehearsal };
-  const passed = (stationId: string) => data.rehearsal === rehearsal && !!data.passed.get(stationId)?.has(code);
-  if (passed(station.id)) return { kind: 'dup', employee, rehearsal };
-  if (station.kind === 'gift' && station.requireCheckin) {
-    const checkin = stations.find(s => s.kind === 'checkin');
-    if (checkin && !passed(checkin.id)) return { kind: 'error', reason: 'need_checkin', employee, rehearsal };
-  }
+  if (data.rehearsal === rehearsal && data.passed.get(station.id)?.has(code)) return { kind: 'dup', employee, rehearsal };
   return { kind: 'queue', employee, rehearsal };
 }

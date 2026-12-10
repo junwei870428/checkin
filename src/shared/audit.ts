@@ -26,6 +26,7 @@ export const AUDIT_LABELS = {
   event_promote_rehearsal: '演練紀錄轉為正式',
   event_clear_rehearsal: '清除演練紀錄',
   event_delete: '刪除活動',
+  prize_update: '修改獎項清單',
   staff_create: '產生報到帳號',
   staff_reset_pin: '重設 PIN 碼',
   staff_rename: '更換報到帳號使用人',

@@ -88,7 +88,11 @@ export default function OverviewTab({ event }: EventTabProps) {
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(260px, 1fr))' }, gap: 2, mb: 3 }}>
         {summary.stations.map(s => {
-          const p = pct(s.passed, total);
+          const prize = s.kind === 'gift' && s.giftMode === 'prize';
+          const quota = s.kind === 'gift' && s.giftMode === 'souvenir' ? s.giftQuantity : null;
+          const of = prize ? s.prizeCount : quota ?? total;
+          const unit = prize ? '項' : quota !== null ? '份' : '人';
+          const p = pct(s.passed, of);
           return (
             <Paper key={s.id} variant="outlined" sx={{ p: 2.5 }}>
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
@@ -97,7 +101,7 @@ export default function OverviewTab({ event }: EventTabProps) {
               </Stack>
               <Typography sx={{ mt: 1 }}>
                 <Box component="span" sx={{ fontSize: 36, fontWeight: 700 }}>{s.passed}</Box>
-                <Box component="span" sx={{ color: 'text.secondary' }}> / {total} 人，{p}%</Box>
+                <Box component="span" sx={{ color: 'text.secondary' }}> / {of} {unit}，{p}%</Box>
               </Typography>
               <LinearProgress variant="determinate" value={Math.min(p, 100)} sx={{ mt: 1, height: 8, borderRadius: 4 }} />
               {rehearsal && (

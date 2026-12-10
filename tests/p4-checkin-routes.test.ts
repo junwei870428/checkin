@@ -49,6 +49,7 @@ describe('POST /api/checkin/scan', () => {
       scan: { id: expect.any(String), scannedAt: expect.any(Number), byAccount: 'XMAS-01', byHolder: '王小明' },
       previous: null,
       passedCount: 1,
+      prize: null,
     });
     const rows = await scanRows(env);
     expect(rows).toHaveLength(1);
@@ -76,6 +77,7 @@ describe('POST /api/checkin/scan', () => {
       scan: null,
       previous: { scannedAt: first.json.scan!.scannedAt, byAccount: 'XMAS-01', byHolder: '王小明' },
       passedCount: 1,
+      prize: null,
     });
     expect(await scanRows(env)).toHaveLength(1);
   });
@@ -111,7 +113,7 @@ describe('POST /api/checkin/scan', () => {
 
   describe('無法通過的原因', () => {
     const rejected = (reason: string, employee: CheckinPerson | null, o: { rehearsal?: boolean; passedCount?: number } = {}) => ({
-      status: 'error', reason, rehearsal: o.rehearsal ?? false, employee, scan: null, previous: null, passedCount: o.passedCount ?? 0,
+      status: 'error', reason, rehearsal: o.rehearsal ?? false, employee, scan: null, previous: null, prize: null, passedCount: o.passedCount ?? 0,
     });
 
     it('查無此工號', async () => {
@@ -279,8 +281,8 @@ describe('GET /api/checkin/context', () => {
       event: { id: ev.id, name: '聖誕晚會', startAt: expect.any(Number), endAt: expect.any(Number), rehearsal: false },
       phase: 'live',
       stations: [
-        { id: checkin, name: '入場報到', kind: 'checkin', requireCheckin: false, passedCount: 1 },
-        { id: gift, name: '領取禮品', kind: 'gift', requireCheckin: true, passedCount: 0 },
+        { id: checkin, name: '入場報到', kind: 'checkin', requireCheckin: false, giftMode: 'souvenir', giftQuantity: null, prizeCount: 0, passedCount: 1 },
+        { id: gift, name: '領取禮品', kind: 'gift', requireCheckin: true, giftMode: 'souvenir', giftQuantity: null, prizeCount: 0, passedCount: 0 },
       ],
       scopeTotal: 1,
     });
