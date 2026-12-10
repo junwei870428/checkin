@@ -17,6 +17,7 @@ import { downloadWorkbook } from '../../../excel';
 import { fmtDT } from '../../../format';
 import { parsePrizeFile, prizeTemplate } from '../../../prizeSheet';
 import type { EventTabProps } from '../EventDetailPage';
+import { BoardLinkButton } from './BoardLinkButton';
 
 interface DraftPrize {
   key: string;
@@ -174,6 +175,7 @@ export default function PrizesTab({ event }: EventTabProps) {
         <Button startIcon={<DownloadIcon />} onClick={() => downloadWorkbook(`${event.name}_獎項.xlsx`, prizeTemplate(draft.map(rawInput), draw))}>
           下載 Excel
         </Button>
+        <BoardLinkButton eventId={event.id} />
         <input ref={fileRef} hidden type="file" accept=".xlsx,.xls,.csv"
           onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importFile(f); }} />
       </Stack>

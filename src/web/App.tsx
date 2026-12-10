@@ -17,6 +17,7 @@ const AccountsPage = lazy(() => import('./pages/admin/AccountsPage'));
 const AuditPage = lazy(() => import('./pages/admin/AuditPage'));
 const StationsPage = lazy(() => import('./pages/checkin/StationsPage'));
 const ScanPage = lazy(() => import('./pages/checkin/ScanPage'));
+const BoardPage = lazy(() => import('./pages/board/BoardPage'));
 
 export default function App() {
   const dark = useMediaQuery('(prefers-color-scheme: dark)');
@@ -78,6 +79,7 @@ function AppRoutes() {
           <Route path="stations" element={<StationsPage />} />
           <Route path="*" element={<Navigate to="/checkin/stations" replace />} />
         </Route>
+        <Route path="/board/:token" element={<BoardPage />} />
         <Route path="*" element={<Navigate to={homePath(me?.type)} replace />} />
       </Routes>
     </Suspense>
