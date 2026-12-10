@@ -1,0 +1,60 @@
+import { Hono } from 'hono';
+import { BOARD_TOKEN, type BoardData, type BoardLink, type BoardStation } from '../../shared/board';
+import { eventPhase } from '../../shared/event';
+import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRow } from '../access';
+import { audit, eventLabel } from '../audit';
+import { requireAuth, requireUser } from '../auth';
+import { b64urlEncode, randomBytes } from '../crypto';
+import { apiError, type AppEnv } from '../env';
+
+const NOT_FOUND = '看板連結無效，請向活動承辦人索取新的連結';
+
+export const boardRoutes = new Hono<AppEnv>()
+  .get('/events/:id/board', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const token = await c.env.DB.prepare('SELECT board_token FROM events WHERE id = ?').bind(r.event.id).first<string | null>('board_token');
+    const body: BoardLink = { token: token ?? null };
+    return c.json(body);
+  })
+
+  // 產生或重新產生看板連結，舊連結立即失效
+  .post('/events/:id/board', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const token = b64urlEncode(randomBytes(24));
+    await c.env.DB.prepare('UPDATE events SET board_token = ? WHERE id = ?').bind(token, r.event.id).run();
+    await audit(c, 'board_link_reset', eventLabel(r.event));
+    const body: BoardLink = { token };
+    return c.json(body);
+  })
+
+  // 公開的唯讀資料：只有獎項、得獎人姓名與部門，不含工號
+  .get('/board/:token', async c => {
+    const token = c.req.param('token');
+    if (!BOARD_TOKEN.test(token)) return apiError(c, 404, 'not_found', NOT_FOUND);
+    const db = c.env.DB;
+    const row = await db.prepare(`SELECT ${EVENT_COLUMNS} FROM events WHERE board_token = ?`).bind(token).first<EventRow>();
+    if (!row) return apiError(c, 404, 'not_found', NOT_FOUND);
+    const ev = toEventRecord(row);
+    const rehearsal = eventPhase(ev, Date.now()) === 'rehearsal';
+    const { results } = await db.prepare(
+      `SELECT s.id AS stationId, s.name AS stationName, p.no, p.name, e.name AS winnerName, e.dept AS winnerDept, x.scanned_at AS at
+         FROM stations s
+         JOIN prizes p ON p.station_id = s.id
+         LEFT JOIN scans x ON x.station_id = p.station_id AND x.prize_no = p.no AND x.rehearsal = ? AND x.voided_at IS NULL
+         LEFT JOIN employees e ON e.emp_no = x.emp_no
+        WHERE s.event_id = ? AND s.kind = 'gift' AND s.gift_mode = 'prize'
+        ORDER BY s.sort_order, s.rowid, p.no`,
+    ).bind(rehearsal ? 1 : 0, ev.id).all<{
+      stationId: string; stationName: string; no: number; name: string; winnerName: string | null; winnerDept: string | null; at: number | null;
+    }>();
+    const stations: BoardStation[] = [];
+    for (const x of results) {
+      let st = stations.at(-1);
+      if (st?.id !== x.stationId) stations.push((st = { id: x.stationId, name: x.stationName, prizes: [] }));
+      st.prizes.push({ no: x.no, name: x.name, winnerName: x.winnerName, winnerDept: x.winnerDept, at: x.at });
+    }
+    const body: BoardData = { event: { name: ev.name }, rehearsal, stations };
+    return c.json(body);
+  });
