@@ -6,7 +6,7 @@ import { useParams } from 'react-router-dom';
 import { BOARD_POLL_MS, type BoardData, type BoardPrize } from '../../../shared/board';
 import { prizeLines } from '../../../shared/checkin';
 
-// 電視用的得獎看板：不用登入，每 3 秒更新一次，有新得獎者時放大顯示
+// 電視用的得獎看板：不用登入，每 3 秒檢查一次，資料有變才重新下載；有新得獎者時放大顯示
 const BG = '#0B1220';
 const GOLD = '#F5C542';
 const pop = keyframes`0% { transform: scale(.6); opacity: 0 } 60% { transform: scale(1.06); opacity: 1 } 100% { transform: scale(1) }`;
@@ -23,17 +23,24 @@ export default function BoardPage() {
   useEffect(() => {
     let stop = false;
     let timer: ReturnType<typeof setTimeout>;
+    let etag: string | null = null;
     const load = async () => {
       try {
-        const res = await fetch(`/api/board/${encodeURIComponent(token)}`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
-        const body = await res.json().catch(() => null);
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (etag) headers['If-None-Match'] = etag;
+        const res = await fetch(`/api/board/${encodeURIComponent(token)}`, { headers, cache: 'no-store' });
+        // 304：沒有新的得獎紀錄，沿用畫面上的資料
+        const body = res.status === 304 ? null : await res.json().catch(() => null);
         if (stop) return;
         if (res.status === 404) {
           setError((body as { error?: { message?: string } } | null)?.error?.message ?? '看板連結無效');
           return;
         }
-        if (!res.ok) throw new Error(String(res.status));
-        setData(body as BoardData);
+        if (res.status !== 304) {
+          if (!res.ok) throw new Error(String(res.status));
+          setData(body as BoardData);
+          etag = res.headers.get('ETag');
+        }
         setOffline(false);
       } catch {
         if (!stop) setOffline(true);

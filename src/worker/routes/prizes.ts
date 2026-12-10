@@ -4,6 +4,7 @@ import { MAX_PRIZES, PRIZE_NAME_MAX, PRIZE_NO_MAX, type PrizeInput, type PrizeRo
 import { loadEventFor } from '../access';
 import { audit, eventLabel } from '../audit';
 import { requireAuth, requireUser } from '../auth';
+import { boardRevStmt } from '../counts';
 import { apiError, type AppEnv } from '../env';
 import { giftModeSql } from '../scan';
 import { scopeSql } from '../scope';
@@ -126,6 +127,7 @@ export const prizeRoutes = new Hono<AppEnv>()
           `INSERT INTO prizes (station_id, event_id, no, name, winner)
            SELECT ?, ?, json_extract(j.value, '$.no'), json_extract(j.value, '$.name'), json_extract(j.value, '$.winner') FROM json_each(?) j`,
         ).bind(sid, ev.id, JSON.stringify(prizes)),
+        boardRevStmt(db, ev.id),
       ]);
     } catch (e) {
       if (String((e as Error).message).includes('UNIQUE constraint failed')) return bad(c, '得獎人和其他關卡重複了，請重新整理後再試');

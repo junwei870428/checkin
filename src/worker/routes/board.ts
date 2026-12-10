@@ -34,10 +34,16 @@ export const boardRoutes = new Hono<AppEnv>()
     const token = c.req.param('token');
     if (!BOARD_TOKEN.test(token)) return apiError(c, 404, 'not_found', NOT_FOUND);
     const db = c.env.DB;
-    const row = await db.prepare(`SELECT ${EVENT_COLUMNS} FROM events WHERE board_token = ?`).bind(token).first<EventRow>();
+    const row = await db.prepare(`SELECT ${EVENT_COLUMNS}, board_rev FROM events WHERE board_token = ?`).bind(token).first<EventRow & { board_rev: number }>();
     if (!row) return apiError(c, 404, 'not_found', NOT_FOUND);
     const ev = toEventRecord(row);
     const rehearsal = eventPhase(ev, Date.now()) === 'rehearsal';
+    // 活動設定、得獎紀錄與演練狀態都沒變時回 304，不重查完整清單
+    const etag = `"${ev.version}-${row.board_rev}-${rehearsal ? 1 : 0}"`;
+    c.header('ETag', etag);
+    c.header('Cache-Control', 'no-store');
+    // Cloudflare 壓縮回應時會把 ETag 改成 W/"…"，比對時去掉
+    if (c.req.header('If-None-Match')?.replace(/^W\//, '') === etag) return c.body(null, 304);
     const { results } = await db.prepare(
       `SELECT s.id AS stationId, s.name AS stationName, p.no, p.name, e.name AS winnerName, e.dept AS winnerDept, x.scanned_at AS at
          FROM stations s

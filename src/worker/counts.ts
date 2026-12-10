@@ -12,3 +12,7 @@ export function recalcStatements(db: D1Database, eventId: string, scope: Scope):
     ).bind(...s.binds, eventId),
   ];
 }
+
+/** 得獎看板要重新查完整清單：領獎、撤銷、改獎項、清除或轉正式演練紀錄時一起執行 */
+export const boardRevStmt = (db: D1Database, eventId: string) =>
+  db.prepare('UPDATE events SET board_rev = board_rev + 1 WHERE id = ?').bind(eventId);

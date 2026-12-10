@@ -9,7 +9,7 @@ import {
 import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRecord, type EventRow } from '../access';
 import { audit, employeeLabel, eventLabel } from '../audit';
 import { requireAuth, requireUser } from '../auth';
-import { recalcStatements } from '../counts';
+import { boardRevStmt, recalcStatements } from '../counts';
 import { newId } from '../crypto';
 import { apiError, type AppEnv } from '../env';
 import { adhocOnlySql, scopeSql, serializeScope } from '../scope';
@@ -526,6 +526,7 @@ export const eventRoutes = new Hono<AppEnv>()
             SELECT 1 FROM scans k JOIN stations ks ON ks.id = k.station_id
              WHERE k.event_id = scans.event_id AND k.emp_no = scans.emp_no AND ks.kind = 'checkin' AND k.rehearsal = 0 AND k.voided_at IS NULL
           )`),
+      boardRevStmt(db, ev.id),
       ...recalcStatements(db, ev.id, ev.scope),
       rehearsalScansStmt(db, ev.id),
     ]);
@@ -540,7 +541,7 @@ export const eventRoutes = new Hono<AppEnv>()
     const db = c.env.DB;
     const [del] = await db.batch([
       db.prepare('DELETE FROM scans WHERE event_id = ? AND rehearsal = 1').bind(r.event.id),
-      db.prepare('UPDATE events SET rehearsal = 0 WHERE id = ?').bind(r.event.id),
+      db.prepare('UPDATE events SET rehearsal = 0, board_rev = board_rev + 1 WHERE id = ?').bind(r.event.id),
     ]);
     await audit(c, 'event_clear_rehearsal', `${eventLabel(r.event)}：${del.meta.changes} 筆`);
     return c.json({ deleted: del.meta.changes });
