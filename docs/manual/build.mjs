@@ -122,11 +122,11 @@ dl.faq dd { margin: .8mm 0 0; padding-left: 6mm; break-inside: avoid; }
 .roles .r { font-weight: 700; }
 
 /* 目錄 */
-.toc-ch { display: flex; justify-content: space-between; align-items: baseline; border-bottom: .9pt solid var(--ink); padding: 4mm 0 1.5mm; margin-top: 3mm; font: 700 11pt var(--serif); }
+.toc-ch { display: flex; justify-content: space-between; align-items: baseline; border-bottom: .9pt solid var(--ink); padding: 3mm 0 1.2mm; margin-top: 2mm; font: 700 11pt var(--serif); }
 .toc-ch .en { font: italic 600 9pt var(--serif); color: var(--muted); margin-left: 3mm; }
 .toc-ch .pg { font: 700 10pt var(--mono); }
 .toc-secs { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10mm; padding: 1.5mm 0 1mm; }
-.toc-s { display: grid; grid-template-columns: 10mm 1fr auto; font-size: 8.8pt; padding: .9mm 0; }
+.toc-s { display: grid; grid-template-columns: 10mm 1fr auto; font-size: 8.8pt; padding: .7mm 0; }
 .toc-s .n { font-family: var(--mono); color: var(--muted); font-size: 8pt; }
 .toc-s .pg { font-family: var(--mono); font-size: 8pt; }
 `;
