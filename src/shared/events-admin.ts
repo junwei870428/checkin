@@ -6,6 +6,7 @@ export const STATION_NAME_MAX = 30;
 export const MAX_STATIONS = 10;
 export const GIFT_QUANTITY_MAX = 100_000;
 export const MAX_PRIZES = 500;
+export const PRIZE_NO_MAX = 9999;
 export const PRIZE_NAME_MAX = 40;
 export const MAX_MEMBERS = 5000;
 export const STAFF_BATCH_MAX = 50;

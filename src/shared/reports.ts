@@ -1,4 +1,4 @@
-import type { StationKind } from './event';
+import type { GiftMode, StationKind } from './event';
 
 export interface ReportStation {
   id: string;
@@ -7,7 +7,7 @@ export interface ReportStation {
 }
 
 export interface EventSummary {
-  stations: Array<ReportStation & { passed: number }>;
+  stations: Array<ReportStation & { passed: number; giftMode: GiftMode; giftQuantity: number | null; prizeCount: number }>;
   total?: number;
   rehearsal?: Record<string, number>;
 }

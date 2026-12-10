@@ -8,7 +8,7 @@ import {
   TextField, Tooltip, Typography,
 } from '@mui/material';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MAX_PRIZES, PRIZE_NAME_MAX, type PrizeInput, type PrizeRow, type PutPrizesBody } from '../../../../shared/events-admin';
+import { MAX_PRIZES, PRIZE_NAME_MAX, PRIZE_NO_MAX, type PrizeInput, type PrizeRow, type PutPrizesBody } from '../../../../shared/events-admin';
 import { api, ApiError } from '../../../api';
 import { Loading } from '../../../components/Loading';
 import { useNotify } from '../../../components/notify';
@@ -64,9 +64,10 @@ export default function PrizesTab({ event }: EventTabProps) {
   const counts = (pick: (d: DraftPrize) => string) => draft.reduce((m, d) => m.set(pick(d), (m.get(pick(d)) ?? 0) + 1), new Map<string, number>());
   const noCount = counts(d => d.no.trim());
   const winnerCount = counts(d => d.winner.trim());
-  const badNo = (d: DraftPrize) => !/^\d+$/.test(d.no.trim()) || Number(d.no) < 1 || noCount.get(d.no.trim())! > 1;
+  const badNo = (d: DraftPrize) => !/^\d+$/.test(d.no.trim()) || Number(d.no) < 1 || Number(d.no) > PRIZE_NO_MAX || noCount.get(d.no.trim())! > 1;
   const badWinner = (d: DraftPrize) => !!d.winner.trim() && winnerCount.get(d.winner.trim())! > 1;
-  const valid = draft.every(d => !badNo(d) && d.name.trim() && !badWinner(d));
+  const tooMany = draft.length > MAX_PRIZES;
+  const valid = !tooMany && draft.every(d => !badNo(d) && d.name.trim() && !badWinner(d));
   const dirty = JSON.stringify(draft.map(toInput)) !== JSON.stringify(saved.map(p => ({ no: p.no, name: p.name, winner: p.winner })));
   const claimed = saved.filter(p => p.claimedAt !== null).length;
   const assigned = saved.filter(p => p.winner).length;
@@ -102,7 +103,8 @@ export default function PrizesTab({ event }: EventTabProps) {
       <Paper variant="outlined" sx={{ p: 3 }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { sm: 'center' }, mb: 1 }}>
           {stations.length > 1 && (
-            <TextField select size="small" label="關卡" value={stationId} onChange={e => setStationId(e.target.value)} sx={{ minWidth: 200 }}>
+            <TextField select size="small" label="關卡" value={stationId} onChange={e => setStationId(e.target.value)} sx={{ minWidth: 200 }}
+              disabled={dirty} helperText={dirty ? '有未儲存的變更，請先儲存或復原再切換關卡' : undefined}>
               {stations.map(s => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
             </TextField>
           )}
@@ -188,6 +190,8 @@ export default function PrizesTab({ event }: EventTabProps) {
         </Table>
       </TableContainer>
 
+      {tooMany && <Alert severity="error">獎項最多 {MAX_PRIZES} 項，目前有 {draft.length} 項</Alert>}
+      {draft.some(d => /^\d+$/.test(d.no.trim()) && Number(d.no) > PRIZE_NO_MAX) && <Alert severity="error">獎項編號最大是 {PRIZE_NO_MAX}</Alert>}
       {error && <Alert severity="error">{error}</Alert>}
       <Stack direction="row" spacing={1.5}>
         <Button variant="contained" size="large" startIcon={<SaveIcon />} disabled={!valid || !dirty || busy} onClick={() => void save()}>儲存</Button>

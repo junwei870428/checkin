@@ -1,11 +1,11 @@
 import { Hono, type Context } from 'hono';
-import { MAX_PRIZES, PRIZE_NAME_MAX, type PrizeInput, type PrizeRow } from '../../shared/events-admin';
+import { MAX_PRIZES, PRIZE_NAME_MAX, PRIZE_NO_MAX, type PrizeInput, type PrizeRow } from '../../shared/events-admin';
 import { loadEventFor } from '../access';
 import { audit, eventLabel } from '../audit';
 import { requireAuth, requireUser } from '../auth';
 import { apiError, type AppEnv } from '../env';
+import { scopeSql } from '../scope';
 
-const PRIZE_NO_MAX = 9999;
 const WINNER_MAX = 64;
 
 const bad = (c: Context, message: string) => apiError(c, 400, 'bad_request', message);
@@ -75,8 +75,10 @@ export const prizeRoutes = new Hono<AppEnv>()
     if (station.gift_mode !== 'prize') return bad(c, `「${station.name}」不是獎項關卡，請先到活動設定把禮品類型改成「獎項」`);
 
     const winners = prizes.flatMap(p => (p.winner ? [p.winner] : []));
+    const sc = scopeSql(ev.scope, ev.id);
     const [known, taken, claimed] = await db.batch([
-      db.prepare('SELECT emp_no FROM employees WHERE emp_no IN (SELECT value FROM json_each(?))').bind(JSON.stringify(winners)),
+      db.prepare(`SELECT e.emp_no, e.name, e.active, ${sc.sql} AS inScope FROM employees e WHERE e.emp_no IN (SELECT value FROM json_each(?))`)
+        .bind(...sc.binds, JSON.stringify(winners)),
       db.prepare(
         `SELECT p.winner, p.no, s.name AS station FROM prizes p JOIN stations s ON s.id = p.station_id
           WHERE p.event_id = ? AND p.station_id <> ? AND p.winner IN (SELECT value FROM json_each(?))`,
@@ -87,9 +89,14 @@ export const prizeRoutes = new Hono<AppEnv>()
           WHERE p.station_id = ?`,
       ).bind(sid),
     ]);
-    const knownSet = new Set((known.results as Array<{ emp_no: string }>).map(x => x.emp_no));
-    const unknown = winners.filter(w => !knownSet.has(w));
+    const emps = new Map((known.results as Array<{ emp_no: string; name: string; active: number; inScope: number }>).map(x => [x.emp_no, x]));
+    const unknown = winners.filter(w => !emps.has(w));
     if (unknown.length) return bad(c, `員工資料裡沒有這些工號：${list(unknown)}`);
+    const label = (w: string) => `${emps.get(w)!.name}（${w}）`;
+    const inactive = winners.filter(w => emps.get(w)!.active !== 1);
+    if (inactive.length) return bad(c, `這些員工已停用，不能當得獎人：${list(inactive.map(label))}`);
+    const outside = winners.filter(w => !emps.get(w)!.inScope);
+    if (outside.length) return bad(c, `這些員工不在這場活動的參加名單，刷卡時會被擋下：${list(outside.map(label))}。請先到「名單與報表」臨時加入`);
     const other = taken.results as Array<{ winner: string; no: number; station: string }>;
     if (other.length) {
       const o = other[0];

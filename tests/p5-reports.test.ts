@@ -45,7 +45,9 @@ describe('GET /api/events/:id/summary', () => {
     const { env, owner, ev, checkin, gift } = await setup();
     const res = await call<EventSummary>(env, 'GET', `/api/events/${ev.id}/summary`, { cookie: owner.cookie });
     expect(res.status).toBe(200);
-    expect(res.json).toEqual({ stations: STATIONS(checkin, gift).map((s, i) => ({ ...s, passed: [3, 1][i] })) });
+    expect(res.json).toEqual({
+      stations: STATIONS(checkin, gift).map((s, i) => ({ ...s, passed: [3, 1][i], giftMode: 'souvenir', giftQuantity: null, prizeCount: 0 })),
+    });
 
     const withTotal = await call<EventSummary>(env, 'GET', `/api/events/${ev.id}/summary?total=1`, { cookie: owner.cookie });
     expect(withTotal.json.total).toBe(4);

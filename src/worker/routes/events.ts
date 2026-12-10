@@ -353,10 +353,14 @@ export const eventRoutes = new Hono<AppEnv>()
                   version = CASE WHEN version = ? THEN version + 1 END
             WHERE id = ?`,
         ).bind(u.name, u.startAt, u.endAt, next.scope_type, next.scope_values, u.version, ev.id),
-        ...plan.deletes.map(id =>
+        ...plan.deletes.flatMap(id => [
+          db.prepare('DELETE FROM prizes WHERE station_id = ? AND NOT EXISTS (SELECT 1 FROM scans WHERE event_id = ? AND station_id = ?)')
+            .bind(id, ev.id, id),
           db.prepare('DELETE FROM stations WHERE id = ? AND NOT EXISTS (SELECT 1 FROM scans WHERE event_id = ? AND station_id = ?)')
             .bind(id, ev.id, id),
-        ),
+        ]),
+        // 改成紀念品時清掉原本的獎項清單，避免得獎人被看不到的獎項佔住（已有紀錄的關卡不能改類型，所以沒有已領的獎項）
+        ...plan.updates.filter(s => s.giftMode === 'souvenir').map(s => db.prepare('DELETE FROM prizes WHERE station_id = ?').bind(s.id)),
         ...plan.updates.map(s =>
           db.prepare('UPDATE stations SET name = ?, require_checkin = ?, sort_order = ?, gift_mode = ?, gift_quantity = ? WHERE id = ?')
             .bind(s.name, s.requireCheckin ? 1 : 0, s.sortOrder, s.giftMode, s.giftQuantity, s.id),

@@ -5,16 +5,17 @@ import type { PrizeRow } from '../src/shared/events-admin';
 import type { EventRoster } from '../src/shared/reports';
 import type { ApiErrorBody } from '../src/shared/types';
 import { call, makeEnv, seedEmployees, seedEvent, seedStaff, seedUser } from './helpers/d1';
+import type { EventSummary } from '../src/shared/reports';
 
 const WANG = { empNo: '001023', name: '王小明', dept: '資訊室', plant: '台中廠' };
 const LEE = { empNo: '002001', name: '李小華', dept: '業務部', plant: '台中廠' };
 const CHEN = { empNo: '003001', name: '陳大同', dept: '人資室', plant: '台中廠' };
 
-async function setup() {
+async function setup(o: { startAt?: number; endAt?: number; rehearsal?: boolean } = {}) {
   const env = makeEnv();
   const owner = await seedUser(env, { username: 'amy', name: '林承辦' });
-  const ev = await seedEvent(env, { ownerId: owner.id, name: '尾牙', code: 'XMAS', stations: [{ name: '入場報到', kind: 'checkin' }, { name: '領取紀念品', kind: 'gift' }] });
-  await seedEmployees(env, [WANG, LEE, CHEN]);
+  const ev = await seedEvent(env, { ownerId: owner.id, name: '尾牙', code: 'XMAS', ...o, stations: [{ name: '入場報到', kind: 'checkin' }, { name: '領取紀念品', kind: 'gift' }] });
+  await seedEmployees(env, [WANG, LEE, CHEN, { empNo: '009001', name: '林停用', active: false }]);
   const staff = await seedStaff(env, { eventId: ev.id, account: 'XMAS-01' });
   const [checkin, gift] = ev.stationIds as [string, string];
   const scan = (body: Record<string, unknown>) => call<ScanResponse & Partial<ApiErrorBody>>(env, 'POST', '/api/checkin/scan', { body, cookie: staff.cookie });
@@ -173,5 +174,67 @@ describe('獎項', () => {
     await putPrizes([{ no: 1, name: 'A', winner: WANG.empNo }]);
     expect((await call(env, 'DELETE', `/api/events/${ev.id}`, { cookie: owner.cookie })).status).toBe(200);
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM prizes').first('n')).toBe(0);
+  });
+
+  it('改成紀念品時清掉獎項清單，得獎人可以再填到其他獎項關卡', async () => {
+    const { env, putStations, putPrizes } = await prizeSetup();
+    await putPrizes([{ no: 1, name: 'A', winner: WANG.empNo }]);
+    expect((await putStations({ giftMode: 'souvenir' })).status).toBe(200);
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM prizes').first('n')).toBe(0);
+    expect((await putStations({ giftMode: 'prize' })).status).toBe(200);
+    expect((await putPrizes([{ no: 2, name: 'B', winner: WANG.empNo }])).status).toBe(200);
+  });
+
+  it('刪除獎項關卡時一併刪除獎項', async () => {
+    const { env, ev, owner, putPrizes, detail } = await prizeSetup();
+    await putPrizes([{ no: 1, name: 'A', winner: WANG.empNo }]);
+    const d = await detail();
+    const res = await call(env, 'PUT', `/api/events/${ev.id}`, {
+      cookie: owner.cookie,
+      body: { name: d.name, startAt: d.startAt, endAt: d.endAt, scope: d.scope, version: d.version, stations: [{ id: d.stations[0].id, name: '入場報到', requireCheckin: false }] },
+    });
+    expect(res.status).toBe(200);
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM prizes').first('n')).toBe(0);
+  });
+
+  it('停用的員工與不在參加名單的人不能當得獎人', async () => {
+    const { env, ev, owner, putPrizes, detail } = await prizeSetup();
+    expect((await putPrizes([{ no: 1, name: 'A', winner: '009001' }])).json.error.message).toBe('這些員工已停用，不能當得獎人：林停用（009001）');
+    const d = await detail();
+    await call(env, 'PUT', `/api/events/${ev.id}`, {
+      cookie: owner.cookie,
+      body: { name: d.name, startAt: d.startAt, endAt: d.endAt, version: d.version, scope: { type: 'list' }, stations: d.stations.map(s => ({ id: s.id, name: s.name, requireCheckin: s.requireCheckin })) },
+    });
+    expect((await putPrizes([{ no: 1, name: 'A', winner: LEE.empNo }])).json.error.message)
+      .toBe('這些員工不在這場活動的參加名單，刷卡時會被擋下：李小華（002001）。請先到「名單與報表」臨時加入');
+  });
+});
+
+describe('紀念品與獎項並用', () => {
+  it('同一人可以各領一次紀念品和獎項；即時概況依類型回傳數量', async () => {
+    const s = await setup();
+    const { env, ev, owner, detail, scan, gift } = s;
+    const d = await detail();
+    await call(env, 'PUT', `/api/events/${ev.id}`, {
+      cookie: owner.cookie,
+      body: {
+        name: d.name, startAt: d.startAt, endAt: d.endAt, scope: d.scope, version: d.version,
+        stations: [...d.stations.map(x => ({ id: x.id, name: x.name, requireCheckin: x.requireCheckin, ...(x.id === gift ? { giftQuantity: 10 } : {}) })), { name: '摸彩', requireCheckin: false, giftMode: 'prize' }],
+      },
+    });
+    const prize = (await detail()).stations[2].id;
+    await call(env, 'PUT', `/api/events/${ev.id}/stations/${prize}/prizes`, { cookie: owner.cookie, body: { prizes: [{ no: 47, name: '保溫瓶', winner: WANG.empNo }, { no: 1, name: 'iPad', winner: null }] } });
+    expect((await scan({ stationId: gift, code: WANG.empNo })).json).toMatchObject({ status: 'ok', prize: null });
+    expect((await scan({ stationId: prize, code: WANG.empNo })).json).toMatchObject({ status: 'ok', prize: { no: 47 } });
+    const sum = (await call<EventSummary>(env, 'GET', `/api/events/${ev.id}/summary`, { cookie: owner.cookie })).json;
+    expect(sum.stations.map(x => [x.giftMode, x.giftQuantity, x.prizeCount, x.passed])).toEqual([['souvenir', null, 0, 0], ['souvenir', 10, 0, 1], ['prize', null, 2, 1]]);
+  });
+
+  it('演練時紀念品數量只算演練紀錄，不影響正式人數', async () => {
+    const { env, scan, gift, putStations } = await setup({ startAt: Date.now() + 3600_000, endAt: Date.now() + 7200_000, rehearsal: true });
+    await putStations({ giftQuantity: 1 });
+    expect((await scan({ stationId: gift, code: WANG.empNo })).json).toMatchObject({ status: 'ok', rehearsal: true, passedCount: 1 });
+    expect((await scan({ stationId: gift, code: LEE.empNo })).json).toMatchObject({ status: 'error', reason: 'sold_out', rehearsal: true });
+    expect(await env.DB.prepare('SELECT passed_count FROM stations WHERE id = ?').bind(gift).first('passed_count')).toBe(0);
   });
 });
