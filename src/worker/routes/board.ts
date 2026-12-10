@@ -88,9 +88,12 @@ export const boardRoutes = new Hono<AppEnv>()
   .delete('/events/:id/board/images/:imageId', requireAuth, requireUser(), async c => {
     const r = await loadEventFor(c, c.req.param('id'));
     if (!r.ok) return r.response;
-    const [del] = await c.env.DB.batch([
-      c.env.DB.prepare('DELETE FROM board_images WHERE id = ? AND event_id = ?').bind(c.req.param('imageId'), r.event.id),
-      c.env.DB.prepare('UPDATE events SET board_rev = board_rev + 1 WHERE id = ?').bind(r.event.id),
+    const imageId = c.req.param('imageId');
+    // 圖片存在才更新版本號，刪不存在的圖片不會讓所有看板重新下載
+    const [, del] = await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE events SET board_rev = board_rev + 1 WHERE id = ? AND EXISTS (SELECT 1 FROM board_images WHERE id = ? AND event_id = ?)')
+        .bind(r.event.id, imageId, r.event.id),
+      c.env.DB.prepare('DELETE FROM board_images WHERE id = ? AND event_id = ?').bind(imageId, r.event.id),
     ]);
     if (!del!.meta.changes) return apiError(c, 404, 'not_found', '找不到這張圖片');
     await audit(c, 'board_image_delete', eventLabel(r.event));

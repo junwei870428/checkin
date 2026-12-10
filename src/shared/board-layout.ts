@@ -83,8 +83,8 @@ function parseWidget(v: unknown, where: string): R<BoardWidget> {
     case 'hero': case 'list': case 'stats': case 'clock':
       return { ok: true, value: { type: w.type } };
     case 'images': {
-      if (!Array.isArray(w.ids) || w.ids.length === 0) return fail(`${where}的圖片輪播至少要放一張圖片`);
-      if (w.ids.length > BOARD_IMAGES_MAX || !w.ids.every(x => typeof x === 'string' && BOARD_IMAGE_ID.test(x))) return fail(`${where}的圖片輪播格式不對`);
+      // 允許沒有圖片：圖庫裡的圖片被刪光時不會讓整份設定存不了，看板上會跳過這個元件
+      if (!Array.isArray(w.ids) || w.ids.length > BOARD_IMAGES_MAX || !w.ids.every(x => typeof x === 'string' && BOARD_IMAGE_ID.test(x))) return fail(`${where}的圖片輪播格式不對`);
       if (!int(w.seconds, 3, 60)) return fail(`${where}的圖片每張停留秒數要在 3～60 秒之間`);
       return { ok: true, value: { type: 'images', ids: [...new Set(w.ids as string[])], seconds: w.seconds } };
     }

@@ -124,20 +124,22 @@ export function BoardView({ data, offline = false, preview = false, imageUrl, re
 /** 一個區塊：多個元件時每隔 zone.seconds 秒換下一個 */
 function Zone({ area, zone, d }: { area: string; zone: BoardZone; d: WidgetData }) {
   const [i, setI] = useState(0);
-  const n = zone.widgets.length;
+  // 沒有圖片的圖片輪播跳過
+  const widgets = zone.widgets.filter(w => w.type !== 'images' || w.ids.length > 0);
+  const n = widgets.length;
   useEffect(() => {
     setI(0);
     if (n < 2) return;
     const t = setInterval(() => setI(x => (x + 1) % n), zone.seconds * 1000);
     return () => clearInterval(t);
   }, [n, zone.seconds]);
-  const w = zone.widgets[i % Math.max(n, 1)];
+  const w = widgets[i % Math.max(n, 1)];
   return (
     <Box sx={{ gridArea: { md: area }, minHeight: 0, minWidth: 0, height: { xs: '70vh', md: 'auto' }, containerType: 'size', position: 'relative' }}>
       {w && <Box key={i} sx={{ position: 'absolute', inset: 0 }}><Widget w={w} d={d} /></Box>}
       {n > 1 && (
         <Box aria-hidden sx={{ position: 'absolute', right: 16, bottom: 10, display: 'flex', gap: 0.75 }}>
-          {zone.widgets.map((_, k) => <Dot key={k} on={k === i % n} />)}
+          {widgets.map((_, k) => <Dot key={k} on={k === i % n} />)}
         </Box>
       )}
     </Box>
@@ -183,7 +185,8 @@ function Reveal({ mode, claims, demo }: { mode: BoardReveal; claims: Claim[]; de
   }, [ids]);
 
   useEffect(() => {
-    if (demo && claims[0]) setQueue([claims[0]]);
+    // 複製一份，播放中再按也會從頭播
+    if (demo && claims[0]) setQueue([{ ...claims[0] }]);
   }, [demo]);
 
   const cur = queue[0];
@@ -194,7 +197,7 @@ function Reveal({ mode, claims, demo }: { mode: BoardReveal; claims: Claim[]; de
     return () => clearTimeout(t);
   }, [cur]);
   if (!cur || mode === 'none') return null;
-  return <RevealCard key={`${cur.key}:${cur.at}`} claim={cur} roll={roll} names={claims.map(c => c.winnerName ?? '').filter(Boolean)} />;
+  return <RevealCard key={`${cur.key}:${cur.at}:${demo}`} claim={cur} roll={roll} names={claims.map(c => c.winnerName ?? '').filter(Boolean)} />;
 }
 
 function RevealCard({ claim, roll, names }: { claim: Claim; roll: boolean; names: string[] }) {

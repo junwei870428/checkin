@@ -206,7 +206,7 @@ function ImagesFields({ w, onChange, eventId, images, setImages, setT, setError 
             </IconButton>
           </Box>
         ))}
-        {w.ids.length === 0 && <Typography variant="body2" color="text.secondary">還沒有選圖片</Typography>}
+        {w.ids.length === 0 && <Typography variant="body2" color="text.secondary">還沒有選圖片，看板上會跳過這個元件</Typography>}
       </Stack>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
         <Button size="small" startIcon={<UploadFileIcon />} disabled={busy || images.length >= BOARD_IMAGES_MAX} onClick={() => fileRef.current?.click()}>

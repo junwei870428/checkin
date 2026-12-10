@@ -132,17 +132,13 @@ export const contrast = (a: string, b: string) => {
 export const readable = (fg: string, bg: string, min = 4.5, dark = '#2A1A14') =>
   contrast(fg, bg) >= min ? fg : contrast(dark, bg) >= contrast('#FFFFFF', bg) ? dark : '#FFFFFF';
 
-/** 拿掉已經刪除的圖片；圖片輪播變空的就整個拿掉 */
+/** 拿掉已經刪除的圖片；圖片輪播變空時保留元件（看板上會跳過），設定才能照常儲存 */
 export function withImages(t: BoardTheme, exists: Set<string>): BoardTheme {
   return {
     ...t,
     zones: t.zones.map(z => ({
       ...z,
-      widgets: z.widgets.flatMap((w): BoardWidget[] => {
-        if (w.type !== 'images') return [w];
-        const ids = w.ids.filter(id => exists.has(id));
-        return ids.length ? [{ ...w, ids }] : [];
-      }),
+      widgets: z.widgets.map((w): BoardWidget => (w.type === 'images' ? { ...w, ids: w.ids.filter(id => exists.has(id)) } : w)),
     })),
   };
 }

@@ -183,7 +183,6 @@ describe('得獎看板', () => {
         [{ zones: [{ widgets: [{ type: 'notice', title: ' ', text: '' }], seconds: 15 }, { widgets: [{ type: 'list' }], seconds: 15 }] }, '「左」區的文字公告請填標題或內容'],
         [{ zones: [{ widgets: [{ type: 'countdown', label: '', at: 0, done: '' }], seconds: 15 }, { widgets: [{ type: 'list' }], seconds: 15 }] }, '「左」區的倒數計時請設定目標時間'],
         [{ zones: [{ widgets: [{ type: 'qr', url: 'javascript:alert(1)', caption: '' }], seconds: 15 }, { widgets: [{ type: 'list' }], seconds: 15 }] }, '「左」區的 QR Code 請填 http:// 或 https:// 開頭的網址'],
-        [{ zones: [{ widgets: [{ type: 'images', ids: [], seconds: 8 }], seconds: 15 }, { widgets: [{ type: 'list' }], seconds: 15 }] }, '「左」區的圖片輪播至少要放一張圖片'],
         [{ zones: [{ widgets: [{ type: 'images', ids: ['../x'], seconds: 8 }], seconds: 15 }, { widgets: [{ type: 'list' }], seconds: 15 }] }, '「左」區的圖片輪播格式不對'],
         [{ ticker: '字'.repeat(201) }, '跑馬燈最多 200 個字'],
         [{ reveal: 'boom' }, '請選擇得獎揭曉效果'],
@@ -217,6 +216,9 @@ describe('得獎看板', () => {
       await env.DB.prepare('UPDATE events SET board_theme = ? WHERE id = ?').bind(old('list'), ev.id).run();
       const t = (await board(token)).json.theme;
       expect([t.layout, t.zones]).toEqual(['single', [{ widgets: [{ type: 'list' }], seconds: 15 }]]);
+      await env.DB.prepare('UPDATE events SET board_theme = ? WHERE id = ?').bind(old('hero'), ev.id).run();
+      const h = (await board(token)).json.theme;
+      expect([h.layout, h.zones]).toEqual(['single', [{ widgets: [{ type: 'hero' }], seconds: 15 }]]);
     });
 
     it('資料庫裡的設定壞掉時看板用預設外觀', async () => {
@@ -259,7 +261,7 @@ describe('得獎看板', () => {
       expect((await call(env, 'GET', `/api/board/${token}/images/${a}`)).status).toBe(404);
 
       await call(env, 'DELETE', `/api/events/${ev.id}/board/images/${b}`, { cookie: owner.cookie });
-      expect((await board(token)).json.theme.zones[1]!.widgets).toEqual([{ type: 'list' }]);
+      expect((await board(token)).json.theme.zones[1]!.widgets).toEqual([{ type: 'list' }, { type: 'images', ids: [], seconds: 8 }]);
       expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action IN ('board_image_add', 'board_image_delete')").first('n')).toBe(4);
     });
 
@@ -283,7 +285,22 @@ describe('得獎看板', () => {
       const otherToken = (await call<BoardLink>(env, 'POST', `/api/events/${mine.id}/board`, { cookie: other.cookie })).json.token!;
       expect((await call(env, 'GET', `/api/board/${otherToken}/images/${id}`)).status).toBe(404);
       expect((await call(env, 'GET', `/api/board/${await link()}/images/${id}`)).status).toBe(200);
+      const rev = () => env.DB.prepare('SELECT board_rev FROM events WHERE id = ?').bind(ev.id).first<number>('board_rev');
+      const before = await rev();
       expect((await call(env, 'DELETE', `/api/events/${ev.id}/board/images/nope`, { cookie: owner.cookie })).status).toBe(404);
+      expect(await rev()).toBe(before);
+    });
+
+    it('區塊只放圖片輪播、圖片被刪光後，讀回來的設定仍然可以照常儲存', async () => {
+      const { env, ev, owner } = await setup();
+      const id = (await upload(env, ev.id, owner.cookie, PNG)).json.id;
+      const theme: BoardTheme = { ...DEFAULT_BOARD_THEME, zones: [{ widgets: [{ type: 'images', ids: [id], seconds: 8 }], seconds: 15 }, { widgets: [{ type: 'list' }], seconds: 15 }] };
+      expect((await call(env, 'PUT', `/api/events/${ev.id}/board/theme`, { cookie: owner.cookie, body: theme })).status).toBe(200);
+      await call(env, 'DELETE', `/api/events/${ev.id}/board/images/${id}`, { cookie: owner.cookie });
+      const back = (await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json.theme;
+      expect(back.zones[0]).toEqual({ widgets: [{ type: 'images', ids: [], seconds: 8 }], seconds: 15 });
+      const res = await call(env, 'PUT', `/api/events/${ev.id}/board/theme`, { cookie: owner.cookie, body: { ...back, title: '改標題' } });
+      expect(res.status).toBe(200);
     });
   });
 });
