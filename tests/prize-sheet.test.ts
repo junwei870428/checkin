@@ -24,6 +24,11 @@ describe('parsePrizeWorkbook', () => {
     expect(parsePrizeWorkbook(book([]))).toEqual({ ok: false, error: '檔案裡沒有資料' });
   });
 
+  it('獎項名稱超過 100 個字時指出哪一列，100 個字可以匯入', () => {
+    expect(parsePrizeWorkbook(book([['編號', '獎項'], [1, 'A'.repeat(100)], [2, 'B'.repeat(101)]]))).toEqual({ ok: false, error: '第 3 列的獎項名稱太長（101 個字，最多 100 個字）' });
+    expect(parsePrizeWorkbook(book([['編號', '獎項'], [1, 'A'.repeat(100)]]))).toMatchObject({ ok: true });
+  });
+
   it('下載的檔案可以原樣匯入', () => {
     const prizes = [{ no: 3, name: '禮券', winner: '002001' }, { no: 4, name: '耳機', winner: null }];
     expect(parsePrizeWorkbook(prizeTemplate(prizes))).toEqual({ ok: true, prizes });

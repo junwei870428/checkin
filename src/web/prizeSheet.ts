@@ -1,5 +1,5 @@
 import { read, utils, type WorkBook } from 'xlsx';
-import type { PrizeInput } from '../shared/events-admin';
+import { PRIZE_NAME_MAX, type PrizeInput } from '../shared/events-admin';
 import { FIELD_ALIASES, normHeader, sheetRows } from './excel';
 
 const COLUMNS = {
@@ -25,6 +25,8 @@ export function parsePrizeWorkbook(wb: WorkBook): PrizeSheet {
   for (const x of body) {
     const n = Number(x.cells[no]);
     if (!/^\d+$/.test(x.cells[no]) || n < 1) return { ok: false, error: `第 ${x.r} 列的編號「${x.cells[no]}」不是正整數` };
+    const len = x.cells[name].trim().length;
+    if (len > PRIZE_NAME_MAX) return { ok: false, error: `第 ${x.r} 列的獎項名稱太長（${len} 個字，最多 ${PRIZE_NAME_MAX} 個字）` };
     prizes.push({ no: n, name: x.cells[name], winner: winner < 0 ? null : x.cells[winner] || null });
   }
   return { ok: true, prizes };
