@@ -1,0 +1,330 @@
+// 使用說明書截圖：在本機示範資料上，依角色操作真實畫面並截圖。由 make.mjs 呼叫。
+import { launch } from './browser.mjs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { renderSVG } from 'uqr';
+import * as XLSX from 'xlsx';
+
+const DESK = { width: 1280, height: 800 };
+const PHONE = { width: 390, height: 844 };
+const H = 3600_000;
+const FAKE_CAM = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'];
+const ctxOpts = vp => ({ viewport: vp, deviceScaleFactor: 2, locale: 'zh-TW', timezoneId: 'Asia/Taipei', colorScheme: 'light' });
+const phoneOpts = () => ({ ...ctxOpts(PHONE), isMobile: true, hasTouch: true, permissions: ['camera'] });
+
+export async function capture({ base: BASE, out, user, pass }) {
+  const OUT = resolve(out);
+  mkdirSync(OUT, { recursive: true });
+  const shot = async (page, name, opts = {}) => {
+    await page.waitForTimeout(opts.wait ?? 500);
+    await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: !!opts.full, clip: opts.clip });
+    console.log('shot', name);
+  };
+  const dialogShot = async (page, name) => {
+    const d = page.getByRole('dialog');
+    await d.waitFor();
+    await page.waitForTimeout(500);
+    await d.screenshot({ path: `${OUT}/${name}.png` });
+    console.log('shot', name);
+  };
+  const apiOf = page => async (m, p, b) => {
+    const r = await page.evaluate(async ([m, p, b]) => {
+      const r = await fetch(`/api${p}`, { method: m, headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: m === 'GET' ? undefined : JSON.stringify(b ?? {}) });
+      return { status: r.status, body: await r.json().catch(() => null) };
+    }, [m, p, b]);
+    if (r.status >= 300) throw new Error(`${m} ${p}: ${r.status} ${JSON.stringify(r.body)}`);
+    return r.body;
+  };
+  const staffLogin = async (page, s) => {
+    await page.goto(`${BASE}/login`);
+    await page.getByLabel('報到帳號').fill(s.account);
+    await page.getByLabel('PIN 碼').fill(s.pin);
+    await page.getByRole('button', { name: '登入報到' }).click();
+    await page.waitForURL('**/checkin/stations');
+  };
+
+  const browser = await launch(FAKE_CAM);
+  try {
+    /* ---------- 系統管理員登入與示範資料 ---------- */
+    const a = await browser.newContext(ctxOpts(DESK));
+    const ap = await a.newPage();
+    await ap.goto(`${BASE}/login`);
+    await ap.getByRole('tab', { name: '管理後台' }).click();
+    await ap.getByLabel('帳號', { exact: true }).fill(user);
+    await ap.getByLabel('密碼', { exact: true }).fill(pass);
+    await shot(ap, 'a-login');
+    await ap.getByRole('button', { name: '登入後台' }).click();
+    await ap.waitForURL('**/admin/events');
+    const api = apiOf(ap);
+
+    // 進行中的尾牙（全公司）；明天開始、演練中的家庭日（只限台中廠）
+    const now = Date.now();
+    const ev = await api('POST', '/events', { name: '2026 年終尾牙', code: 'XMAS', startAt: now - H, endAt: now + 4 * H });
+    const ev2 = await api('POST', '/events', { name: '2027 員工家庭日', code: 'FAMILY', startAt: now + 20 * H, endAt: now + 26 * H });
+    const d2 = await api('GET', `/events/${ev2.id}`);
+    await api('PUT', `/events/${ev2.id}`, {
+      name: d2.name, startAt: d2.startAt, endAt: d2.endAt, version: d2.version,
+      scope: { type: 'plants', plants: ['台中廠'] },
+      stations: d2.stations.map(s => ({ id: s.id, name: s.name, requireCheckin: s.requireCheckin })),
+    });
+    await api('POST', `/events/${ev2.id}/rehearsal`, { on: true });
+    // 尾牙的禮品關卡：紀念品限量 40 份，另加一個摸彩領獎關卡與 12 個獎項
+    const d1 = await api('GET', `/events/${ev.id}`);
+    await api('PUT', `/events/${ev.id}`, {
+      name: d1.name, startAt: d1.startAt, endAt: d1.endAt, version: d1.version, scope: d1.scope,
+      stations: [
+        { id: d1.stations[0].id, name: '入場報到', requireCheckin: false },
+        { id: d1.stations[1].id, name: '領取紀念品', requireCheckin: true, giftMode: 'souvenir', giftQuantity: 40 },
+        { name: '摸彩領獎', requireCheckin: true, giftMode: 'prize' },
+      ],
+    });
+    const prizeStation = (await api('GET', `/events/${ev.id}`)).stations[2].id;
+    const PRIZES = ['頭獎 iPad Air', '二獎 禮券 5,000 元', '三獎 氣炸鍋', '四獎 藍牙耳機', '五獎 禮券 2,000 元', '六獎 保溫瓶', '七獎 行動電源',
+      '八獎 禮券 1,000 元', '九獎 咖啡券', '十獎 電影票', '十一獎 雨傘', '十二獎 環保餐具'];
+    const WINNERS = ['001017', '001004', '001023', '001011', '001026', '001002', '001019', '001008', '001014', '001021'];
+    await api('PUT', `/events/${ev.id}/stations/${prizeStation}/prizes`, {
+      prizes: PRIZES.map((name, i) => ({ no: i + 1, name, winner: WINNERS[i] ?? null })),
+    });
+    // 陳大同（001003）同時是兩場活動的工作人員，用來示範掃識別證登入時選場次
+    const staff = await api('POST', `/events/${ev.id}/staff`, { holders: ['王小明', '李小華', '001003', '林美玲'] });
+    const staff2 = await api('POST', `/events/${ev2.id}/staff`, { holders: ['001003', '蔡宗翰'] });
+
+    const codes = Array.from({ length: 45 }, (_, i) => String(1001 + i).padStart(6, '0'));
+    {
+      const sctx = await browser.newContext(ctxOpts(DESK));
+      const sp = await sctx.newPage();
+      await staffLogin(sp, staff[1]);
+      const me = await apiOf(sp)('GET', '/me');
+      const [ck, gift, prize] = me.stations;
+      for (const c of codes.slice(0, 28)) await apiOf(sp)('POST', '/checkin/scan', { stationId: ck.id, code: c });
+      for (const c of codes.slice(0, 12)) await apiOf(sp)('POST', '/checkin/scan', { stationId: gift.id, code: c });
+      for (const c of ['001017', '001004', '001023']) await apiOf(sp)('POST', '/checkin/scan', { stationId: prize.id, code: c });
+      await sctx.close();
+      const sctx2 = await browser.newContext(ctxOpts(DESK));
+      const sp2 = await sctx2.newPage();
+      await staffLogin(sp2, staff2[1]);
+      const me2 = await apiOf(sp2)('GET', '/me');
+      for (const c of codes.slice(0, 5)) await apiOf(sp2)('POST', '/checkin/scan', { stationId: me2.stations[0].id, code: c });
+      await sctx2.close();
+    }
+
+    /* ---------- 活動承辦人 ---------- */
+    await ap.goto(`${BASE}/admin/events`);
+    await shot(ap, 'a-events', { wait: 1200 });
+
+    await ap.getByRole('button', { name: '建立活動' }).click();
+    await ap.getByLabel('活動名稱').fill('2027 春酒');
+    await ap.getByLabel('帳號代碼').fill('SPRING');
+    await shot(ap, 'e-create');
+    await ap.getByRole('button', { name: '取消' }).click();
+
+    const tab = async (id, t, name, opts) => { await ap.goto(`${BASE}/admin/events/${id}?tab=${t}`); await shot(ap, name, { wait: 1500, ...opts }); };
+    await tab(ev.id, 'overview', 'e-overview');
+    await ap.goto(`${BASE}/admin/events/${ev.id}?tab=roster`);
+    await ap.locator('tbody tr').filter({ hasText: '001001' }).waitFor();
+    await ap.locator('tbody tr').filter({ hasText: '001001' }).getByRole('button', { name: '撤銷' }).click();
+    await dialogShot(ap, 'e-roster-void');
+    await ap.getByRole('dialog').getByRole('button', { name: '取消' }).click();
+    await ap.getByRole('button', { name: '未通過' }).click();
+    await shot(ap, 'e-roster-pending');
+
+    const [dl] = await Promise.all([ap.waitForEvent('download'), ap.getByRole('button', { name: '紙本簽到表' }).click()]);
+    await dl.saveAs(`${OUT}/paper.xlsx`);
+
+    await tab(ev.id, 'staff', 'e-staff');
+    await ap.getByLabel('使用人工號或姓名（一行一位）').fill('001005\n黃淑芬');
+    await shot(ap, 'e-staff-form');
+    await ap.getByRole('button', { name: /產生 2 組帳號/ }).click();
+    await ap.getByRole('dialog').waitFor();
+    await shot(ap, 'e-slips', { wait: 800 });
+    await ap.getByRole('button', { name: '關閉' }).click();
+    await ap.getByRole('button', { name: '更換使用人' }).first().click();
+    await dialogShot(ap, 'e-rename');
+    await ap.getByRole('button', { name: '取消' }).click();
+    await tab(ev.id, 'settings', 'e-settings', { full: true });
+    await tab(ev.id, 'prizes', 'e-prizes', { full: true });
+
+    await ap.goto(`${BASE}/admin/events/${ev2.id}?tab=overview`);
+    await shot(ap, 'e-open-now', { wait: 1500, clip: { x: 0, y: 0, width: DESK.width, height: 400 } });
+    await tab(ev2.id, 'settings', 'e-settings-rehearsal', { full: true });
+    await ap.goto(`${BASE}/admin/events/${ev2.id}?tab=roster`);
+    await ap.getByRole('button', { name: '臨時加入人員' }).click();
+    await ap.getByLabel('工號').fill('001035');
+    await ap.getByRole('button', { name: '查詢' }).click();
+    await ap.getByText('請確認是這位員工').waitFor();
+    await dialogShot(ap, 'e-add-member');
+    await ap.getByRole('button', { name: '確認加入' }).click();
+    await ap.getByText('臨時加入', { exact: true }).waitFor();
+
+    // 後台直接掃描報到
+    await ap.goto(`${BASE}/admin/events/${ev.id}?tab=overview`);
+    await ap.getByRole('link', { name: '掃描報到' }).click();
+    await ap.waitForURL('**/checkin/stations');
+    await ap.getByText('入場報到').first().click();
+    await ap.waitForURL('**/checkin?station=*');
+    await ap.waitForTimeout(1500);
+    if (await ap.getByRole('button', { name: '掃描槍' }).count()) await ap.getByRole('button', { name: '掃描槍' }).click();
+    const deskInput = ap.getByPlaceholder('等待掃描…');
+    await deskInput.fill('001030');
+    await deskInput.press('Enter');
+    const deskOverlay = ap.locator('[role=alert]').filter({ hasText: '點一下畫面繼續' });
+    await deskOverlay.waitFor({ timeout: 8000 });
+    await deskOverlay.click();
+    await shot(ap, 'e-scan', { wait: 600 });
+
+    /* ---------- 系統管理員 ---------- */
+    await ap.goto(`${BASE}/admin/employees`);
+    await shot(ap, 'a-employees', { wait: 1200 });
+    const rows = codes.slice(0, 44).map((c, i) => ({ 部門: i < 11 ? '人資室' : i < 22 ? '製造一課' : i < 33 ? '資訊室' : '品保課', 工號: c, 廠別: i < 33 ? '台中廠' : '高雄廠', 姓名: `員工${i}` }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), '員工資料');
+    writeFileSync(`${OUT}/import.xlsx`, XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
+    await ap.locator('input[type=file]').setInputFiles(`${OUT}/import.xlsx`);
+    await ap.getByRole('dialog').waitFor();
+    await shot(ap, 'a-import-preview', { wait: 1000 });
+    await ap.getByRole('button', { name: '取消' }).click();
+    await ap.getByRole('dialog').waitFor({ state: 'detached' });
+    await ap.getByRole('button', { name: '新增員工' }).click();
+    const empDialog = ap.getByRole('dialog');
+    await empDialog.getByLabel('工號').fill('001046');
+    await empDialog.getByLabel('姓名').fill('周子晴');
+    await empDialog.getByLabel('部門').fill('資訊室');
+    await empDialog.getByLabel('廠別').fill('台中廠');
+    await dialogShot(ap, 'a-employee-new');
+    await empDialog.getByRole('button', { name: '取消' }).click();
+
+    await ap.goto(`${BASE}/admin/accounts`);
+    await ap.waitForTimeout(800);
+    await ap.getByRole('button', { name: '新增承辦人' }).click();
+    await ap.getByLabel('名稱').fill('彰化廠福委會');
+    await ap.getByLabel('登入帳號').fill('welfare');
+    await dialogShot(ap, 'a-account-new');
+    await ap.getByRole('dialog').getByRole('button', { name: '新增' }).click();
+    await ap.getByText('密碼只會顯示這一次').waitFor();
+    await dialogShot(ap, 'a-account-password');
+    await ap.getByRole('button', { name: '我記下來了' }).click();
+    await shot(ap, 'a-accounts', { wait: 800 });
+
+    // 修改密碼與通行金鑰：用 Chromium 的虛擬驗證器代替 Face ID／指紋
+    const cdp = await a.newCDPSession(ap);
+    await cdp.send('WebAuthn.enable');
+    await cdp.send('WebAuthn.addVirtualAuthenticator', {
+      options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    const keyMenu = async item => {
+      await ap.getByRole('button', { name: '密碼與通行金鑰' }).click();
+      await ap.getByRole('menuitem', { name: item }).waitFor();
+    };
+    await keyMenu('修改密碼');
+    await shot(ap, 'a-key-menu', { clip: { x: DESK.width - 420, y: 0, width: 420, height: 200 } });
+    await ap.getByRole('menuitem', { name: '修改密碼' }).click();
+    await dialogShot(ap, 'a-password');
+    await ap.getByRole('dialog').getByRole('button', { name: '取消' }).click();
+    await keyMenu('通行金鑰');
+    await ap.getByRole('menuitem', { name: '通行金鑰' }).click();
+    await ap.getByRole('dialog').getByText('還沒有新增通行金鑰').waitFor();
+    await ap.getByRole('button', { name: '新增通行金鑰' }).click();
+    await ap.getByRole('dialog').getByText(/新增於/).waitFor({ timeout: 15_000 });
+    await dialogShot(ap, 'a-passkeys');
+    await ap.getByRole('dialog').getByRole('button', { name: '關閉' }).click();
+
+    await ap.goto(`${BASE}/admin/audit`);
+    await shot(ap, 'a-audit', { wait: 1200 });
+    await a.close();
+
+    /* ---------- 報到人員（手機） ---------- */
+    const m = await browser.newContext(phoneOpts());
+    const mp = await m.newPage();
+    await mp.goto(`${BASE}/login`);
+    await mp.getByRole('button', { name: '掃描 QR code 登入' }).click();
+    await mp.locator('video').first().waitFor({ timeout: 10_000 });
+    await shot(mp, 's-login-camera', { wait: 1500 });
+    await mp.getByRole('button', { name: '取消掃描' }).click();
+    await mp.getByLabel('報到帳號').fill(staff[0].account);
+    await mp.getByLabel('PIN 碼').fill(staff[0].pin);
+    await shot(mp, 's-login');
+    await mp.getByRole('button', { name: '登入報到' }).click();
+    await mp.waitForURL('**/checkin/stations');
+    await shot(mp, 's-stations', { wait: 1000 });
+    await mp.getByText('入場報到').first().click();
+    await mp.waitForURL('**/checkin?station=*');
+    await mp.waitForTimeout(2500);
+    await shot(mp, 's-camera');
+    await mp.getByRole('button', { name: '掃描槍' }).click();
+    await shot(mp, 's-scanner');
+    const overlay = mp.locator('[role=alert]').filter({ hasText: '點一下畫面繼續' });
+    const scan = async (page, code, name) => {
+      const input = page.getByPlaceholder('等待掃描…');
+      await input.fill(code);
+      await input.press('Enter');
+      const o = page.locator('[role=alert]').filter({ hasText: '點一下畫面繼續' });
+      await o.waitFor({ timeout: 8000 });
+      if (name) await shot(page, name, { wait: 250 });
+      await o.click();
+      await page.waitForTimeout(300);
+    };
+    await scan(mp, '001040', 's-ok');
+    await scan(mp, '001001', 's-dup');
+    await scan(mp, '999999', 's-error');
+    await mp.getByRole('button', { name: '手動' }).click();
+    await mp.getByLabel('姓名或工號').fill('胡家');
+    await shot(mp, 's-manual', { wait: 800 });
+    await mp.getByRole('button', { name: '掃描槍' }).click();
+    await mp.waitForTimeout(400);
+    await m.setOffline(true);
+    await scan(mp, '001041', 's-queued');
+    await scan(mp, '001042');
+    await shot(mp, 's-offline', { wait: 600, full: true });
+    await m.setOffline(false);
+    await mp.locator('.MuiSnackbar-root').filter({ hasText: /已補送/ }).waitFor({ timeout: 25_000 });
+    await shot(mp, 's-replayed', { wait: 300, full: true });
+    await overlay.waitFor({ state: 'detached' }).catch(() => {});
+    await mp.getByRole('button', { name: '撤銷' }).first().click();
+    await shot(mp, 's-void', { wait: 400 });
+    await mp.getByRole('dialog').getByRole('button', { name: '取消' }).click();
+
+    // 禮品關卡：領獎、不在得獎名單、離線時不能登記
+    const station = async id => {
+      await mp.goto(`${BASE}/checkin?station=${id}`);
+      await mp.getByRole('button', { name: '掃描槍' }).click();
+      await mp.waitForTimeout(800);
+    };
+    await station(prizeStation);
+    await scan(mp, '001008', 's-prize');
+    await scan(mp, '001020', 's-not-winner');
+    await station(d1.stations[1].id);
+    await shot(mp, 's-souvenir', { wait: 400 });
+    await m.setOffline(true);
+    await scan(mp, '001015', 's-gift-offline');
+    await m.setOffline(false);
+    await m.close();
+
+    /* ---------- 掃識別證登入（模擬鏡頭播放 001003 的 QR code） ---------- */
+    const gp = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    await gp.setContent(`<html><body style="margin:0;background:#9a9a9a;display:grid;place-items:center;height:480px"><div style="background:#fff;padding:14px;width:220px">${renderSVG('001003')}</div></body></html>`);
+    const jpg = await gp.screenshot({ type: 'jpeg', quality: 85 });
+    await gp.close();
+    const cam = `${OUT}/badge.mjpeg`;
+    writeFileSync(cam, Buffer.concat(Array(30).fill(jpg)));
+    const bb = await launch([...FAKE_CAM, `--use-file-for-fake-video-capture=${cam}`]);
+    try {
+      const bctx = await bb.newContext(phoneOpts());
+      const bp = await bctx.newPage();
+      await bp.goto(`${BASE}/login`);
+      await bp.getByRole('button', { name: '掃描 QR code 登入' }).click();
+      await bp.getByText('請選擇要登入的活動').waitFor({ timeout: 15_000 });
+      await shot(bp, 's-badge-choose', { wait: 600 });
+      await bp.getByRole('button', { name: /員工家庭日/ }).click();
+      await bp.waitForURL('**/checkin/stations');
+      await bp.getByText('入場報到').first().click();
+      await bp.waitForURL('**/checkin?station=*');
+      await bp.waitForTimeout(1500);
+      await bp.getByRole('button', { name: '掃描槍' }).click();
+      await scan(bp, '001010', 's-rehearsal');
+    } finally {
+      await bb.close().catch(() => {});
+    }
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
