@@ -5,7 +5,7 @@ import SaveIcon from '@mui/icons-material/Save';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import {
   Alert, Box, Button, Chip, IconButton, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  TextField, Tooltip, Typography,
+  TextField, Tooltip, Typography, useMediaQuery,
 } from '@mui/material';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isPrizeMode } from '../../../../shared/event';
@@ -27,6 +27,8 @@ interface DraftPrize {
   saved: PrizeRow | null;
 }
 
+const EMPTY = '還沒有獎項。請按「新增一項」或「匯入 Excel」。';
+
 let seq = 0;
 const toDraft = (p: PrizeRow): DraftPrize => ({ key: `p-${++seq}`, no: String(p.no), name: p.name, winner: p.winner ?? '', saved: p });
 const fromInput = (p: PrizeInput, saved: PrizeRow[]): DraftPrize => {
@@ -44,6 +46,7 @@ export default function PrizesTab({ event }: EventTabProps) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const narrow = useMediaQuery('(max-width:700px)', { noSsr: true });
   const base = `/events/${encodeURIComponent(event.id)}/stations/${encodeURIComponent(stationId)}/prizes`;
 
   const load = useCallback(() => {
@@ -103,6 +106,40 @@ export default function PrizesTab({ event }: EventTabProps) {
     notify(`已讀入 ${r.prizes.length} 項，確認無誤後請按「儲存」`, 'info');
   };
 
+  /** 一項獎項的各個欄位，桌機放進表格、手機放進卡片 */
+  const cells = (d: DraftPrize) => {
+    const s = d.saved;
+    const locked = s?.claimedAt != null;
+    const sameWinner = s && (s.winner ?? '') === d.winner.trim();
+    return {
+      no: (
+        <TextField size="small" fullWidth value={d.no} disabled={locked} error={badNo(d)} onChange={e => set(d.key, { no: e.target.value })}
+          slotProps={{ htmlInput: { inputMode: 'numeric', 'aria-label': '編號' } }} />
+      ),
+      name: (
+        <TextField size="small" fullWidth value={d.name} error={!d.name.trim() || d.name.trim().length > PRIZE_NAME_MAX} onChange={e => set(d.key, { name: e.target.value })}
+          placeholder="獎項名稱" slotProps={{ htmlInput: { maxLength: PRIZE_NAME_MAX, 'aria-label': '獎項名稱' } }} />
+      ),
+      winner: draw
+        ? <Typography variant="body2" color={d.winner ? 'text.primary' : 'text.secondary'}>{d.winner || '尚未領取'}</Typography>
+        : <TextField size="small" fullWidth value={d.winner} disabled={locked} error={badWinner(d)} placeholder="尚未抽出"
+            onChange={e => set(d.key, { winner: e.target.value })} slotProps={{ htmlInput: { 'aria-label': '得獎工號' } }} />,
+      who: badWinner(d)
+        ? <Typography variant="body2" color="error">工號重複</Typography>
+        : sameWinner && s?.winnerName ? `${s.winnerName}｜${s.winnerDept}` : d.winner.trim() ? <Typography variant="body2" color="text.secondary">儲存後顯示</Typography> : null,
+      status: locked ? <Chip size="small" color="success" label={`已領 ${fmtDT(s!.claimedAt!)}`} /> : d.winner.trim() ? <Chip size="small" variant="outlined" label="未領" /> : null,
+      remove: (
+        <Tooltip title={locked ? '已領取，不能刪除' : '刪除'}>
+          <Box component="span">
+            <IconButton aria-label={`刪除第 ${d.no} 項`} disabled={locked} onClick={() => setDraft(x => x.filter(y => y.key !== d.key))}>
+              <DeleteIcon />
+            </IconButton>
+          </Box>
+        </Tooltip>
+      ),
+    };
+  };
+
   return (
     <Stack spacing={2}>
       <Paper variant="outlined" sx={{ p: 3 }}>
@@ -141,65 +178,63 @@ export default function PrizesTab({ event }: EventTabProps) {
           onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importFile(f); }} />
       </Stack>
 
-      <TableContainer component={Paper} variant="outlined">
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell sx={{ width: 90 }}>編號</TableCell>
-              <TableCell>獎項名稱</TableCell>
-              <TableCell sx={{ width: 150 }}>{draw ? '領獎工號' : '得獎工號'}</TableCell>
-              <TableCell>得獎人</TableCell>
-              <TableCell>領取</TableCell>
-              <TableCell align="right" />
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {draft.map(d => {
-              const s = d.saved;
-              const locked = s?.claimedAt != null;
-              const sameWinner = s && (s.winner ?? '') === d.winner.trim();
-              return (
-                <TableRow key={d.key}>
-                  <TableCell>
-                    <TextField size="small" value={d.no} disabled={locked} error={badNo(d)} onChange={e => set(d.key, { no: e.target.value })}
-                      slotProps={{ htmlInput: { inputMode: 'numeric', 'aria-label': '編號' } }} />
-                  </TableCell>
-                  <TableCell>
-                    <TextField size="small" fullWidth value={d.name} error={!d.name.trim() || d.name.trim().length > PRIZE_NAME_MAX} onChange={e => set(d.key, { name: e.target.value })}
-                      slotProps={{ htmlInput: { maxLength: PRIZE_NAME_MAX, 'aria-label': '獎項名稱' } }} />
-                  </TableCell>
-                  <TableCell>
-                    {draw
-                      ? <Typography variant="body2" color={d.winner ? 'text.primary' : 'text.secondary'}>{d.winner || '尚未領取'}</Typography>
-                      : <TextField size="small" value={d.winner} disabled={locked} error={badWinner(d)} placeholder="尚未抽出"
-                          onChange={e => set(d.key, { winner: e.target.value })} slotProps={{ htmlInput: { 'aria-label': '得獎工號' } }} />}
-                  </TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                    {badWinner(d)
-                      ? <Typography variant="body2" color="error">工號重複</Typography>
-                      : sameWinner && s?.winnerName ? `${s.winnerName}｜${s.winnerDept}` : d.winner.trim() ? <Typography variant="body2" color="text.secondary">儲存後顯示</Typography> : ''}
-                  </TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                    {locked ? <Chip size="small" color="success" label={`已領 ${fmtDT(s!.claimedAt!)}`} /> : d.winner.trim() ? <Chip size="small" variant="outlined" label="未領" /> : ''}
-                  </TableCell>
-                  <TableCell align="right">
-                    <Tooltip title={locked ? '已領取，不能刪除' : '刪除'}>
-                      <Box component="span">
-                        <IconButton aria-label={`刪除第 ${d.no} 項`} disabled={locked} onClick={() => setDraft(x => x.filter(y => y.key !== d.key))}>
-                          <DeleteIcon />
-                        </IconButton>
-                      </Box>
-                    </Tooltip>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-            {draft.length === 0 && (
-              <TableRow><TableCell colSpan={6}><Typography variant="body2" color="text.secondary">還沒有獎項。請按「新增一項」或「匯入 Excel」。</Typography></TableCell></TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </TableContainer>
+      {narrow ? (
+        // 手機：一項一張卡片，獎項名稱佔整行
+        <Stack spacing={1}>
+          {draft.map(d => {
+            const c = cells(d);
+            return (
+              <Paper key={d.key} variant="outlined" sx={{ p: 1.5 }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                  <Box sx={{ width: 72, flexShrink: 0 }}>{c.no}</Box>
+                  <Box sx={{ flex: 1, minWidth: 0 }}>{c.name}</Box>
+                  {c.remove}
+                </Stack>
+                <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', mt: 1 }}>
+                  <Typography variant="body2" color="text.secondary">{draw ? '領獎工號' : '得獎工號'}</Typography>
+                  <Box sx={{ minWidth: 0, flex: draw ? undefined : 1 }}>{c.winner}</Box>
+                  {c.who && <Typography variant="body2">{c.who}</Typography>}
+                  {c.status}
+                </Stack>
+              </Paper>
+            );
+          })}
+          {draft.length === 0 && <Typography variant="body2" color="text.secondary">{EMPTY}</Typography>}
+        </Stack>
+      ) : (
+        <TableContainer component={Paper} variant="outlined">
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell sx={{ width: 90 }}>編號</TableCell>
+                <TableCell>獎項名稱</TableCell>
+                <TableCell sx={{ width: 150 }}>{draw ? '領獎工號' : '得獎工號'}</TableCell>
+                <TableCell>得獎人</TableCell>
+                <TableCell>領取</TableCell>
+                <TableCell align="right" />
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {draft.map(d => {
+                const c = cells(d);
+                return (
+                  <TableRow key={d.key}>
+                    <TableCell>{c.no}</TableCell>
+                    <TableCell>{c.name}</TableCell>
+                    <TableCell>{c.winner}</TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{c.who}</TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{c.status}</TableCell>
+                    <TableCell align="right">{c.remove}</TableCell>
+                  </TableRow>
+                );
+              })}
+              {draft.length === 0 && (
+                <TableRow><TableCell colSpan={6}><Typography variant="body2" color="text.secondary">{EMPTY}</Typography></TableCell></TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
 
       {tooMany && <Alert severity="error">獎項最多 {MAX_PRIZES} 項，目前有 {draft.length} 項</Alert>}
       {draft.some(d => /^\d+$/.test(d.no.trim()) && Number(d.no) > PRIZE_NO_MAX) && <Alert severity="error">獎項編號最大是 {PRIZE_NO_MAX}</Alert>}
