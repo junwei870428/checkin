@@ -28,6 +28,7 @@ export const AUDIT_LABELS = {
   event_delete: '刪除活動',
   prize_update: '修改獎項清單',
   board_link_reset: '產生得獎看板連結',
+  board_theme_update: '修改得獎看板外觀',
   staff_create: '產生報到帳號',
   staff_reset_pin: '重設 PIN 碼',
   staff_rename: '更換報到帳號使用人',

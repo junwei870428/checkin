@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BoardData, BoardLink } from '../src/shared/board';
+import { DEFAULT_BOARD_THEME, presetTheme, type BoardData, type BoardLink, type BoardTheme } from '../src/shared/board';
 import type { EventDetail } from '../src/shared/event';
 import { call, makeEnv, seedEmployees, seedEvent, seedStaff, seedUser } from './helpers/d1';
 
@@ -50,6 +50,7 @@ describe('得獎看板', () => {
           { no: 2, name: '二獎 氣炸鍋', winnerName: WANG.name, winnerDept: WANG.dept, at: expect.any(Number) },
         ],
       }],
+      theme: DEFAULT_BOARD_THEME,
     });
     expect(JSON.stringify(res.json)).not.toContain(WANG.empNo);
   });
@@ -79,9 +80,9 @@ describe('得獎看板', () => {
 
   it('承辦人可以查詢連結，別人的活動回 404，並記錄操作', async () => {
     const { env, ev, owner, link } = await setup();
-    expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json).toEqual({ token: null });
+    expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json).toEqual({ token: null, theme: DEFAULT_BOARD_THEME });
     const token = await link();
-    expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json).toEqual({ token });
+    expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json).toEqual({ token, theme: DEFAULT_BOARD_THEME });
     const other = await seedUser(env, { username: 'bob' });
     expect((await call(env, 'POST', `/api/events/${ev.id}/board`, { cookie: other.cookie })).status).toBe(404);
     expect((await call(env, 'GET', `/api/events/${ev.id}/board`)).status).toBe(401);
@@ -126,5 +127,64 @@ describe('得獎看板', () => {
 
     await call(env, 'POST', `/api/events/${ev.id}/clear-rehearsal`, { cookie: owner.cookie });
     await changed();
+
+    await call(env, 'PUT', `/api/events/${ev.id}/board/theme`, { cookie: owner.cookie, body: { ...DEFAULT_BOARD_THEME, title: '年終感恩' } });
+    expect((await changed()).theme.title).toBe('年終感恩');
+  });
+
+  describe('看板外觀', () => {
+    const LOGO = 'data:image/png;base64,iVBORw0KGgo=';
+    const put = (env: ReturnType<typeof makeEnv>, id: string, cookie: string | undefined, body: unknown) =>
+      call<BoardTheme>(env, 'PUT', `/api/events/${id}/board/theme`, { cookie, body });
+    const message = (r: { json: unknown }) => (r.json as { error: { message: string } }).error.message;
+
+    it('承辦人可以存外觀設定，看板與連結查詢都帶出新設定，並記錄操作', async () => {
+      const { env, ev, owner, link, board } = await setup();
+      const theme: BoardTheme = { ...presetTheme('redgold'), title: '  年終感恩餐會 ', subtitle: '謝謝大家', bg: '#abcdef', layout: 'list', scale: 'large', showDept: false, logo: LOGO };
+      const res = await put(env, ev.id, owner.cookie, theme);
+      expect(res.status).toBe(200);
+      const saved = { ...theme, title: '年終感恩餐會', bg: '#ABCDEF' };
+      expect(res.json).toEqual(saved);
+      expect((await board(await link())).json.theme).toEqual(saved);
+      expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json.theme).toEqual(saved);
+      expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'board_theme_update'").first('n')).toBe(1);
+    });
+
+    it('格式不對的設定回 400 並說明原因，不會存進去', async () => {
+      const { env, ev, owner } = await setup();
+      const bad: [Partial<Record<keyof BoardTheme, unknown>>, string][] = [
+        [{ preset: 'neon' }, '請選擇主題'],
+        [{ title: '字'.repeat(41) }, '看板標題最多 40 個字'],
+        [{ subtitle: '字'.repeat(61) }, '副標題最多 60 個字'],
+        [{ bg: 'red' }, '顏色格式不對'],
+        [{ primary: '#12345' }, '顏色格式不對'],
+        [{ layout: 'grid' }, '請選擇版面'],
+        [{ scale: 'huge' }, '請選擇字體大小'],
+        [{ bunting: 'yes' }, '看板外觀設定格式不對'],
+        [{ logo: 'data:text/html;base64,PGgxPg==' }, 'Logo 只能是 PNG、JPG、WebP 或 SVG 圖片'],
+        [{ logo: 'https://example.com/a.png' }, 'Logo 只能是 PNG、JPG、WebP 或 SVG 圖片'],
+        [{ logo: `data:image/png;base64,${'A'.repeat(280_000)}` }, 'Logo 檔案太大，請小於 200KB'],
+      ];
+      for (const [patch, msg] of bad) {
+        const res = await put(env, ev.id, owner.cookie, { ...DEFAULT_BOARD_THEME, ...patch });
+        expect(res.status, JSON.stringify(patch).slice(0, 60)).toBe(400);
+        expect(message(res)).toBe(msg);
+      }
+      expect(await env.DB.prepare('SELECT board_theme FROM events WHERE id = ?').bind(ev.id).first('board_theme')).toBeNull();
+    });
+
+    it('別人的活動回 404，沒登入回 401', async () => {
+      const { env, ev } = await setup();
+      const other = await seedUser(env, { username: 'bob' });
+      expect((await put(env, ev.id, other.cookie, DEFAULT_BOARD_THEME)).status).toBe(404);
+      expect((await put(env, ev.id, undefined, DEFAULT_BOARD_THEME)).status).toBe(401);
+    });
+
+    it('資料庫裡的設定壞掉時看板用預設外觀', async () => {
+      const { env, ev, link, board } = await setup();
+      const token = await link();
+      await env.DB.prepare("UPDATE events SET board_theme = '{bad' WHERE id = ?").bind(ev.id).run();
+      expect((await board(token)).json.theme).toEqual(DEFAULT_BOARD_THEME);
+    });
   });
 });
