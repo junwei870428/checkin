@@ -135,7 +135,8 @@ describe('獎項', () => {
     [[{ no: 1, name: 'A', winner: '999999' }], '員工資料裡沒有這些工號：999999'],
     [[{ no: 1, name: 'A', winner: null }, { no: 1, name: 'B', winner: null }], '第 1 項重複了'],
     [[{ no: 0, name: 'A', winner: null }], '獎項編號要是 1 到 9999 的整數'],
-    [[{ no: 1, name: ' ', winner: null }], '第 1 項的獎項名稱要填 1 到 40 個字'],
+    [[{ no: 1, name: ' ', winner: null }], '第 1 項的獎項名稱沒有填'],
+    [[{ no: 1, name: 'A'.repeat(101), winner: null }], '第 1 項的獎項名稱太長（101 個字，最多 100 個字）'],
     ['x', '獎項格式錯誤'],
   ])('格式或內容錯誤時回 400：%j', async (prizes, message) => {
     const { putPrizes } = await prizeSetup();

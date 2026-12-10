@@ -156,7 +156,7 @@ export default function PrizesTab({ event }: EventTabProps) {
                       slotProps={{ htmlInput: { inputMode: 'numeric', 'aria-label': '編號' } }} />
                   </TableCell>
                   <TableCell>
-                    <TextField size="small" fullWidth value={d.name} error={!d.name.trim()} onChange={e => set(d.key, { name: e.target.value })}
+                    <TextField size="small" fullWidth value={d.name} error={!d.name.trim() || d.name.trim().length > PRIZE_NAME_MAX} onChange={e => set(d.key, { name: e.target.value })}
                       slotProps={{ htmlInput: { maxLength: PRIZE_NAME_MAX, 'aria-label': '獎項名稱' } }} />
                   </TableCell>
                   <TableCell>

@@ -25,7 +25,8 @@ export function parsePrizes(v: unknown): PrizeInput[] | string {
     if (nos.has(n)) return `第 ${n} 項重複了`;
     nos.add(n);
     const name = typeof x?.name === 'string' ? x.name.trim() : '';
-    if (!name || name.length > PRIZE_NAME_MAX) return `第 ${n} 項的獎項名稱要填 1 到 ${PRIZE_NAME_MAX} 個字`;
+    if (!name) return `第 ${n} 項的獎項名稱沒有填`;
+    if (name.length > PRIZE_NAME_MAX) return `第 ${n} 項的獎項名稱太長（${name.length} 個字，最多 ${PRIZE_NAME_MAX} 個字）`;
     const w = x?.winner;
     if (w !== null && w !== undefined && typeof w !== 'string') return `第 ${n} 項的得獎工號格式錯誤`;
     const winner = typeof w === 'string' && w.trim() ? w.trim() : null;
