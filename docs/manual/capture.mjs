@@ -68,6 +68,23 @@ export async function capture({ base: BASE, out, user, pass }) {
       stations: d2.stations.map(s => ({ id: s.id, name: s.name, requireCheckin: s.requireCheckin })),
     });
     await api('POST', `/events/${ev2.id}/rehearsal`, { on: true });
+    // 尾牙的禮品關卡：紀念品限量 40 份，另加一個摸彩領獎關卡與 12 個獎項
+    const d1 = await api('GET', `/events/${ev.id}`);
+    await api('PUT', `/events/${ev.id}`, {
+      name: d1.name, startAt: d1.startAt, endAt: d1.endAt, version: d1.version, scope: d1.scope,
+      stations: [
+        { id: d1.stations[0].id, name: '入場報到', requireCheckin: false },
+        { id: d1.stations[1].id, name: '領取紀念品', requireCheckin: true, giftMode: 'souvenir', giftQuantity: 40 },
+        { name: '摸彩領獎', requireCheckin: true, giftMode: 'prize' },
+      ],
+    });
+    const prizeStation = (await api('GET', `/events/${ev.id}`)).stations[2].id;
+    const PRIZES = ['頭獎 iPad Air', '二獎 禮券 5,000 元', '三獎 氣炸鍋', '四獎 藍牙耳機', '五獎 禮券 2,000 元', '六獎 保溫瓶', '七獎 行動電源',
+      '八獎 禮券 1,000 元', '九獎 咖啡券', '十獎 電影票', '十一獎 雨傘', '十二獎 環保餐具'];
+    const WINNERS = ['001017', '001004', '001023', '001011', '001026', '001002', '001019', '001008', '001014', '001021'];
+    await api('PUT', `/events/${ev.id}/stations/${prizeStation}/prizes`, {
+      prizes: PRIZES.map((name, i) => ({ no: i + 1, name, winner: WINNERS[i] ?? null })),
+    });
     // 陳大同（001003）同時是兩場活動的工作人員，用來示範掃識別證登入時選場次
     const staff = await api('POST', `/events/${ev.id}/staff`, { holders: ['王小明', '李小華', '001003', '林美玲'] });
     const staff2 = await api('POST', `/events/${ev2.id}/staff`, { holders: ['001003', '蔡宗翰'] });
@@ -78,9 +95,10 @@ export async function capture({ base: BASE, out, user, pass }) {
       const sp = await sctx.newPage();
       await staffLogin(sp, staff[1]);
       const me = await apiOf(sp)('GET', '/me');
-      const [ck, gift] = me.stations;
+      const [ck, gift, prize] = me.stations;
       for (const c of codes.slice(0, 28)) await apiOf(sp)('POST', '/checkin/scan', { stationId: ck.id, code: c });
       for (const c of codes.slice(0, 12)) await apiOf(sp)('POST', '/checkin/scan', { stationId: gift.id, code: c });
+      for (const c of ['001017', '001004', '001023']) await apiOf(sp)('POST', '/checkin/scan', { stationId: prize.id, code: c });
       await sctx.close();
       const sctx2 = await browser.newContext(ctxOpts(DESK));
       const sp2 = await sctx2.newPage();
@@ -124,6 +142,7 @@ export async function capture({ base: BASE, out, user, pass }) {
     await dialogShot(ap, 'e-rename');
     await ap.getByRole('button', { name: '取消' }).click();
     await tab(ev.id, 'settings', 'e-settings', { full: true });
+    await tab(ev.id, 'prizes', 'e-prizes', { full: true });
 
     await ap.goto(`${BASE}/admin/events/${ev2.id}?tab=overview`);
     await shot(ap, 'e-open-now', { wait: 1500, clip: { x: 0, y: 0, width: DESK.width, height: 400 } });
@@ -262,6 +281,22 @@ export async function capture({ base: BASE, out, user, pass }) {
     await overlay.waitFor({ state: 'detached' }).catch(() => {});
     await mp.getByRole('button', { name: '撤銷' }).first().click();
     await shot(mp, 's-void', { wait: 400 });
+    await mp.getByRole('dialog').getByRole('button', { name: '取消' }).click();
+
+    // 禮品關卡：領獎、不在得獎名單、離線時不能登記
+    const station = async id => {
+      await mp.goto(`${BASE}/checkin?station=${id}`);
+      await mp.getByRole('button', { name: '掃描槍' }).click();
+      await mp.waitForTimeout(800);
+    };
+    await station(prizeStation);
+    await scan(mp, '001008', 's-prize');
+    await scan(mp, '001020', 's-not-winner');
+    await station(d1.stations[1].id);
+    await shot(mp, 's-souvenir', { wait: 400 });
+    await m.setOffline(true);
+    await scan(mp, '001015', 's-gift-offline');
+    await m.setOffline(false);
     await m.close();
 
     /* ---------- 掃識別證登入（模擬鏡頭播放 001003 的 QR code） ---------- */
