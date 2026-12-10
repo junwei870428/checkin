@@ -8,7 +8,7 @@ import {
   Alert, AppBar, Box, Button, Chip, Container, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, Paper, Stack,
   TextField, ToggleButton, ToggleButtonGroup, Toolbar, Tooltip, Typography, useMediaQuery,
 } from '@mui/material';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import type { CheckinContext, CheckinStation, Device, ScanRequest, ScanResponse, VoidRequest, VoidResponse } from '../../../shared/checkin';
 import { isPrizeMode, STAFF_GRACE_HOURS } from '../../../shared/event';
@@ -136,6 +136,11 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     return () => timers.forEach(clearTimeout);
   }, [event, ctx.event, syncContext]);
 
+  // 現場抽的獎項關卡：先不帶編號送出，伺服器檢查都通過後回 need_prize_no，才跳出輸入扭蛋編號的視窗
+  const [drawFor, setDrawFor] = useState<{ code: string; manual: boolean } | null>(null);
+  const drawOpen = useRef(false);
+  drawOpen.current = drawFor !== null;
+
   const submit = useCallback(async (raw: string, manual = false, prizeNo?: number) => {
     const code = raw.trim();
     if (!code) return;
@@ -152,6 +157,10 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         if (res.employee && res.status !== 'error') off.notePassed(station.id, res.employee.empNo, res.rehearsal);
         record = recordFromResponse(res, attempt, station, ctx.stations);
       } catch (e) {
+        if (e instanceof ApiError && e.code === 'need_prize_no') {
+          setDrawFor({ code, manual });
+          return;
+        }
         const err = classifyUploadError(e);
         if (err.kind === 'auth') return;
         if (err.kind === 'permanent') record = recordFromError(err.message, attempt);
@@ -180,15 +189,10 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     add(record);
   }, [session.apiBase, session.backTo, station, ctx.stations, event, add, off]);
 
-  // 現場抽的獎項關卡：刷卡後先問扭蛋上的編號再送出；離線時直接送，會顯示需要連線
-  const draw = station.kind === 'gift' && station.giftMode === 'draw';
-  const [drawFor, setDrawFor] = useState<{ code: string; manual: boolean } | null>(null);
+  // 輸入扭蛋編號的視窗開著時，相機或掃描槍讀到的碼一律不處理
   const handleCode = useCallback((raw: string, manual = false) => {
-    const code = raw.trim();
-    if (!code) return;
-    if (!draw || !off.online) return void submit(code, manual);
-    setDrawFor(cur => cur ?? { code, manual });
-  }, [draw, off.online, submit]);
+    if (!drawOpen.current) void submit(raw, manual);
+  }, [submit]);
 
   const voidScan = async (r: ScanRecord) => {
     if (r.status === 'queued' && r.clientId) {
@@ -331,10 +335,32 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
   );
 }
 
+/** 掃描槍是模擬鍵盤快速打字，每個字間隔通常不到 30 毫秒；人手輸入不會這麼快 */
+const SCANNER_MS_PER_CHAR = 35;
+
 function DrawDialog({ person, code, onCancel, onSubmit }: { person: string | null; code: string; onCancel: () => void; onSubmit: (no: number) => void }) {
   const [value, setValue] = useState('');
+  const [scanned, setScanned] = useState(false);
+  const typing = useRef<number[]>([]);
   const no = /^\d{1,4}$/.test(value.trim()) ? Number(value.trim()) : 0;
   const ok = no >= 1 && no <= PRIZE_NO_MAX;
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== 'Enter') {
+      if (e.key.length === 1) typing.current.push(e.timeStamp);
+      return;
+    }
+    e.preventDefault();
+    const t = typing.current;
+    typing.current = [];
+    // 掃描槍在視窗開著時刷到下一張識別證：清掉，不當成扭蛋編號
+    const fast = t.length >= 3 && (t[t.length - 1] - t[0]) / (t.length - 1) < SCANNER_MS_PER_CHAR;
+    if (fast || value.trim().length > 4) {
+      setValue('');
+      setScanned(true);
+      return;
+    }
+    if (ok) onSubmit(no);
+  };
   return (
     <Dialog open fullWidth maxWidth="xs" onClose={onCancel}>
       <DialogTitle sx={{ fontWeight: 700 }}>輸入扭蛋編號</DialogTitle>
@@ -347,10 +373,10 @@ function DrawDialog({ person, code, onCancel, onSubmit }: { person: string | nul
           fullWidth
           label="扭蛋上的編號"
           value={value}
-          onChange={e => setValue(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter' && ok) { e.preventDefault(); onSubmit(no); } }}
-          error={value.trim() !== '' && !ok}
-          helperText={value.trim() !== '' && !ok ? `請輸入 1 到 ${PRIZE_NO_MAX} 的數字` : ' '}
+          onChange={e => { setValue(e.target.value); setScanned(false); }}
+          onKeyDown={onKeyDown}
+          error={scanned || (value.trim() !== '' && !ok)}
+          helperText={scanned ? '剛才讀到的是識別證，請手動輸入扭蛋上的編號' : value.trim() !== '' && !ok ? `請輸入 1 到 ${PRIZE_NO_MAX} 的數字` : ' '}
           slotProps={{ htmlInput: { inputMode: 'numeric', autoComplete: 'off', style: { fontSize: 32, textAlign: 'center' } } }}
         />
       </DialogContent>

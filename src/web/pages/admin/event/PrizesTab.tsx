@@ -134,7 +134,7 @@ export default function PrizesTab({ event }: EventTabProps) {
           新增一項
         </Button>
         <Button startIcon={<UploadFileIcon />} onClick={() => fileRef.current?.click()}>匯入 Excel</Button>
-        <Button startIcon={<DownloadIcon />} onClick={() => downloadWorkbook(`${event.name}_獎項.xlsx`, prizeTemplate(draft.map(rawInput)))}>
+        <Button startIcon={<DownloadIcon />} onClick={() => downloadWorkbook(`${event.name}_獎項.xlsx`, prizeTemplate(draft.map(rawInput), draw))}>
           下載 Excel
         </Button>
         <input ref={fileRef} hidden type="file" accept=".xlsx,.xls,.csv"

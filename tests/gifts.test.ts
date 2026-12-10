@@ -254,6 +254,25 @@ describe('現場抽（扭蛋）', () => {
     expect(ctx.stations[1]).toMatchObject({ giftMode: 'draw', prizeCount: 2, passedCount: 1 });
   });
 
+  it('沒帶編號時先跑完其他檢查：不能領的人直接拒絕，能領的人才要求輸入編號', async () => {
+    const { scan, gift, checkin, putStations, addPresetStation, env, ev, owner } = await drawSetup();
+    expect((await putStations({ giftMode: 'draw', requireCheckin: true })).status).toBe(200);
+    expect((await scan({ stationId: gift, code: WANG.empNo })).json).toMatchObject({ status: 'error', reason: 'need_checkin', employee: WANG });
+    await scan({ stationId: checkin, code: WANG.empNo });
+    expect((await scan({ stationId: gift, code: WANG.empNo })).json.error!.code).toBe('need_prize_no');
+    const preset = await addPresetStation();
+    await call(env, 'PUT', `/api/events/${ev.id}/stations/${preset}/prizes`, { cookie: owner.cookie, body: { prizes: [{ no: 5, name: '腳踏車', winner: WANG.empNo }] } });
+    expect((await scan({ stationId: gift, code: WANG.empNo })).json).toMatchObject({ status: 'error', reason: 'already_won' });
+  });
+
+  it('同一個 clientId 重送時回傳實際寫入的那一項，不看重送帶的編號', async () => {
+    const { scan, gift } = await drawSetup();
+    const clientId = 'draw-0001-abcd';
+    expect((await scan({ stationId: gift, code: WANG.empNo, prizeNo: 2, clientId })).json).toMatchObject({ status: 'ok', prize: { no: 2, name: '禮券' } });
+    expect((await scan({ stationId: gift, code: WANG.empNo, clientId })).json).toMatchObject({ status: 'ok', prize: { no: 2, name: '禮券' } });
+    expect((await scan({ stationId: gift, code: WANG.empNo, prizeNo: 1, clientId })).json).toMatchObject({ status: 'ok', prize: { no: 2, name: '禮券' } });
+  });
+
   it('撤銷後這一項可以再發給別人，這個人也可以重抽', async () => {
     const { env, ev, scan, gift } = await drawSetup();
     const ok = await scan({ stationId: gift, code: WANG.empNo, prizeNo: 2 });

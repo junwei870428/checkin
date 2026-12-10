@@ -87,6 +87,7 @@ export function decideScan(s: ScanSnapshot, now: number, receivedAt = now, opts:
   }
   const prize = isPrizeStation(s.station) ? s.prize : null;
   if (isPrizeStation(s.station) && !prize) return { kind: 'reject', reason: 'not_winner', rehearsal, employee };
+  if (prize && mine.some(x => x.prizeNo !== null)) return { kind: 'reject', reason: 'already_won', rehearsal, employee };
   const quota = quotaOf(s.station);
   if (quota !== null && (rehearsal ? s.issued.rehearsal : s.issued.formal) >= quota) return { kind: 'reject', reason: 'sold_out', rehearsal, employee };
   return { kind: 'insert', rehearsal, employee, prize };

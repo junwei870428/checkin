@@ -270,6 +270,11 @@ describe('decideScan：現場抽（扭蛋）', () => {
     expect(d).toMatchObject({ kind: 'dup', prize: P47 });
   });
 
+  it('指定得獎人的關卡：已在其他關卡領過獎的得獎人拒絕', () => {
+    const d = decideScan(snap({ station: { ...PRIZE_ST, requireCheckin: false }, prize: P47, activeScans: [scan({ stationId: 'draw', stationKind: 'gift', prizeNo: 3 })] }), NOW);
+    expect(d).toMatchObject({ kind: 'reject', reason: 'already_won' });
+  });
+
   it('需先報到時比獎項檢查優先', () => {
     expect(decideScan(snap({ station: { ...DRAW_ST, requireCheckin: true }, draw: draw({ requested: null }) }), NOW)).toMatchObject({ reason: 'need_checkin' });
   });

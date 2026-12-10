@@ -18,6 +18,12 @@ const BAD_TIME = '掃描時間不正確，請確認裝置的日期與時間';
 
 const first = <T>(r: D1Result) => r.results[0] as T | undefined;
 
+/** 查一筆掃描紀錄與它領到的獎項名稱 */
+const SCAN_PRIZE_COLUMNS = `s.scanned_at, s.rehearsal, s.by_account, s.by_holder, s.prize_no, p.name AS prize_name
+  FROM scans s LEFT JOIN prizes p ON p.station_id = s.station_id AND p.no = s.prize_no`;
+interface ScanPrizeRow { scanned_at: number; rehearsal: number; by_account: string; by_holder: string; prize_no: number | null; prize_name: string | null }
+const prizeOf = (r: ScanPrizeRow): PrizeRef | null => (r.prize_no === null ? null : { no: r.prize_no, name: r.prize_name ?? '' });
+
 const staffScanner: MiddlewareHandler<AppEnv> = async (c, next) => {
   const a = c.get('auth');
   if (a.t !== 's') return apiError(c, 403, 'forbidden', '沒有權限');
@@ -188,8 +194,7 @@ const scanRoutes = new Hono<AppEnv>()
            FROM stations st JOIN scans s ON s.station_id = st.id
           WHERE st.event_id = ? AND s.emp_no = ? AND s.voided_at IS NULL`,
       ).bind(a.eventId, code),
-      db.prepare('SELECT scanned_at, rehearsal, by_account, by_holder FROM scans WHERE id = ? AND event_id = ? AND station_id = ?')
-        .bind(clientId ?? '', a.eventId, stationId),
+      db.prepare(`SELECT ${SCAN_PRIZE_COLUMNS} WHERE s.id = ? AND s.event_id = ? AND s.station_id = ?`).bind(clientId ?? '', a.eventId, stationId),
       db.prepare('SELECT no, name FROM prizes WHERE station_id = ? AND winner = ?').bind(stationId, code),
       // 以下給現場抽的關卡：輸入的編號與這個人已領到的獎項、這一項是否已發出、是否為其他關卡指定的得獎人
       db.prepare(
@@ -205,7 +210,8 @@ const scanRoutes = new Hono<AppEnv>()
     const prize = st.kind === 'gift' && st.giftMode === 'prize' ? first<PrizeRef>(prizeRes) ?? null : null;
     const drawPrizes = drawRes.results as PrizeRef[];
     const draw = st.giftMode === 'draw' ? {
-      requested: drawPrizes.find(x => x.no === prizeNo) ?? null,
+      // 沒帶編號時先用假的獎項跑完其他檢查，全部通過才請報到人員輸入編號（避免先拆了扭蛋才發現不能領）
+      requested: prizeNo === null ? { no: 0, name: '' } : drawPrizes.find(x => x.no === prizeNo) ?? null,
       claimedIn: (claimedRes.results as Array<{ rehearsal: number }>).map(x => x.rehearsal === 1),
       presetWinner: presetRes.results.length > 0,
       names: new Map(drawPrizes.map(x => [x.no, x.name])),
@@ -215,10 +221,10 @@ const scanRoutes = new Hono<AppEnv>()
     const scans = scansRes.results as Array<{
       station_id: string; kind: StationKind; rehearsal: number; scanned_at: number; by_account: string; by_holder: string; prize_no: number | null;
     }>;
-    const mine = first<{ scanned_at: number; rehearsal: number; by_account: string; by_holder: string }>(mineRes);
+    const mine = first<ScanPrizeRow>(mineRes);
     if (mine && emp) {
       const body: ScanResponse = {
-        status: 'ok', reason: null, rehearsal: mine.rehearsal === 1, previous: null, prize: draw ? draw.requested : prize,
+        status: 'ok', reason: null, rehearsal: mine.rehearsal === 1, previous: null, prize: prizeOf(mine),
         employee: { empNo: emp.emp_no, name: emp.name, dept: emp.dept, plant: emp.plant },
         scan: { id: clientId!, scannedAt: mine.scanned_at, byAccount: mine.by_account, byHolder: mine.by_holder },
         passedCount: mine.rehearsal === 1 ? (await countStmt(db, stationId, true).first<number>('n'))! : station.passed_count,
@@ -226,7 +232,6 @@ const scanRoutes = new Hono<AppEnv>()
       return c.json(body);
     }
     if (station.kind === 'gift' && p.value.scannedAt !== null) return apiError(c, 400, 'gift_online_only', GIFT_ONLINE_ONLY);
-    if (station.kind === 'gift' && st.giftMode === 'draw' && prizeNo === null) return apiError(c, 400, 'need_prize_no', '請輸入扭蛋上的獎項編號');
     if (at < Math.min(now - MAX_BEHIND_MS, ev.startAt)) return apiError(c, 400, 'bad_request', BAD_TIME);
     const quota = quotaOf(st);
     const phaseAt = eventPhase(ev, at);
@@ -253,6 +258,7 @@ const scanRoutes = new Hono<AppEnv>()
       })),
     }, at, now, { allowEnded: a.allowEnded });
 
+    if (d.kind === 'insert' && draw && prizeNo === null) return apiError(c, 400, 'need_prize_no', '請輸入扭蛋上的獎項編號');
     if (d.kind !== 'insert') {
       const passedCount = d.rehearsal ? (await countStmt(db, stationId, true).first<number>('n'))! : station.passed_count;
       return c.json(toResponse(d, passedCount));
@@ -273,7 +279,7 @@ const scanRoutes = new Hono<AppEnv>()
         id, a.eventId, stationId, d.employee.empNo, rehearsal, at, account, holder, a.userId, device, manual ? 1 : 0, d.prize?.no ?? null,
         quota, ...issued.binds, quota,
       ),
-      db.prepare('SELECT scanned_at, by_account, by_holder FROM scans WHERE station_id = ? AND emp_no = ? AND rehearsal = ? AND voided_at IS NULL')
+      db.prepare(`SELECT ${SCAN_PRIZE_COLUMNS} WHERE s.station_id = ? AND s.emp_no = ? AND s.rehearsal = ? AND s.voided_at IS NULL`)
         .bind(stationId, d.employee.empNo, rehearsal),
       countStmt(db, stationId, d.rehearsal),
       db.prepare('SELECT 1 FROM scans WHERE station_id = ? AND prize_no = ? AND rehearsal = ? AND voided_at IS NULL AND emp_no <> ?')
@@ -281,14 +287,15 @@ const scanRoutes = new Hono<AppEnv>()
     ]);
     const passedCount = first<{ n: number }>(countRes)!.n;
     if (ins.meta.changes === 0) {
-      const prev = first<{ scanned_at: number; by_account: string; by_holder: string }>(activeRes);
+      const prev = first<ScanPrizeRow>(activeRes);
       if (!prev) {
         // 同時有人刷：數量剛好用完、這一項剛被別人領走，或這個人剛在其他關卡領到獎
         const reason = quota !== null ? 'sold_out' : takenRes.results.length ? 'prize_taken' : 'already_won';
         return c.json(toResponse({ kind: 'reject', reason, rehearsal: d.rehearsal, employee: d.employee, prize: reason === 'prize_taken' ? d.prize : null }, passedCount));
       }
       const previous = { scannedAt: prev.scanned_at, byAccount: prev.by_account, byHolder: prev.by_holder };
-      return c.json(toResponse({ kind: 'dup', rehearsal: d.rehearsal, employee: d.employee, previous, prize: d.prize }, passedCount));
+      // 同一人同時在兩台裝置刷：回傳實際寫入的那一項，不是這台輸入的編號
+      return c.json(toResponse({ kind: 'dup', rehearsal: d.rehearsal, employee: d.employee, previous, prize: prizeOf(prev) }, passedCount));
     }
     const body: ScanResponse = {
       status: 'ok', reason: null, rehearsal: d.rehearsal, employee: d.employee, prize: d.prize,
