@@ -29,8 +29,9 @@ async function setup(o: { startAt?: number; rehearsal?: boolean } = {}) {
   });
   const scan = (code: string, prizeNo: number) => call(env, 'POST', '/api/checkin/scan', { cookie: staff.cookie, body: { stationId: gift, code, prizeNo } });
   const link = async () => (await call<BoardLink>(env, 'POST', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json.token!;
-  const board = (token: string) => call<BoardData>(env, 'GET', `/api/board/${token}`);
-  return { env, owner, ev, gift, scan, link, board };
+  const board = (token: string, etag?: string | null) =>
+    call<BoardData>(env, 'GET', `/api/board/${token}`, etag ? { headers: { 'If-None-Match': etag } } : {});
+  return { env, owner, ev, gift, staff, scan, link, board };
 }
 
 describe('得獎看板', () => {
@@ -85,5 +86,45 @@ describe('得獎看板', () => {
     expect((await call(env, 'POST', `/api/events/${ev.id}/board`, { cookie: other.cookie })).status).toBe(404);
     expect((await call(env, 'GET', `/api/events/${ev.id}/board`)).status).toBe(401);
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'board_link_reset'").first('n')).toBe(1);
+  });
+
+  it('資料沒變時回 304 不重查清單；領獎、撤銷、改獎項、清除演練紀錄後回 200 與新的 ETag', async () => {
+    const { env, ev, gift, owner, staff, scan, link, board } = await setup();
+    const token = await link();
+    const first = await board(token);
+    let etag = first.headers.get('ETag')!;
+    expect(etag).toMatch(/^"\d+-\d+-[01]"$/);
+    const notModified = await board(token, etag);
+    expect(notModified.status).toBe(304);
+    expect(notModified.json).toBeNull();
+    expect((await board(token, `W/${etag}`)).status).toBe(304);
+
+    const changed = async () => {
+      const res = await board(token, etag);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('ETag')).not.toBe(etag);
+      etag = res.headers.get('ETag')!;
+      expect((await board(token, etag)).status).toBe(304);
+      return res.json;
+    };
+
+    const won = await scan(WANG.empNo, 2);
+    expect((await changed()).stations[0].prizes[1].winnerName).toBe(WANG.name);
+
+    // 非獎項關卡的刷卡不影響看板
+    const [checkin] = ev.stationIds as [string];
+    await call(env, 'POST', '/api/checkin/scan', { cookie: staff.cookie, body: { stationId: checkin, code: LEE.empNo } });
+    expect((await board(token, etag)).status).toBe(304);
+
+    await call(env, 'POST', '/api/checkin/void', { cookie: staff.cookie, body: { scanId: won.json.scan.id } });
+    expect((await changed()).stations[0].prizes[1].winnerName).toBeNull();
+
+    await call(env, 'PUT', `/api/events/${ev.id}/stations/${gift}/prizes`, {
+      cookie: owner.cookie, body: { prizes: [{ no: 1, name: '頭獎 MacBook', winner: null }, { no: 2, name: '二獎 氣炸鍋', winner: null }] },
+    });
+    expect((await changed()).stations[0].prizes[0].name).toBe('頭獎 MacBook');
+
+    await call(env, 'POST', `/api/events/${ev.id}/clear-rehearsal`, { cookie: owner.cookie });
+    await changed();
   });
 });

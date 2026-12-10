@@ -3,7 +3,7 @@ import { GIFT_ONLINE_ONLY, type CheckinContext, type CheckinPerson, type Device,
 import { eventPhase, type GiftMode, type StationKind } from '../../shared/event';
 import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRow } from '../access';
 import { requireAuth } from '../auth';
-import { recalcStatements } from '../counts';
+import { boardRevStmt, recalcStatements } from '../counts';
 import { newId } from '../crypto';
 import { apiError, type AppEnv } from '../env';
 import { decideScan, giftModeSql, isPrizeStation, quotaOf, type ScanDecision } from '../scan';
@@ -284,6 +284,7 @@ const scanRoutes = new Hono<AppEnv>()
       countStmt(db, stationId, d.rehearsal),
       db.prepare('SELECT 1 FROM scans WHERE station_id = ? AND prize_no = ? AND rehearsal = ? AND voided_at IS NULL AND emp_no <> ?')
         .bind(stationId, d.prize?.no ?? 0, rehearsal, d.employee.empNo),
+      ...(d.prize ? [boardRevStmt(db, a.eventId)] : []),
     ]);
     const passedCount = first<{ n: number }>(countRes)!.n;
     if (ins.meta.changes === 0) {
@@ -310,10 +311,10 @@ const scanRoutes = new Hono<AppEnv>()
     if (typeof scanId !== 'string' || !scanId) return apiError(c, 400, 'bad_request', '請指定要撤銷的紀錄');
     const db = c.env.DB;
     const [scanRes, evRes] = await db.batch([
-      db.prepare('SELECT station_id, rehearsal, voided_at FROM scans WHERE id = ? AND event_id = ?').bind(scanId, a.eventId),
+      db.prepare('SELECT station_id, rehearsal, voided_at, prize_no FROM scans WHERE id = ? AND event_id = ?').bind(scanId, a.eventId),
       eventStmt(db, a.eventId),
     ]);
-    const scan = first<{ station_id: string; rehearsal: number; voided_at: number | null }>(scanRes);
+    const scan = first<{ station_id: string; rehearsal: number; voided_at: number | null; prize_no: number | null }>(scanRes);
     if (!scan) return apiError(c, 404, 'not_found', '找不到這筆紀錄');
     if (scan.voided_at !== null) return apiError(c, 400, 'already_voided', '此紀錄已撤銷');
     const ev = toEventRecord(first<EventRow>(evRes)!);
@@ -322,6 +323,7 @@ const scanRoutes = new Hono<AppEnv>()
     const results = await db.batch([
       db.prepare('UPDATE scans SET voided_at = ?, voided_by = ?, voided_by_holder = ?, voided_by_user_id = ? WHERE id = ? AND voided_at IS NULL')
         .bind(Date.now(), a.account, a.holder, a.userId, scanId),
+      ...(scan.prize_no !== null ? [boardRevStmt(db, ev.id)] : []),
       ...(rehearsal ? [] : recalcStatements(db, ev.id, ev.scope)),
       countStmt(db, scan.station_id, rehearsal),
     ]);
