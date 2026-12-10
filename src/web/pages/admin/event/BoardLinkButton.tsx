@@ -1,27 +1,31 @@
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import PaletteIcon from '@mui/icons-material/Palette';
 import TvIcon from '@mui/icons-material/Tv';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
 import { useState } from 'react';
-import type { BoardLink } from '../../../../shared/board';
+import { DEFAULT_BOARD_THEME, type BoardLink, type BoardTheme } from '../../../../shared/board';
 import { api, ApiError } from '../../../api';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { useNotify } from '../../../components/notify';
+import { BoardThemeDialog } from './BoardThemeDialog';
 
-/** 獎項分頁上的「得獎看板」：產生電視用的唯讀連結 */
-export function BoardLinkButton({ eventId }: { eventId: string }) {
+/** 獎項分頁上的「得獎看板」：產生電視用的唯讀連結、調整看板外觀 */
+export function BoardLinkButton({ eventId, eventName }: { eventId: string; eventName: string }) {
   const notify = useNotify();
   const [open, setOpen] = useState(false);
   const [token, setToken] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState('');
   const [ask, setAsk] = useState(false);
+  const [theme, setTheme] = useState<BoardTheme | null>(null);
+  const [styling, setStyling] = useState(false);
   const base = `/events/${encodeURIComponent(eventId)}/board`;
   const url = token ? `${location.origin}/board/${token}` : '';
 
   const show = () => {
     setOpen(true);
     setError('');
-    api.get<BoardLink>(base).then(r => setToken(r.token)).catch(e => setError(e instanceof ApiError ? e.message : '無法載入看板連結'));
+    api.get<BoardLink>(base).then(r => { setToken(r.token); setTheme(r.theme); }).catch(e => setError(e instanceof ApiError ? e.message : '無法載入看板連結'));
   };
   const reset = () => {
     api.post<BoardLink>(base, {})
@@ -56,11 +60,14 @@ export function BoardLinkButton({ eventId }: { eventId: string }) {
           )}
         </DialogContent>
         <DialogActions>
+          {theme && <Button startIcon={<PaletteIcon />} onClick={() => setStyling(true)} sx={{ mr: 'auto' }}>外觀設定</Button>}
           {token === null && <Button variant="contained" onClick={reset}>建立看板連結</Button>}
           {token && <Button color="error" onClick={() => setAsk(true)}>重新產生</Button>}
           <Button onClick={() => setOpen(false)}>關閉</Button>
         </DialogActions>
       </Dialog>
+      <BoardThemeDialog open={styling} eventId={eventId} eventName={eventName} theme={theme ?? DEFAULT_BOARD_THEME}
+        onClose={() => setStyling(false)} onSaved={setTheme} />
       <ConfirmDialog
         open={ask}
         title="重新產生看板連結"
