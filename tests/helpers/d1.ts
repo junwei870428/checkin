@@ -143,7 +143,8 @@ export async function call<T = any>(
   if (opts.cookie) headers.Cookie = opts.cookie;
   const req = new Request(`http://localhost${path}`, { method, headers, body: write ? JSON.stringify(opts.body ?? {}) : undefined });
   const res = await worker.fetch(req, env);
-  const text = await res.text();
+  // 圖片等非 JSON 回應不解析，json 是 null
+  const text = res.headers.get('Content-Type')?.startsWith('image/') ? '' : await res.text();
   return { status: res.status, json: text ? JSON.parse(text) : null, headers: res.headers };
 }
 

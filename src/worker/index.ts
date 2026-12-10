@@ -23,7 +23,8 @@ app.use('*', async (c, next) => {
   await next();
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('Referrer-Policy', 'same-origin');
-  c.header('Cache-Control', 'no-store');
+  // 看板圖片自己設定長期快取，其他 API 一律不快取
+  if (!c.res.headers.get('Cache-Control')?.includes('immutable')) c.header('Cache-Control', 'no-store');
 });
 
 app.route('/', authRoutes);
