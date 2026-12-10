@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { SCAN_REASON_TEXT, staffLabel, type CheckinPerson, type CheckinStation, type ScanResponse } from '../../../shared/checkin';
+import { prizeLabel, SCAN_REASON_TEXT, staffLabel, type CheckinPerson, type CheckinStation, type ScanResponse } from '../../../shared/checkin';
 import type { EventPhase } from '../../../shared/event';
 import { fmtDateTime } from '../../format';
 
@@ -11,6 +11,8 @@ export interface ScanRecord {
   title: string;
   detail: string | null;
   employee: CheckinPerson | null;
+  /** 領到的獎項，例如「第 47 項：保溫瓶」 */
+  prize?: string | null;
   code: string;
   at: number;
   manual: boolean;
@@ -33,7 +35,8 @@ export function recordFromResponse(
   station: CheckinStation,
   stations: CheckinStation[],
 ): ScanRecord {
-  const base = { ...attempt, id: newId(), at: Date.now(), rehearsal: res.rehearsal, employee: res.employee, scanId: null, voided: false };
+  const prize = res.prize ? prizeLabel(res.prize) : null;
+  const base = { ...attempt, id: newId(), at: Date.now(), rehearsal: res.rehearsal, employee: res.employee, prize, scanId: null, voided: false };
   switch (res.status) {
     case 'ok':
       return { ...base, status: 'ok', title: `${station.name}完成`, detail: null, scanId: res.scan.id };

@@ -38,6 +38,7 @@ export interface RosterPass {
   byHolder: string;
   byUser: boolean;
   manual: boolean;
+  prize: number | null;
 }
 
 export const rosterActor = (x: RosterPass) => (x.byUser ? x.byHolder : x.by);

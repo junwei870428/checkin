@@ -25,7 +25,7 @@ interface RawRow {
   types: Array<CellObject['t'] | null>;
 }
 
-function sheetRows(ws: WorkSheet | undefined): RawRow[] {
+export function sheetRows(ws: WorkSheet | undefined): RawRow[] {
   if (!ws?.['!ref']) return [];
   const range = utils.decode_range(ws['!ref']);
   const out: RawRow[] = [];

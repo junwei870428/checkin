@@ -45,6 +45,11 @@ export function ResultOverlay({ record, onClose }: { record: ScanRecord; onClose
       <Icon sx={{ fontSize: { xs: 96, sm: 128 } }} />
       {note && <Typography sx={{ fontSize: { xs: 30, sm: 44 }, fontWeight: 700, mt: 1 }}>{note}</Typography>}
       <Typography sx={{ fontSize: { xs: 28, sm: 40 }, fontWeight: 700, mt: 1 }}>{record.title}</Typography>
+      {record.prize && (
+        <Typography sx={{ fontSize: { xs: 34, sm: 52 }, fontWeight: 800, mt: 2, px: 2, py: 0.5, borderRadius: 2, bgcolor: 'rgba(255,255,255,.2)', overflowWrap: 'anywhere' }}>
+          {record.prize}
+        </Typography>
+      )}
       {e && <Typography sx={{ fontSize: { xs: 46, sm: 68 }, fontWeight: 700, mt: 2, lineHeight: 1.15 }}>{e.name}</Typography>}
       {e && <Typography sx={{ fontSize: { xs: 18, sm: 24 }, mt: 1, opacity: 0.9 }}>{e.dept}｜{e.plant}｜{e.empNo}</Typography>}
       {record.detail && <Typography sx={{ fontSize: 20, mt: 2, overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}>{record.detail}</Typography>}

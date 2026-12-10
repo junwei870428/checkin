@@ -39,11 +39,11 @@ const DEVICE: Device = MOBILE ? 'mobile' : 'desktop';
 const DAY_MS = 86_400_000;
 const SCAN_TIMEOUT_MS = 5_000;
 
-const OFFLINE_TITLE: Record<'ended' | 'not_started' | 'not_in_list' | 'need_checkin', string> = {
+const OFFLINE_TITLE: Record<'ended' | 'not_started' | 'not_in_list' | 'need_online', string> = {
+  need_online: '需要連線才能登記',
   ended: '活動已結束',
   not_started: '活動尚未開始',
   not_in_list: '不在本活動名單',
-  need_checkin: '尚未完成入場報到',
 };
 
 type Mode = 'scanner' | 'camera' | 'manual';
@@ -160,7 +160,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     }
     if (!record) {
       const now = off.now();
-      const d = decideOffline(event, station, ctx.stations, code, off.data, now, { allowEnded: !!session.backTo });
+      const d = decideOffline(event, station, code, off.data, now, { allowEnded: !!session.backTo });
       const base = { ...attempt, id: clientId, clientId, at: now, rehearsal: d.rehearsal, employee: d.employee, scanId: null, voided: false };
       if (d.kind === 'queue') {
         off.enqueue({ clientId, stationId: station.id, code, manual, device: DEVICE, scannedAt: now }, d.employee.empNo);
@@ -168,8 +168,9 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
       } else if (d.kind === 'dup') {
         record = { ...base, status: 'dup', title: `此人已${station.name}`, detail: '離線判斷：這台手機的紀錄顯示已通過' };
       } else {
-        const checkin = ctx.stations.find(s => s.kind === 'checkin');
-        const detail = d.reason === 'need_checkin' && checkin ? `請先到「${checkin.name}」報到（離線判斷）` : d.reason === 'not_in_list' ? `讀到的內容：${code}（離線判斷）` : null;
+        const detail = d.reason === 'need_online'
+          ? (serverBusy ? '伺服器暫時沒有回應，請稍後重新刷卡' : '禮品關卡不能離線登記，恢復連線後請重新刷卡')
+          : d.reason === 'not_in_list' ? `讀到的內容：${code}（離線判斷）` : null;
         record = { ...base, status: 'error', title: OFFLINE_TITLE[d.reason], detail };
       }
     }
@@ -210,8 +211,14 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
   };
 
   const rehearsal = phase === 'rehearsal';
-  const scopeTotal = off.people?.length ?? ctx.scopeTotal;
-  const pct = scopeTotal ? Math.min(100, Math.round((count / scopeTotal) * 100)) : 0;
+  const gift = station.kind === 'gift';
+  const prizeMode = gift && station.giftMode === 'prize';
+  const quota = gift && station.giftMode === 'souvenir' ? station.giftQuantity : null;
+  const total = prizeMode ? station.prizeCount : quota ?? off.people?.length ?? ctx.scopeTotal;
+  const done = count + pendingHere;
+  const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  const countLabel = rehearsal ? '演練人數' : prizeMode ? '已領獎' : quota !== null ? '已發出' : '已通過';
+  const unit = prizeMode ? '項' : quota !== null ? '份' : '人';
 
   return (
     <Box sx={{ minHeight: '100%' }}>
@@ -242,15 +249,17 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
           <Alert severity={off.online ? 'info' : 'warning'} sx={{ mb: 2 }}>
             {off.online
               ? `正在上傳離線紀錄，還有 ${off.queue.length} 筆`
-              : `${navigator.onLine ? '連不上伺服器' : '離線中'}：刷卡會先存在這台手機，恢復連線後自動上傳。待上傳 ${off.queue.length} 筆`}
+              : gift
+                ? `${navigator.onLine ? '連不上伺服器' : '離線中'}：禮品關卡需要連線才能登記，恢復連線前刷卡不會記錄`
+                : `${navigator.onLine ? '連不上伺服器' : '離線中'}：刷卡會先存在這台手機，恢復連線後自動上傳。待上傳 ${off.queue.length} 筆`}
           </Alert>
         )}
         <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
           <Stack direction="row" sx={{ alignItems: 'baseline', justifyContent: 'space-between' }}>
-            <Typography color="text.secondary">{rehearsal ? '演練人數' : '已通過'}</Typography>
+            <Typography color="text.secondary">{countLabel}</Typography>
             <Typography>
-              <Box component="span" sx={{ fontSize: 30, fontWeight: 700 }}>{count + pendingHere}</Box>
-              <Box component="span" sx={{ color: 'text.secondary' }}> / {scopeTotal} 人</Box>
+              <Box component="span" sx={{ fontSize: 30, fontWeight: 700 }}>{done}</Box>
+              <Box component="span" sx={{ color: 'text.secondary' }}> / {total} {unit}</Box>
             </Typography>
           </Stack>
           <LinearProgress
@@ -259,6 +268,11 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
             color={rehearsal ? 'warning' : 'primary'}
             sx={{ mt: 1, height: 8, borderRadius: 4 }}
           />
+          {quota !== null && !rehearsal && (
+            <Typography variant="body2" color={done >= quota ? 'error' : 'text.secondary'} sx={{ mt: 1 }}>
+              {done >= quota ? '已全部發完，再刷會顯示「禮品已發完」' : `還剩 ${quota - done} 份`}
+            </Typography>
+          )}
         </Paper>
 
         <ToggleButtonGroup

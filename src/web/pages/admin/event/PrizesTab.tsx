@@ -1,0 +1,198 @@
+import AddIcon from '@mui/icons-material/Add';
+import DeleteIcon from '@mui/icons-material/Delete';
+import DownloadIcon from '@mui/icons-material/Download';
+import SaveIcon from '@mui/icons-material/Save';
+import UploadFileIcon from '@mui/icons-material/UploadFile';
+import {
+  Alert, Box, Button, Chip, IconButton, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
+  TextField, Tooltip, Typography,
+} from '@mui/material';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { MAX_PRIZES, PRIZE_NAME_MAX, type PrizeInput, type PrizeRow, type PutPrizesBody } from '../../../../shared/events-admin';
+import { api, ApiError } from '../../../api';
+import { Loading } from '../../../components/Loading';
+import { useNotify } from '../../../components/notify';
+import { downloadWorkbook } from '../../../excel';
+import { fmtDT } from '../../../format';
+import { parsePrizeFile, prizeTemplate } from '../../../prizeSheet';
+import type { EventTabProps } from '../EventDetailPage';
+
+interface DraftPrize {
+  key: string;
+  no: string;
+  name: string;
+  winner: string;
+  /** 已儲存的資料，用來顯示得獎人姓名與領取狀態 */
+  saved: PrizeRow | null;
+}
+
+let seq = 0;
+const toDraft = (p: PrizeRow): DraftPrize => ({ key: `p-${++seq}`, no: String(p.no), name: p.name, winner: p.winner ?? '', saved: p });
+const fromInput = (p: PrizeInput, saved: PrizeRow[]): DraftPrize => {
+  const s = saved.find(x => x.no === p.no) ?? null;
+  return { key: `p-${++seq}`, no: String(p.no), name: p.name, winner: p.winner ?? '', saved: s };
+};
+const toInput = (d: DraftPrize): PrizeInput => ({ no: Number(d.no), name: d.name.trim(), winner: d.winner.trim() || null });
+
+export default function PrizesTab({ event }: EventTabProps) {
+  const notify = useNotify();
+  const stations = event.stations.filter(s => s.kind === 'gift' && s.giftMode === 'prize');
+  const [stationId, setStationId] = useState(stations[0]?.id ?? '');
+  const [saved, setSaved] = useState<PrizeRow[] | null>(null);
+  const [draft, setDraft] = useState<DraftPrize[]>([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const base = `/events/${encodeURIComponent(event.id)}/stations/${encodeURIComponent(stationId)}/prizes`;
+
+  const load = useCallback(() => {
+    setSaved(null);
+    api.get<PrizeRow[]>(base)
+      .then(rows => { setSaved(rows); setDraft(rows.map(toDraft)); setError(''); })
+      .catch(e => setError(e instanceof ApiError ? e.message : '無法載入獎項，請稍後再試'));
+  }, [base]);
+
+  useEffect(() => { if (stationId) load(); }, [stationId, load]);
+
+  if (!stations.length) {
+    return <Alert severity="info">這場活動沒有獎項關卡。請到「活動設定」新增領取關卡，並把禮品類型設成「獎項」。</Alert>;
+  }
+  if (!saved) return error ? <Alert severity="error">{error}</Alert> : <Loading />;
+
+  const set = (key: string, patch: Partial<DraftPrize>) => setDraft(d => d.map(x => (x.key === key ? { ...x, ...patch } : x)));
+  const nextNo = () => draft.reduce((m, x) => Math.max(m, Number(x.no) || 0), 0) + 1;
+  const counts = (pick: (d: DraftPrize) => string) => draft.reduce((m, d) => m.set(pick(d), (m.get(pick(d)) ?? 0) + 1), new Map<string, number>());
+  const noCount = counts(d => d.no.trim());
+  const winnerCount = counts(d => d.winner.trim());
+  const badNo = (d: DraftPrize) => !/^\d+$/.test(d.no.trim()) || Number(d.no) < 1 || noCount.get(d.no.trim())! > 1;
+  const badWinner = (d: DraftPrize) => !!d.winner.trim() && winnerCount.get(d.winner.trim())! > 1;
+  const valid = draft.every(d => !badNo(d) && d.name.trim() && !badWinner(d));
+  const dirty = JSON.stringify(draft.map(toInput)) !== JSON.stringify(saved.map(p => ({ no: p.no, name: p.name, winner: p.winner })));
+  const claimed = saved.filter(p => p.claimedAt !== null).length;
+  const assigned = saved.filter(p => p.winner).length;
+
+  const save = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const body: PutPrizesBody = { prizes: draft.map(toInput) };
+      await api.put(base, body);
+      notify('已儲存獎項清單', 'success');
+      load();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : '儲存失敗，請稍後再試');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const importFile = async (file: File) => {
+    const r = await parsePrizeFile(file).catch(() => ({ ok: false as const, error: '無法讀取這個檔案，請確認是 Excel 檔' }));
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    setError('');
+    setDraft(r.prizes.map(p => fromInput(p, saved)));
+    notify(`已讀入 ${r.prizes.length} 項，確認無誤後請按「儲存」`, 'info');
+  };
+
+  return (
+    <Stack spacing={2}>
+      <Paper variant="outlined" sx={{ p: 3 }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { sm: 'center' }, mb: 1 }}>
+          {stations.length > 1 && (
+            <TextField select size="small" label="關卡" value={stationId} onChange={e => setStationId(e.target.value)} sx={{ minWidth: 200 }}>
+              {stations.map(s => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
+            </TextField>
+          )}
+          <Typography sx={{ fontWeight: 700 }}>
+            共 {saved.length} 項，已填得獎人 {assigned} 項，已領 {claimed} 項
+          </Typography>
+        </Stack>
+        <Typography variant="body2" color="text.secondary">
+          {'報到人員在這個關卡刷得獎人的識別證時，系統會自動找出他得到第幾項並記錄領取；不在得獎名單的人會顯示「不在得獎名單」。'
+            + '一人最多得一項。已領取的獎項不能刪除或更換得獎人，要更換請先到「名單與報表」撤銷領獎紀錄。'
+            + '可以從 Excel 匯入，欄位是「編號、獎項、工號」，工號可以先空白，抽出後再填。'}
+        </Typography>
+      </Paper>
+
+      <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+        <Button startIcon={<AddIcon />} disabled={draft.length >= MAX_PRIZES}
+          onClick={() => setDraft(d => [...d, { key: `p-${++seq}`, no: String(nextNo()), name: '', winner: '', saved: null }])}>
+          新增一項
+        </Button>
+        <Button startIcon={<UploadFileIcon />} onClick={() => fileRef.current?.click()}>匯入 Excel</Button>
+        <Button startIcon={<DownloadIcon />} onClick={() => downloadWorkbook(`${event.name}_獎項.xlsx`, prizeTemplate(draft.map(toInput)))}>
+          下載 Excel
+        </Button>
+        <input ref={fileRef} hidden type="file" accept=".xlsx,.xls,.csv"
+          onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importFile(f); }} />
+      </Stack>
+
+      <TableContainer component={Paper} variant="outlined">
+        <Table size="small">
+          <TableHead>
+            <TableRow>
+              <TableCell sx={{ width: 90 }}>編號</TableCell>
+              <TableCell>獎項名稱</TableCell>
+              <TableCell sx={{ width: 150 }}>得獎工號</TableCell>
+              <TableCell>得獎人</TableCell>
+              <TableCell>領取</TableCell>
+              <TableCell align="right" />
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {draft.map(d => {
+              const s = d.saved;
+              const locked = s?.claimedAt != null;
+              const sameWinner = s && (s.winner ?? '') === d.winner.trim();
+              return (
+                <TableRow key={d.key}>
+                  <TableCell>
+                    <TextField size="small" value={d.no} disabled={locked} error={badNo(d)} onChange={e => set(d.key, { no: e.target.value })}
+                      slotProps={{ htmlInput: { inputMode: 'numeric', 'aria-label': '編號' } }} />
+                  </TableCell>
+                  <TableCell>
+                    <TextField size="small" fullWidth value={d.name} error={!d.name.trim()} onChange={e => set(d.key, { name: e.target.value })}
+                      slotProps={{ htmlInput: { maxLength: PRIZE_NAME_MAX, 'aria-label': '獎項名稱' } }} />
+                  </TableCell>
+                  <TableCell>
+                    <TextField size="small" value={d.winner} disabled={locked} error={badWinner(d)} placeholder="尚未抽出"
+                      onChange={e => set(d.key, { winner: e.target.value })} slotProps={{ htmlInput: { 'aria-label': '得獎工號' } }} />
+                  </TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    {badWinner(d)
+                      ? <Typography variant="body2" color="error">工號重複</Typography>
+                      : sameWinner && s?.winnerName ? `${s.winnerName}｜${s.winnerDept}` : d.winner.trim() ? <Typography variant="body2" color="text.secondary">儲存後顯示</Typography> : ''}
+                  </TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    {locked ? <Chip size="small" color="success" label={`已領 ${fmtDT(s!.claimedAt!)}`} /> : d.winner.trim() ? <Chip size="small" variant="outlined" label="未領" /> : ''}
+                  </TableCell>
+                  <TableCell align="right">
+                    <Tooltip title={locked ? '已領取，不能刪除' : '刪除'}>
+                      <Box component="span">
+                        <IconButton aria-label={`刪除第 ${d.no} 項`} disabled={locked} onClick={() => setDraft(x => x.filter(y => y.key !== d.key))}>
+                          <DeleteIcon />
+                        </IconButton>
+                      </Box>
+                    </Tooltip>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+            {draft.length === 0 && (
+              <TableRow><TableCell colSpan={6}><Typography variant="body2" color="text.secondary">還沒有獎項。請按「新增一項」或「匯入 Excel」。</Typography></TableCell></TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </TableContainer>
+
+      {error && <Alert severity="error">{error}</Alert>}
+      <Stack direction="row" spacing={1.5}>
+        <Button variant="contained" size="large" startIcon={<SaveIcon />} disabled={!valid || !dirty || busy} onClick={() => void save()}>儲存</Button>
+        <Button size="large" disabled={!dirty || busy} onClick={() => setDraft(saved.map(toDraft))}>復原</Button>
+      </Stack>
+    </Stack>
+  );
+}

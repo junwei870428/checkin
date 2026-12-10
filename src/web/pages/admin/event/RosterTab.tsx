@@ -261,7 +261,7 @@ export default function RosterTab({ event, reload }: EventTabProps) {
                   {showPlant && <TableCell>{p.plant}</TableCell>}
                   <TableCell>
                     {x
-                      ? <Chip size="small" color="success" label={x.manual ? '已通過（手動）' : '已通過'} />
+                      ? <Chip size="small" color="success" label={`${x.prize ? `已領第 ${x.prize} 項` : '已通過'}${x.manual ? '（手動）' : ''}`} />
                       : <Chip size="small" variant="outlined" label="未通過" />}
                   </TableCell>
                   <TableCell>{x ? fmtDT(x.at) : ''}</TableCell>

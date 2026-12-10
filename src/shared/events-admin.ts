@@ -1,9 +1,12 @@
-import type { Scope, StationKind } from './event';
+import type { GiftMode, Scope, StationKind } from './event';
 
 export const CODE_RE = /^[A-Z0-9]{2,8}$/;
 export const NAME_MAX = 60;
 export const STATION_NAME_MAX = 30;
 export const MAX_STATIONS = 10;
+export const GIFT_QUANTITY_MAX = 100_000;
+export const MAX_PRIZES = 500;
+export const PRIZE_NAME_MAX = 40;
 export const MAX_MEMBERS = 5000;
 export const STAFF_BATCH_MAX = 50;
 export const START_HINT = '這個時間之前不能正式報到，請填開放入場的時間';
@@ -33,6 +36,25 @@ export interface StationInput {
   id?: string;
   name: string;
   requireCheckin: boolean;
+  /** 沒給時沿用原本的設定（新關卡為紀念品、不限數量） */
+  giftMode?: GiftMode;
+  giftQuantity?: number | null;
+}
+
+export interface PrizeInput {
+  no: number;
+  name: string;
+  winner: string | null;
+}
+
+export interface PrizeRow extends PrizeInput {
+  winnerName: string | null;
+  winnerDept: string | null;
+  claimedAt: number | null;
+}
+
+export interface PutPrizesBody {
+  prizes: PrizeInput[];
 }
 
 export interface UpdateEventBody {

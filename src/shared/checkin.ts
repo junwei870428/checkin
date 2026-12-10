@@ -1,7 +1,7 @@
-import type { EventPhase } from './event';
+import type { EventPhase, GiftMode } from './event';
 import type { StaffMe, StationInfo } from './types';
 
-export type ScanReason = 'ended' | 'not_started' | 'not_found' | 'inactive' | 'out_of_scope' | 'need_checkin';
+export type ScanReason = 'ended' | 'not_started' | 'not_found' | 'inactive' | 'out_of_scope' | 'need_checkin' | 'not_winner' | 'sold_out';
 
 export const SCAN_REASON_TEXT: Record<ScanReason, string> = {
   ended: '活動已結束',
@@ -10,7 +10,18 @@ export const SCAN_REASON_TEXT: Record<ScanReason, string> = {
   inactive: '此工號已停用',
   out_of_scope: '不在本活動名單',
   need_checkin: '尚未完成入場報到',
+  not_winner: '不在得獎名單',
+  sold_out: '禮品已發完',
 };
+
+export const GIFT_ONLINE_ONLY = '禮品關卡需要連線才能登記，請恢復連線後重新刷卡';
+
+export interface PrizeRef {
+  no: number;
+  name: string;
+}
+
+export const prizeLabel = (p: PrizeRef) => `第 ${p.no} 項：${p.name}`;
 
 export type Device = 'mobile' | 'desktop';
 
@@ -54,11 +65,11 @@ export interface PreviousScan {
 
 export const staffLabel = (account: string, holder: string) => (holder ? `${account}（${holder}）` : account);
 
-export type ScanResponse = { rehearsal: boolean; passedCount: number } & (
+export type ScanResponse = { rehearsal: boolean; passedCount: number; prize: PrizeRef | null } & (
   | { status: 'ok'; reason: null; employee: CheckinPerson; scan: ScanRef; previous: null }
   | { status: 'dup'; reason: null; employee: CheckinPerson; scan: null; previous: PreviousScan }
   | { status: 'error'; reason: 'ended' | 'not_started' | 'not_found'; employee: null; scan: null; previous: null }
-  | { status: 'error'; reason: 'inactive' | 'out_of_scope' | 'need_checkin'; employee: CheckinPerson; scan: null; previous: null }
+  | { status: 'error'; reason: 'inactive' | 'out_of_scope' | 'need_checkin' | 'not_winner' | 'sold_out'; employee: CheckinPerson; scan: null; previous: null }
 );
 
 export interface VoidRequest {
@@ -71,6 +82,9 @@ export interface VoidResponse {
 
 export interface CheckinStation extends StationInfo {
   passedCount: number;
+  giftMode: GiftMode;
+  giftQuantity: number | null;
+  prizeCount: number;
 }
 
 export interface CheckinContext {

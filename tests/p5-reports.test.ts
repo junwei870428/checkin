@@ -106,7 +106,7 @@ describe('GET /api/events/:id/roster', () => {
     const { env, owner, ev, checkin, gift } = await setup();
     const res = await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie });
     expect(res.status).toBe(200);
-    const pass = (at: number, by = 'TEST-01', manual = false) => ({ id: expect.any(String), at, by, byHolder: '', byUser: false, manual });
+    const pass = (at: number, by = 'TEST-01', manual = false) => ({ id: expect.any(String), at, by, byHolder: '', byUser: false, manual, prize: null });
     expect(res.json).toEqual({
       stations: STATIONS(checkin, gift),
       people: [
@@ -135,17 +135,17 @@ describe('GET /api/events/:id/roster', () => {
       return Object.fromEntries(r.people.map(p => [p.empNo, p.passes[gift]]));
     };
     expect(await passes()).toEqual({
-      '001': { id: expect.any(String), at: T, by: 'TEST-01', byHolder: '', byUser: false, manual: false },
-      '002': { id: expect.any(String), at: T, by: 'amy', byHolder: '林承辦', byUser: true, manual: false },
-      '003': { id: expect.any(String), at: T, by: '已經不在的人', byHolder: '已經不在的人', byUser: true, manual: false },
-      '004': { id: expect.any(String), at: T, by: 'XMAS-03', byHolder: '陳小美', byUser: false, manual: false },
+      '001': { id: expect.any(String), at: T, by: 'TEST-01', byHolder: '', byUser: false, manual: false, prize: null },
+      '002': { id: expect.any(String), at: T, by: 'amy', byHolder: '林承辦', byUser: true, manual: false, prize: null },
+      '003': { id: expect.any(String), at: T, by: '已經不在的人', byHolder: '已經不在的人', byUser: true, manual: false, prize: null },
+      '004': { id: expect.any(String), at: T, by: 'XMAS-03', byHolder: '陳小美', byUser: false, manual: false, prize: null },
     });
     expect(Object.fromEntries(Object.entries(await passes()).map(([empNo, x]) => [empNo, rosterActor(x)]))).toEqual({
       '001': 'TEST-01', '002': '林承辦', '003': '已經不在的人', '004': 'XMAS-03',
     });
 
     await env.DB.prepare('UPDATE users SET username = ?, name = ? WHERE id = ?').bind('amy-lin', '林小姐', amy.id).run();
-    expect((await passes())['002']).toEqual({ id: expect.any(String), at: T, by: 'amy-lin', byHolder: '林承辦', byUser: true, manual: false });
+    expect((await passes())['002']).toEqual({ id: expect.any(String), at: T, by: 'amy-lin', byHolder: '林承辦', byUser: true, manual: false, prize: null });
     expect(rosterActor((await passes())['002'])).toBe('林承辦');
   });
 
@@ -235,7 +235,7 @@ describe('GET /api/events/:id/roster', () => {
     const { env, owner, ev, checkin } = await setup();
     await seedScan(env, { eventId: ev.id, stationId: checkin, empNo: '003', scannedAt: T + 5000, byAccount: 'XMAS-03', byHolder: '陳小美' });
     const res = await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie });
-    expect(res.json.people.find(p => p.empNo === '003')?.passes).toEqual({ [checkin]: { id: expect.any(String), at: T + 5000, by: 'XMAS-03', byHolder: '陳小美', byUser: false, manual: false } });
+    expect(res.json.people.find(p => p.empNo === '003')?.passes).toEqual({ [checkin]: { id: expect.any(String), at: T + 5000, by: 'XMAS-03', byHolder: '陳小美', byUser: false, manual: false, prize: null } });
   });
 });
 

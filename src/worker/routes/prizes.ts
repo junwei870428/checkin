@@ -1,0 +1,118 @@
+import { Hono, type Context } from 'hono';
+import { MAX_PRIZES, PRIZE_NAME_MAX, type PrizeInput, type PrizeRow } from '../../shared/events-admin';
+import { loadEventFor } from '../access';
+import { audit, eventLabel } from '../audit';
+import { requireAuth, requireUser } from '../auth';
+import { apiError, type AppEnv } from '../env';
+
+const PRIZE_NO_MAX = 9999;
+const WINNER_MAX = 64;
+
+const bad = (c: Context, message: string) => apiError(c, 400, 'bad_request', message);
+const list = (xs: Array<string | number>) => (xs.length > 5 ? `${xs.slice(0, 5).join('、')} 等 ${xs.length} 筆` : xs.join('、'));
+
+export function parsePrizes(v: unknown): PrizeInput[] | string {
+  const raw = (v as { prizes?: unknown } | null)?.prizes;
+  if (!Array.isArray(raw)) return '獎項格式錯誤';
+  if (raw.length > MAX_PRIZES) return `獎項最多 ${MAX_PRIZES} 項`;
+  const out: PrizeInput[] = [];
+  const nos = new Set<number>();
+  const winners = new Map<string, number>();
+  for (const x of raw as Array<Record<string, unknown> | null>) {
+    const no = x?.no;
+    if (!Number.isSafeInteger(no) || (no as number) < 1 || (no as number) > PRIZE_NO_MAX) return `獎項編號要是 1 到 ${PRIZE_NO_MAX} 的整數`;
+    const n = no as number;
+    if (nos.has(n)) return `第 ${n} 項重複了`;
+    nos.add(n);
+    const name = typeof x?.name === 'string' ? x.name.trim() : '';
+    if (!name || name.length > PRIZE_NAME_MAX) return `第 ${n} 項的獎項名稱要填 1 到 ${PRIZE_NAME_MAX} 個字`;
+    const w = x?.winner;
+    if (w !== null && w !== undefined && typeof w !== 'string') return `第 ${n} 項的得獎工號格式錯誤`;
+    const winner = typeof w === 'string' && w.trim() ? w.trim() : null;
+    if (winner && winner.length > WINNER_MAX) return `第 ${n} 項的得獎工號格式錯誤`;
+    if (winner) {
+      const dup = winners.get(winner);
+      if (dup !== undefined) return `工號 ${winner} 同時填在第 ${dup} 項和第 ${n} 項，一人最多得一項`;
+      winners.set(winner, n);
+    }
+    out.push({ no: n, name, winner });
+  }
+  return out.sort((a, b) => a.no - b.no);
+}
+
+const loadStation = (db: D1Database, eventId: string, stationId: string) =>
+  db.prepare("SELECT name, gift_mode FROM stations WHERE id = ? AND event_id = ? AND kind = 'gift'")
+    .bind(stationId, eventId).first<{ name: string; gift_mode: string }>();
+
+export const prizeRoutes = new Hono<AppEnv>()
+  .get('/events/:id/stations/:sid/prizes', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const db = c.env.DB;
+    const sid = c.req.param('sid');
+    if (!await loadStation(db, r.event.id, sid)) return apiError(c, 404, 'not_found', '找不到這個關卡');
+    const { results } = await db.prepare(
+      `SELECT p.no, p.name, p.winner, e.name AS winnerName, e.dept AS winnerDept,
+              (SELECT MIN(s.scanned_at) FROM scans s
+                WHERE s.event_id = p.event_id AND s.station_id = p.station_id AND s.prize_no = p.no
+                  AND s.rehearsal = 0 AND s.voided_at IS NULL) AS claimedAt
+         FROM prizes p LEFT JOIN employees e ON e.emp_no = p.winner
+        WHERE p.station_id = ? ORDER BY p.no`,
+    ).bind(sid).all<PrizeRow>();
+    return c.json(results);
+  })
+
+  .put('/events/:id/stations/:sid/prizes', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const ev = r.event;
+    const db = c.env.DB;
+    const sid = c.req.param('sid');
+    const prizes = parsePrizes(await c.req.json().catch(() => null));
+    if (typeof prizes === 'string') return bad(c, prizes);
+    const station = await loadStation(db, ev.id, sid);
+    if (!station) return apiError(c, 404, 'not_found', '找不到這個關卡');
+    if (station.gift_mode !== 'prize') return bad(c, `「${station.name}」不是獎項關卡，請先到活動設定把禮品類型改成「獎項」`);
+
+    const winners = prizes.flatMap(p => (p.winner ? [p.winner] : []));
+    const [known, taken, claimed] = await db.batch([
+      db.prepare('SELECT emp_no FROM employees WHERE emp_no IN (SELECT value FROM json_each(?))').bind(JSON.stringify(winners)),
+      db.prepare(
+        `SELECT p.winner, p.no, s.name AS station FROM prizes p JOIN stations s ON s.id = p.station_id
+          WHERE p.event_id = ? AND p.station_id <> ? AND p.winner IN (SELECT value FROM json_each(?))`,
+      ).bind(ev.id, sid, JSON.stringify(winners)),
+      db.prepare(
+        `SELECT DISTINCT p.no, p.winner FROM prizes p JOIN scans s
+            ON s.event_id = p.event_id AND s.station_id = p.station_id AND s.prize_no = p.no AND s.rehearsal = 0 AND s.voided_at IS NULL
+          WHERE p.station_id = ?`,
+      ).bind(sid),
+    ]);
+    const knownSet = new Set((known.results as Array<{ emp_no: string }>).map(x => x.emp_no));
+    const unknown = winners.filter(w => !knownSet.has(w));
+    if (unknown.length) return bad(c, `員工資料裡沒有這些工號：${list(unknown)}`);
+    const other = taken.results as Array<{ winner: string; no: number; station: string }>;
+    if (other.length) {
+      const o = other[0];
+      return bad(c, `工號 ${o.winner} 已經是「${o.station}」第 ${o.no} 項的得獎人，一人最多得一項`);
+    }
+    const next = new Map(prizes.map(p => [p.no, p.winner]));
+    const locked = (claimed.results as Array<{ no: number; winner: string | null }>).filter(x => next.get(x.no) !== x.winner);
+    if (locked.length) {
+      return bad(c, `第 ${list(locked.map(x => x.no))} 項已經領取，不能刪除或更換得獎人。要更換請先到名單撤銷領獎紀錄`);
+    }
+
+    try {
+      await db.batch([
+        db.prepare('DELETE FROM prizes WHERE station_id = ?').bind(sid),
+        db.prepare(
+          `INSERT INTO prizes (station_id, event_id, no, name, winner)
+           SELECT ?, ?, json_extract(j.value, '$.no'), json_extract(j.value, '$.name'), json_extract(j.value, '$.winner') FROM json_each(?) j`,
+        ).bind(sid, ev.id, JSON.stringify(prizes)),
+      ]);
+    } catch (e) {
+      if (String((e as Error).message).includes('UNIQUE constraint failed')) return bad(c, '得獎人和其他關卡重複了，請重新整理後再試');
+      throw e;
+    }
+    await audit(c, 'prize_update', `${eventLabel(ev)}／${station.name}：${prizes.length} 項，已填得獎人 ${winners.length} 項`);
+    return c.json({ ok: true });
+  });

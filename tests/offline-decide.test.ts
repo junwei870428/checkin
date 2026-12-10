@@ -5,8 +5,9 @@ import { decideOffline, type OfflineData } from '../src/web/components/checkin/o
 const NOW = 1_800_000_000_000;
 const HOUR = 3600_000;
 const WANG = { empNo: '001023', name: '王小明', dept: '資訊室', plant: '台中廠' };
-const CHECKIN: CheckinStation = { id: 'ck', name: '入場報到', kind: 'checkin', requireCheckin: false, passedCount: 0 };
-const GIFT: CheckinStation = { id: 'gf', name: '領取禮品', kind: 'gift', requireCheckin: true, passedCount: 0 };
+const ST = { passedCount: 0, giftMode: 'souvenir', giftQuantity: null, prizeCount: 0 } as const;
+const CHECKIN: CheckinStation = { ...ST, id: 'ck', name: '入場報到', kind: 'checkin', requireCheckin: false };
+const GIFT: CheckinStation = { ...ST, id: 'gf', name: '領取禮品', kind: 'gift', requireCheckin: true };
 const LIVE = { startAt: NOW - HOUR, endAt: NOW + HOUR, rehearsal: false };
 
 const data = (passed: Record<string, string[]> = {}, rehearsal = false): OfflineData => ({
@@ -15,7 +16,7 @@ const data = (passed: Record<string, string[]> = {}, rehearsal = false): Offline
   rehearsal,
 });
 const decide = (station: CheckinStation, code: string, d: OfflineData, event = LIVE, now = NOW) =>
-  decideOffline(event, station, [CHECKIN, GIFT], code, d, now);
+  decideOffline(event, station, code, d, now);
 
 describe('decideOffline', () => {
   it('名單內、還沒通過的人先記錄待上傳', () => {
@@ -30,9 +31,10 @@ describe('decideOffline', () => {
     expect(decide(CHECKIN, '999', data())).toMatchObject({ kind: 'error', reason: 'not_in_list', employee: null });
   });
 
-  it('領取禮品需要先入場報到', () => {
-    expect(decide(GIFT, '001023', data())).toMatchObject({ kind: 'error', reason: 'need_checkin' });
-    expect(decide(GIFT, '001023', data({ ck: ['001023'] }))).toMatchObject({ kind: 'queue' });
+  it('禮品關卡離線時一律不記錄', () => {
+    expect(decide(GIFT, '001023', data({ ck: ['001023'] }))).toEqual({ kind: 'error', reason: 'need_online', employee: WANG, rehearsal: false });
+    expect(decide({ ...GIFT, giftMode: 'prize' }, '001023', data({ ck: ['001023'] }))).toMatchObject({ kind: 'error', reason: 'need_online' });
+    expect(decide(GIFT, '999', data())).toMatchObject({ kind: 'error', reason: 'need_online', employee: null });
   });
 
   it('活動結束或尚未開始時不記錄', () => {
@@ -43,11 +45,11 @@ describe('decideOffline', () => {
   it('補登（allowEnded）：活動結束後照樣記錄成正式紀錄，其他檢核不變，尚未開始仍不記錄', () => {
     const ended = { ...LIVE, endAt: NOW };
     const decideEnded = (station: CheckinStation, code: string, d: OfflineData, event = ended) =>
-      decideOffline(event, station, [CHECKIN, GIFT], code, d, NOW, { allowEnded: true });
+      decideOffline(event, station, code, d, NOW, { allowEnded: true });
     expect(decideEnded(CHECKIN, '001023', data())).toEqual({ kind: 'queue', employee: WANG, rehearsal: false });
     expect(decideEnded(CHECKIN, '001023', data({ ck: ['001023'] }))).toMatchObject({ kind: 'dup' });
     expect(decideEnded(CHECKIN, '999', data())).toMatchObject({ kind: 'error', reason: 'not_in_list' });
-    expect(decideEnded(GIFT, '001023', data())).toMatchObject({ kind: 'error', reason: 'need_checkin' });
+    expect(decideEnded(GIFT, '001023', data())).toMatchObject({ kind: 'error', reason: 'need_online' });
     expect(decideEnded(CHECKIN, '001023', data(), { ...LIVE, startAt: NOW + 1 })).toMatchObject({ kind: 'error', reason: 'not_started' });
   });
 

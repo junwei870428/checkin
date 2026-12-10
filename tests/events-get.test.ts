@@ -42,8 +42,8 @@ describe('GET /api/events/:id', () => {
       memberCount: 3,
       adhocCount: 0,
       stations: [
-        { id: ev.stationIds[0], name: '入場報到', kind: 'checkin', requireCheckin: false, sortOrder: 0, passedCount: 1 },
-        { id: ev.stationIds[1], name: '領取禮品', kind: 'gift', requireCheckin: true, sortOrder: 1, passedCount: 0 },
+        { id: ev.stationIds[0], name: '入場報到', kind: 'checkin', requireCheckin: false, giftMode: 'souvenir', giftQuantity: null, prizeCount: 0, sortOrder: 0, passedCount: 1 },
+        { id: ev.stationIds[1], name: '領取禮品', kind: 'gift', requireCheckin: true, giftMode: 'souvenir', giftQuantity: null, prizeCount: 0, sortOrder: 1, passedCount: 0 },
       ],
       deleteAt: END + 10 * 86_400_000,
       rehearsalScans: 1,

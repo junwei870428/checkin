@@ -1,12 +1,12 @@
 import { Hono, type MiddlewareHandler } from 'hono';
-import type { CheckinContext, CheckinPerson, Device, PassedSnapshot, ScanResponse, VoidResponse } from '../../shared/checkin';
-import { eventPhase, type StationKind } from '../../shared/event';
+import { GIFT_ONLINE_ONLY, type CheckinContext, type CheckinPerson, type Device, type PassedSnapshot, type PrizeRef, type ScanResponse, type VoidResponse } from '../../shared/checkin';
+import { eventPhase, type GiftMode, type StationKind } from '../../shared/event';
 import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRow } from '../access';
 import { requireAuth } from '../auth';
 import { recalcStatements } from '../counts';
 import { newId } from '../crypto';
 import { apiError, type AppEnv } from '../env';
-import { decideScan, type ScanDecision } from '../scan';
+import { decideScan, isPrizeStation, quotaOf, type ScanDecision } from '../scan';
 import { scopeSql } from '../scope';
 
 const MAX_CODE = 64;
@@ -71,8 +71,8 @@ function parseScan(b: unknown, userAgent: string | undefined, now: number): { ok
 }
 
 function toResponse(d: Exclude<ScanDecision, { kind: 'insert' }>, passedCount: number): ScanResponse {
-  const base = { rehearsal: d.rehearsal, passedCount, scan: null };
-  if (d.kind === 'dup') return { ...base, status: 'dup', reason: null, employee: d.employee, previous: d.previous };
+  const base = { rehearsal: d.rehearsal, passedCount, scan: null, prize: null };
+  if (d.kind === 'dup') return { ...base, status: 'dup', reason: null, employee: d.employee, previous: d.previous, prize: d.prize };
   return 'employee' in d
     ? { ...base, status: 'error', reason: d.reason, employee: d.employee, previous: null }
     : { ...base, status: 'error', reason: d.reason, employee: null, previous: null };
@@ -84,7 +84,11 @@ const scanRoutes = new Hono<AppEnv>()
     const db = c.env.DB;
     const [evRes, stRes] = await db.batch([
       eventStmt(db, a.eventId),
-      db.prepare('SELECT id, name, kind, require_checkin, passed_count FROM stations WHERE event_id = ? ORDER BY sort_order, rowid').bind(a.eventId),
+      db.prepare(
+        `SELECT s.id, s.name, s.kind, s.require_checkin, s.passed_count, s.gift_mode, s.gift_quantity,
+                (SELECT COUNT(*) FROM prizes p WHERE p.station_id = s.id) AS prize_count
+           FROM stations s WHERE s.event_id = ? ORDER BY s.sort_order, s.rowid`,
+      ).bind(a.eventId),
     ]);
     const ev = toEventRecord(first<EventRow>(evRes)!);
     const phase = eventPhase(ev, Date.now());
@@ -96,7 +100,10 @@ const scanRoutes = new Hono<AppEnv>()
         : []),
     ]);
     const rehearsalCounts = new Map((rehearsalRes?.results as Array<{ station_id: string; n: number }> | undefined)?.map(r => [r.station_id, r.n]));
-    const stations = stRes.results as Array<{ id: string; name: string; kind: StationKind; require_checkin: number; passed_count: number }>;
+    const stations = stRes.results as Array<{
+      id: string; name: string; kind: StationKind; require_checkin: number; passed_count: number;
+      gift_mode: GiftMode; gift_quantity: number | null; prize_count: number;
+    }>;
     const body: CheckinContext = {
       event: { id: ev.id, name: ev.name, startAt: ev.startAt, endAt: ev.endAt, rehearsal: ev.rehearsal },
       phase,
@@ -105,6 +112,9 @@ const scanRoutes = new Hono<AppEnv>()
         name: x.name,
         kind: x.kind,
         requireCheckin: x.require_checkin === 1,
+        giftMode: x.gift_mode,
+        giftQuantity: x.gift_quantity,
+        prizeCount: x.prize_count,
         passedCount: phase === 'rehearsal' ? rehearsalCounts.get(x.id) ?? 0 : x.passed_count,
       })),
       scopeTotal: first<{ n: number }>(totalRes)!.n,
@@ -161,9 +171,9 @@ const scanRoutes = new Hono<AppEnv>()
     const at = p.value.scannedAt ?? now;
     const db = c.env.DB;
 
-    const [evRes, stRes, empRes, memRes, adhocRes, scansRes, mineRes] = await db.batch([
+    const [evRes, stRes, empRes, memRes, adhocRes, scansRes, mineRes, prizeRes] = await db.batch([
       eventStmt(db, a.eventId),
-      db.prepare('SELECT kind, require_checkin, passed_count FROM stations WHERE id = ? AND event_id = ?').bind(stationId, a.eventId),
+      db.prepare('SELECT kind, require_checkin, passed_count, gift_mode, gift_quantity FROM stations WHERE id = ? AND event_id = ?').bind(stationId, a.eventId),
       db.prepare('SELECT emp_no, name, dept, plant, active FROM employees WHERE emp_no = ?').bind(code),
       db.prepare('SELECT 1 FROM event_members WHERE event_id = ? AND emp_no = ?').bind(a.eventId, code),
       db.prepare('SELECT 1 FROM event_adhoc_members WHERE event_id = ? AND emp_no = ?').bind(a.eventId, code),
@@ -174,26 +184,37 @@ const scanRoutes = new Hono<AppEnv>()
       ).bind(a.eventId, code),
       db.prepare('SELECT scanned_at, rehearsal, by_account, by_holder FROM scans WHERE id = ? AND event_id = ? AND station_id = ?')
         .bind(clientId ?? '', a.eventId, stationId),
+      db.prepare('SELECT no, name FROM prizes WHERE station_id = ? AND winner = ?').bind(stationId, code),
     ]);
-    const station = first<{ kind: StationKind; require_checkin: number; passed_count: number }>(stRes);
+    const station = first<{ kind: StationKind; require_checkin: number; passed_count: number; gift_mode: GiftMode; gift_quantity: number | null }>(stRes);
     if (!station) return apiError(c, 400, 'bad_station', '這個關卡不屬於本活動');
+    const st = { kind: station.kind, giftMode: station.gift_mode, giftQuantity: station.gift_quantity };
+    const prize = isPrizeStation(st) ? first<PrizeRef>(prizeRes) ?? null : null;
     const ev = toEventRecord(first<EventRow>(evRes)!);
     const emp = first<{ emp_no: string; name: string; dept: string; plant: string; active: number }>(empRes);
     const scans = scansRes.results as Array<{ station_id: string; kind: StationKind; rehearsal: number; scanned_at: number; by_account: string; by_holder: string }>;
     const mine = first<{ scanned_at: number; rehearsal: number; by_account: string; by_holder: string }>(mineRes);
     if (mine && emp) {
       const body: ScanResponse = {
-        status: 'ok', reason: null, rehearsal: mine.rehearsal === 1, previous: null,
+        status: 'ok', reason: null, rehearsal: mine.rehearsal === 1, previous: null, prize,
         employee: { empNo: emp.emp_no, name: emp.name, dept: emp.dept, plant: emp.plant },
         scan: { id: clientId!, scannedAt: mine.scanned_at, byAccount: mine.by_account, byHolder: mine.by_holder },
         passedCount: mine.rehearsal === 1 ? (await countStmt(db, stationId, true).first<number>('n'))! : station.passed_count,
       };
       return c.json(body);
     }
+    if (station.kind === 'gift' && p.value.scannedAt !== null) return apiError(c, 400, 'gift_online_only', GIFT_ONLINE_ONLY);
     if (at < Math.min(now - MAX_BEHIND_MS, ev.startAt)) return apiError(c, 400, 'bad_request', BAD_TIME);
+    const quota = quotaOf(st);
+    const phaseAt = eventPhase(ev, at);
+    const rehearsalIssued = quota !== null && (phaseAt === 'rehearsal' || phaseAt === 'not_started')
+      ? (await countStmt(db, stationId, true).first<number>('n'))!
+      : 0;
     const d = decideScan({
       event: { startAt: ev.startAt, endAt: ev.endAt, rehearsal: ev.rehearsal, scope: ev.scope },
-      station: { id: stationId, kind: station.kind, requireCheckin: station.require_checkin === 1 },
+      station: { id: stationId, ...st, requireCheckin: station.require_checkin === 1 },
+      prize,
+      issued: { formal: station.passed_count, rehearsal: rehearsalIssued },
       employee: emp ? { empNo: emp.emp_no, name: emp.name, dept: emp.dept, plant: emp.plant, active: emp.active } : null,
       isMember: memRes.results.length > 0,
       isAdhoc: adhocRes.results.length > 0,
@@ -215,23 +236,31 @@ const scanRoutes = new Hono<AppEnv>()
     const id = clientId ?? newId();
     const { account, holder } = a;
     const rehearsal = d.rehearsal ? 1 : 0;
+    const issued = d.rehearsal
+      ? { sql: 'SELECT COUNT(*) FROM scans WHERE event_id = ? AND station_id = ? AND rehearsal = 1 AND voided_at IS NULL', binds: [a.eventId, stationId] }
+      : { sql: 'SELECT passed_count FROM stations WHERE id = ?', binds: [stationId] };
     const [ins, activeRes, countRes] = await db.batch([
       db.prepare(
-        `INSERT INTO scans (id, event_id, station_id, emp_no, rehearsal, scanned_at, by_account, by_holder, by_user_id, device, manual)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-      ).bind(id, a.eventId, stationId, d.employee.empNo, rehearsal, at, account, holder, a.userId, device, manual ? 1 : 0),
+        `INSERT INTO scans (id, event_id, station_id, emp_no, rehearsal, scanned_at, by_account, by_holder, by_user_id, device, manual, prize_no)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? IS NULL OR (${issued.sql}) < ?
+         ON CONFLICT DO NOTHING`,
+      ).bind(
+        id, a.eventId, stationId, d.employee.empNo, rehearsal, at, account, holder, a.userId, device, manual ? 1 : 0, d.prize?.no ?? null,
+        quota, ...issued.binds, quota,
+      ),
       db.prepare('SELECT scanned_at, by_account, by_holder FROM scans WHERE station_id = ? AND emp_no = ? AND rehearsal = ? AND voided_at IS NULL')
         .bind(stationId, d.employee.empNo, rehearsal),
       countStmt(db, stationId, d.rehearsal),
     ]);
     const passedCount = first<{ n: number }>(countRes)!.n;
     if (ins.meta.changes === 0) {
-      const prev = first<{ scanned_at: number; by_account: string; by_holder: string }>(activeRes)!;
+      const prev = first<{ scanned_at: number; by_account: string; by_holder: string }>(activeRes);
+      if (!prev) return c.json(toResponse({ kind: 'reject', reason: 'sold_out', rehearsal: d.rehearsal, employee: d.employee }, passedCount));
       const previous = { scannedAt: prev.scanned_at, byAccount: prev.by_account, byHolder: prev.by_holder };
-      return c.json(toResponse({ kind: 'dup', rehearsal: d.rehearsal, employee: d.employee, previous }, passedCount));
+      return c.json(toResponse({ kind: 'dup', rehearsal: d.rehearsal, employee: d.employee, previous, prize: d.prize }, passedCount));
     }
     const body: ScanResponse = {
-      status: 'ok', reason: null, rehearsal: d.rehearsal, employee: d.employee,
+      status: 'ok', reason: null, rehearsal: d.rehearsal, employee: d.employee, prize: d.prize,
       scan: { id, scannedAt: at, byAccount: account, byHolder: holder }, previous: null, passedCount,
     };
     return c.json(body);

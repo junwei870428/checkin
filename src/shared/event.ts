@@ -18,11 +18,16 @@ export function eventPhase(e: { startAt: number; endAt: number; rehearsal: boole
 
 export type StationKind = 'checkin' | 'gift';
 
+export type GiftMode = 'souvenir' | 'prize';
+
 export interface StationDetail {
   id: string;
   name: string;
   kind: StationKind;
   requireCheckin: boolean;
+  giftMode: GiftMode;
+  giftQuantity: number | null;
+  prizeCount: number;
   sortOrder: number;
   passedCount: number;
 }

@@ -1,5 +1,5 @@
-import type { CheckinPerson, PreviousScan, ScanReason } from '../shared/checkin';
-import { eventPhase, type Scope, type StationKind } from '../shared/event';
+import type { CheckinPerson, PreviousScan, PrizeRef, ScanReason } from '../shared/checkin';
+import { eventPhase, type GiftMode, type Scope, type StationKind } from '../shared/event';
 import { matchesScope } from './scope';
 
 export interface SnapshotEmployee extends CheckinPerson {
@@ -14,7 +14,11 @@ export interface ActiveScan extends PreviousScan {
 
 export interface ScanSnapshot {
   event: { startAt: number; endAt: number; rehearsal: boolean; scope: Scope };
-  station: { id: string; kind: StationKind; requireCheckin: boolean };
+  station: { id: string; kind: StationKind; requireCheckin: boolean; giftMode: GiftMode; giftQuantity: number | null };
+  /** 這位員工在這個獎項關卡得到的獎項 */
+  prize: PrizeRef | null;
+  /** 這個關卡目前的有效紀錄數（正式、演練分開算），用來檢查紀念品是否發完 */
+  issued: { formal: number; rehearsal: number };
   employee: SnapshotEmployee | null;
   isMember: boolean;
   isAdhoc: boolean;
@@ -23,9 +27,13 @@ export interface ScanSnapshot {
 
 export type ScanDecision =
   | { kind: 'reject'; reason: Extract<ScanReason, 'ended' | 'not_started' | 'not_found'>; rehearsal: boolean }
-  | { kind: 'reject'; reason: Extract<ScanReason, 'inactive' | 'out_of_scope' | 'need_checkin'>; rehearsal: boolean; employee: CheckinPerson }
-  | { kind: 'dup'; rehearsal: boolean; employee: CheckinPerson; previous: PreviousScan }
-  | { kind: 'insert'; rehearsal: boolean; employee: CheckinPerson };
+  | { kind: 'reject'; reason: Extract<ScanReason, 'inactive' | 'out_of_scope' | 'need_checkin' | 'not_winner' | 'sold_out'>; rehearsal: boolean; employee: CheckinPerson }
+  | { kind: 'dup'; rehearsal: boolean; employee: CheckinPerson; previous: PreviousScan; prize: PrizeRef | null }
+  | { kind: 'insert'; rehearsal: boolean; employee: CheckinPerson; prize: PrizeRef | null };
+
+export const isPrizeStation = (st: { kind: StationKind; giftMode: GiftMode }) => st.kind === 'gift' && st.giftMode === 'prize';
+export const quotaOf = (st: { kind: StationKind; giftMode: GiftMode; giftQuantity: number | null }) =>
+  st.kind === 'gift' && st.giftMode === 'souvenir' ? st.giftQuantity : null;
 
 export function decideScan(s: ScanSnapshot, now: number, receivedAt = now, opts: { allowEnded?: boolean } = {}): ScanDecision {
   const phase = eventPhase(s.event, now);
@@ -41,10 +49,14 @@ export function decideScan(s: ScanSnapshot, now: number, receivedAt = now, opts:
 
   const mine = s.activeScans.filter(x => x.rehearsal === rehearsal);
   const prev = mine.find(x => x.stationId === s.station.id);
-  if (prev) return { kind: 'dup', rehearsal, employee, previous: { scannedAt: prev.scannedAt, byAccount: prev.byAccount, byHolder: prev.byHolder } };
+  const prize = isPrizeStation(s.station) ? s.prize : null;
+  if (prev) return { kind: 'dup', rehearsal, employee, previous: { scannedAt: prev.scannedAt, byAccount: prev.byAccount, byHolder: prev.byHolder }, prize };
 
   if (s.station.kind === 'gift' && s.station.requireCheckin && !mine.some(x => x.stationKind === 'checkin')) {
     return { kind: 'reject', reason: 'need_checkin', rehearsal, employee };
   }
-  return { kind: 'insert', rehearsal, employee };
+  if (isPrizeStation(s.station) && !prize) return { kind: 'reject', reason: 'not_winner', rehearsal, employee };
+  const quota = quotaOf(s.station);
+  if (quota !== null && (rehearsal ? s.issued.rehearsal : s.issued.formal) >= quota) return { kind: 'reject', reason: 'sold_out', rehearsal, employee };
+  return { kind: 'insert', rehearsal, employee, prize };
 }

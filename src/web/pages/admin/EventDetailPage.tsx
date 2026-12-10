@@ -16,6 +16,7 @@ import { Loading } from '../../components/Loading';
 import { useNotify } from '../../components/notify';
 import { fmtDate, fmtDT } from '../../format';
 import OverviewTab from './event/OverviewTab';
+import PrizesTab from './event/PrizesTab';
 import RosterTab from './event/RosterTab';
 import SettingsTab from './event/SettingsTab';
 import StaffTab from './event/StaffTab';
@@ -28,6 +29,7 @@ export interface EventTabProps {
 const TABS = [
   { value: 'overview', label: '即時概況', Panel: OverviewTab },
   { value: 'roster', label: '名單與報表', Panel: RosterTab },
+  { value: 'prizes', label: '獎項', Panel: PrizesTab },
   { value: 'staff', label: '報到人員帳號', Panel: StaffTab },
   { value: 'settings', label: '活動設定', Panel: SettingsTab },
 ];
@@ -75,7 +77,9 @@ export default function EventDetailPage() {
   );
   if (!event) return error ? <>{back}<Alert severity="error">{error}</Alert></> : <Loading />;
 
-  const tab = TABS.find(t => t.value === params.get('tab')) ?? TABS[0];
+  const hasPrizes = event.stations.some(s => s.kind === 'gift' && s.giftMode === 'prize');
+  const tabs = TABS.filter(t => t.value !== 'prizes' || hasPrizes);
+  const tab = tabs.find(t => t.value === params.get('tab')) ?? tabs[0];
   const now = Date.now();
   const phase = eventPhase(event, now);
   const ended = phase === 'ended';
@@ -123,7 +127,7 @@ export default function EventDetailPage() {
         variant="scrollable"
         sx={{ mt: 2, mb: 3, borderBottom: 1, borderColor: 'divider' }}
       >
-        {TABS.map(t => <Tab key={t.value} value={t.value} label={t.label} />)}
+        {tabs.map(t => <Tab key={t.value} value={t.value} label={t.label} />)}
       </Tabs>
       <tab.Panel event={event} reload={reload} />
       <ConfirmDialog open={openAsk} title="提早開放報到？" confirmText="立即開放"
