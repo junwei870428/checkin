@@ -76,9 +76,17 @@ export async function capture({ base: BASE, out, user, pass }) {
         { id: d1.stations[0].id, name: '入場報到', requireCheckin: false },
         { id: d1.stations[1].id, name: '領取紀念品', requireCheckin: true, giftMode: 'souvenir', giftQuantity: 40 },
         { name: '摸彩領獎', requireCheckin: true, giftMode: 'prize' },
+        { name: '現場扭蛋', requireCheckin: true, giftMode: 'draw' },
       ],
     });
-    const prizeStation = (await api('GET', `/events/${ev.id}`)).stations[2].id;
+    const evStations = (await api('GET', `/events/${ev.id}`)).stations;
+    const prizeStation = evStations[2].id;
+    const drawStation = evStations[3].id;
+    const DRAW = ['電影票兩張', '星巴克禮券 500 元', '藍牙喇叭', '按摩枕', '超商禮券 300 元', '保溫杯', '行李秤', '桌上型風扇',
+      '電動牙刷', '無線滑鼠', '手機支架', '捷運卡加值 200 元'];
+    await api('PUT', `/events/${ev.id}/stations/${drawStation}/prizes`, {
+      prizes: DRAW.map((name, i) => ({ no: i + 1, name, winner: null })),
+    });
     const PRIZES = ['頭獎 iPad Air', '二獎 禮券 5,000 元', '三獎 氣炸鍋', '四獎 藍牙耳機', '五獎 禮券 2,000 元', '六獎 保溫瓶', '七獎 行動電源',
       '八獎 禮券 1,000 元', '九獎 咖啡券', '十獎 電影票', '十一獎 雨傘', '十二獎 環保餐具'];
     const WINNERS = ['001017', '001004', '001023', '001011', '001026', '001002', '001019', '001008', '001014', '001021'];
@@ -95,10 +103,11 @@ export async function capture({ base: BASE, out, user, pass }) {
       const sp = await sctx.newPage();
       await staffLogin(sp, staff[1]);
       const me = await apiOf(sp)('GET', '/me');
-      const [ck, gift, prize] = me.stations;
+      const [ck, gift, prize, draw] = me.stations;
       for (const c of codes.slice(0, 28)) await apiOf(sp)('POST', '/checkin/scan', { stationId: ck.id, code: c });
       for (const c of codes.slice(0, 12)) await apiOf(sp)('POST', '/checkin/scan', { stationId: gift.id, code: c });
       for (const c of ['001017', '001004', '001023']) await apiOf(sp)('POST', '/checkin/scan', { stationId: prize.id, code: c });
+      for (const [c, no] of [['001005', 1], ['001006', 3], ['001007', 6]]) await apiOf(sp)('POST', '/checkin/scan', { stationId: draw.id, code: c, prizeNo: no });
       await sctx.close();
       const sctx2 = await browser.newContext(ctxOpts(DESK));
       const sp2 = await sctx2.newPage();
@@ -143,6 +152,70 @@ export async function capture({ base: BASE, out, user, pass }) {
     await ap.getByRole('button', { name: '取消' }).click();
     await tab(ev.id, 'settings', 'e-settings', { full: true });
     await tab(ev.id, 'prizes', 'e-prizes', { full: true });
+    await ap.getByLabel('關卡').click();
+    await ap.getByRole('option', { name: '現場扭蛋' }).click();
+    await shot(ap, 'e-prizes-draw', { wait: 1200, full: true });
+
+    // 得獎看板：建立連結、電視畫面、外觀與版面
+    await ap.goto(`${BASE}/admin/events/${ev.id}?tab=prizes`);
+    await ap.getByRole('button', { name: '得獎看板' }).click();
+    await ap.getByRole('button', { name: '建立看板連結' }).click();
+    const boardUrl = await ap.getByLabel('看板連結').inputValue();
+    await ap.waitForTimeout(3500); // 等「已建立看板連結」提示消失
+    await dialogShot(ap, 'e-board-link');
+    await ap.getByRole('dialog').getByRole('button', { name: '關閉' }).click();
+    const tv = await browser.newContext({ ...ctxOpts({ width: 1920, height: 1080 }), deviceScaleFactor: 1 });
+    const tp = await tv.newPage();
+    await tp.goto(boardUrl);
+    await tp.getByText('頭獎 iPad Air').first().waitFor();
+    await shot(tp, 'b-board', { wait: 2500 });
+
+    // 自訂版面：尾牙紅金、左大右邊上下、倒數、贊助圖片、跑馬燈、全螢幕恭喜
+    const gp0 = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await gp0.setContent(`<html><body style="margin:0;height:720px;display:grid;place-items:center;text-align:center;font-family:'Microsoft JhengHei',sans-serif;background:linear-gradient(135deg,#FFF1C1,#FFD24A);color:#5C0A0F">
+      <div><div style="font-size:64px;font-weight:900;letter-spacing:8px">感謝贊助</div><div style="font-size:120px;font-weight:900;margin:24px 0">福委會加碼現金獎</div>
+      <div style="font-size:56px;font-weight:700">總額 100,000 元</div></div></body></html>`);
+    const sponsor = (await gp0.screenshot({ type: 'jpeg', quality: 80 })).toString('base64');
+    await gp0.close();
+    const img = await api('POST', `/events/${ev.id}/board/images`, { data: `data:image/jpeg;base64,${sponsor}` });
+    const cur = (await api('GET', `/events/${ev.id}/board`)).theme;
+    await api('PUT', `/events/${ev.id}/board/theme`, {
+      ...cur, preset: 'redgold', bg: '#5C0A0F', primary: '#C8102E', accent: '#B07D12',
+      title: '2026 年終尾牙 摸彩大會', subtitle: '感謝大家一年的辛勞', layout: 'mainSide',
+      zones: [
+        { widgets: [{ type: 'hero' }, { type: 'list' }], seconds: 15 },
+        { widgets: [{ type: 'countdown', label: '距離頭獎開抽', at: now + 2 * H, done: '頭獎開抽！' }, { type: 'notice', title: '領獎地點', text: '請到舞台右側服務台出示識別證領獎' }], seconds: 10 },
+        { widgets: [{ type: 'images', ids: [img.id], seconds: 8 }, { type: 'stats' }], seconds: 10 },
+      ],
+      ticker: '感謝福委會加碼贊助　｜　領獎請到舞台右側服務台　｜　祝大家新年快樂、闔家平安',
+      reveal: 'fullscreen',
+    });
+    await ap.setViewportSize({ width: 1440, height: 900 });
+    await ap.goto(`${BASE}/admin/events/${ev.id}?tab=prizes`);
+    await ap.getByRole('button', { name: '得獎看板' }).click();
+    await ap.getByRole('button', { name: '外觀與版面' }).click();
+    const styleDialog = ap.getByRole('dialog', { name: '看板外觀與版面' });
+    await styleDialog.waitFor();
+    const styleShot = async name => { await ap.waitForTimeout(1500); await styleDialog.screenshot({ path: `${OUT}/${name}.png` }); console.log('shot', name); };
+    await styleShot('e-board-style');
+    await styleDialog.getByRole('tab', { name: '版面與元件' }).click();
+    await styleShot('e-board-zones');
+    await styleDialog.getByRole('button', { name: '取消' }).click();
+    await ap.setViewportSize(DESK);
+
+    await tp.reload();
+    await tp.getByText('2026 年終尾牙 摸彩大會').waitFor();
+    await shot(tp, 'b-board-custom', { wait: 3000 });
+    {
+      const rctx = await browser.newContext(ctxOpts(DESK));
+      const rp = await rctx.newPage();
+      await staffLogin(rp, staff[1]);
+      await apiOf(rp)('POST', '/checkin/scan', { stationId: drawStation, code: '001013', prizeNo: 8 });
+      await rctx.close();
+    }
+    await tp.getByText('桌上型風扇').first().waitFor({ timeout: 10_000 });
+    await shot(tp, 'b-reveal', { wait: 2500 });
+    await tv.close();
 
     await ap.goto(`${BASE}/admin/events/${ev2.id}?tab=overview`);
     await shot(ap, 'e-open-now', { wait: 1500, clip: { x: 0, y: 0, width: DESK.width, height: 400 } });
@@ -297,6 +370,25 @@ export async function capture({ base: BASE, out, user, pass }) {
     await m.setOffline(true);
     await scan(mp, '001015', 's-gift-offline');
     await m.setOffline(false);
+
+    // 現場抽：刷卡後輸入扭蛋編號
+    const drawScan = async (code, no, dialogName, resultName) => {
+      const input = mp.getByPlaceholder('等待掃描…');
+      await input.fill(code);
+      await input.press('Enter');
+      const box = mp.getByLabel('扭蛋上的編號');
+      await box.waitFor({ timeout: 8000 });
+      await box.fill(String(no));
+      if (dialogName) await shot(mp, dialogName, { wait: 400 });
+      await mp.getByRole('button', { name: '登記' }).click();
+      await overlay.waitFor({ timeout: 8000 });
+      await shot(mp, resultName, { wait: 250 });
+      await overlay.click();
+      await mp.waitForTimeout(300);
+    };
+    await station(drawStation);
+    await drawScan('001009', 5, 's-draw', 's-draw-ok');
+    await drawScan('001012', 1, null, 's-draw-taken');
     await m.close();
 
     /* ---------- 掃識別證登入（模擬鏡頭播放 001003 的 QR code） ---------- */
