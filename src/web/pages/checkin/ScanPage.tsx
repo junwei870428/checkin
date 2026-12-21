@@ -39,6 +39,8 @@ const MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
 const DEVICE: Device = MOBILE ? 'mobile' : 'desktop';
 const DAY_MS = 86_400_000;
 const SCAN_TIMEOUT_MS = 5_000;
+/** 禮品關卡不能離線登記，等久一點也比直接失敗好 */
+const GIFT_TIMEOUT_MS = 12_000;
 
 const OFFLINE_TITLE: Record<'ended' | 'not_started' | 'not_in_list' | 'need_online', string> = {
   need_online: '需要連線才能登記',
@@ -138,6 +140,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
 
   // 現場抽的獎項關卡：先不帶編號送出，伺服器檢查都通過後回 need_prize_no，才跳出輸入扭蛋編號的視窗
   const [drawFor, setDrawFor] = useState<{ code: string; manual: boolean } | null>(null);
+  const [sending, setSending] = useState(0);
   const drawOpen = useRef(false);
   drawOpen.current = drawFor !== null;
 
@@ -148,10 +151,14 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     const clientId = newClientId();
     let record: ScanRecord | null = null;
     let serverBusy = false;
-    if (off.online) {
+    const gift = station.kind === 'gift';
+    // 禮品關卡沒有離線可以退，之前判定離線也照樣送出，連得上就馬上恢復
+    if (off.online || gift) {
+      setSending(n => n + 1);
       try {
         const body: ScanRequest = { stationId: station.id, code, manual, device: DEVICE, clientId, prizeNo };
-        const res = await api.post<ScanResponse>(`${session.apiBase}/scan`, body, { timeoutMs: SCAN_TIMEOUT_MS });
+        const res = await api.post<ScanResponse>(`${session.apiBase}/scan`, body, { timeoutMs: gift ? GIFT_TIMEOUT_MS : SCAN_TIMEOUT_MS });
+        off.markOnline();
         setCount(res.passedCount);
         setPhase(p => phaseAfterScan(res, p, event.endAt));
         if (res.employee && res.status !== 'error') off.notePassed(station.id, res.employee.empNo, res.rehearsal);
@@ -166,6 +173,8 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         if (err.kind === 'permanent') record = recordFromError(err.message, attempt);
         else if (isNetworkError(e)) off.markOffline();
         else serverBusy = true;
+      } finally {
+        setSending(n => n - 1);
       }
     }
     if (!record) {
@@ -256,6 +265,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
             </IconButton>
           </Tooltip>
         </Toolbar>
+        {sending > 0 && <LinearProgress color="inherit" aria-label="登記中" sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3 }} />}
       </AppBar>
 
       <Container maxWidth="sm" sx={{ py: 2 }}>
@@ -265,7 +275,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
             {off.online
               ? `正在上傳離線紀錄，還有 ${off.queue.length} 筆`
               : gift
-                ? `${navigator.onLine ? '連不上伺服器' : '離線中'}：禮品關卡需要連線才能登記，恢復連線前刷卡不會記錄`
+                ? `${navigator.onLine ? '連不上伺服器' : '離線中'}：禮品關卡需要連線才能登記，刷卡時會重新連線，連不上就不會記錄`
                 : `${navigator.onLine ? '連不上伺服器' : '離線中'}：刷卡會先存在這台手機，恢復連線後自動上傳。待上傳 ${off.queue.length} 筆`}
           </Alert>
         )}

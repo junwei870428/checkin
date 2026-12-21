@@ -188,6 +188,7 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
     data: data.current,
     now: () => Date.now() + offsetRef.current,
     markOffline: () => setOn(false),
+    markOnline: () => { if (!onlineRef.current) setOn(true); },
     notePassed: (stationId: string, empNo: string, rehearsal: boolean) => {
       if (rehearsal === data.current.rehearsal) addPassed(stationId, empNo);
     },
