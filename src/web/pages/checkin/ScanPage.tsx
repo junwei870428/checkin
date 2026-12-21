@@ -345,54 +345,62 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
   );
 }
 
-/** 掃描槍是模擬鍵盤快速打字，每個字間隔通常不到 30 毫秒；人手輸入不會這麼快 */
-const SCANNER_MS_PER_CHAR = 35;
+const PAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back'] as const;
+/** 按鈕按下時不搶走焦點，焦點一直留在視窗上，鍵盤（含掃描槍）的按鍵才擋得住 */
+const keepFocus = (e: { preventDefault: () => void }) => e.preventDefault();
 
+/**
+ * 扭蛋編號只能點下方的數字鍵輸入，鍵盤打字與 Enter 一律不處理：
+ * 掃描槍在視窗開著時誤刷到下一張識別證，不會被當成編號，也不會直接登記
+ */
 function DrawDialog({ person, code, onCancel, onSubmit }: { person: string | null; code: string; onCancel: () => void; onSubmit: (no: number) => void }) {
   const [value, setValue] = useState('');
-  const [scanned, setScanned] = useState(false);
-  const typing = useRef<number[]>([]);
-  const no = /^\d{1,4}$/.test(value.trim()) ? Number(value.trim()) : 0;
+  const [typed, setTyped] = useState(false);
+  const no = /^\d{1,4}$/.test(value) ? Number(value) : 0;
   const ok = no >= 1 && no <= PRIZE_NO_MAX;
+  const press = (k: (typeof PAD_KEYS)[number]) => {
+    setTyped(false);
+    setValue(v => (k === 'clear' ? '' : k === 'back' ? v.slice(0, -1) : (v + k).slice(0, 4)));
+  };
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key !== 'Enter') {
-      if (e.key.length === 1) typing.current.push(e.timeStamp);
-      return;
-    }
+    if (e.key === 'Escape') return;
     e.preventDefault();
-    const t = typing.current;
-    typing.current = [];
-    // 掃描槍在視窗開著時刷到下一張識別證：清掉，不當成扭蛋編號
-    const fast = t.length >= 3 && (t[t.length - 1] - t[0]) / (t.length - 1) < SCANNER_MS_PER_CHAR;
-    if (fast || value.trim().length > 4) {
-      setValue('');
-      setScanned(true);
-      return;
-    }
-    if (ok) onSubmit(no);
+    e.stopPropagation();
+    if (e.key.length === 1 || e.key === 'Enter') setTyped(true);
   };
   return (
-    <Dialog open fullWidth maxWidth="xs" onClose={onCancel}>
+    <Dialog open fullWidth maxWidth="xs" onClose={onCancel} onKeyDown={onKeyDown}>
       <DialogTitle sx={{ fontWeight: 700 }}>輸入扭蛋編號</DialogTitle>
       <DialogContent>
         <Typography sx={{ mb: 2 }}>
           {person ? `${person}（${code}）` : `工號 ${code}`} 抽到第幾項？
         </Typography>
         <TextField
-          autoFocus
           fullWidth
           label="扭蛋上的編號"
           value={value}
-          onChange={e => { setValue(e.target.value); setScanned(false); }}
-          onKeyDown={onKeyDown}
-          error={scanned || (value.trim() !== '' && !ok)}
-          helperText={scanned ? '剛才讀到的是識別證，請手動輸入扭蛋上的編號' : value.trim() !== '' && !ok ? `請輸入 1 到 ${PRIZE_NO_MAX} 的數字` : ' '}
-          slotProps={{ htmlInput: { inputMode: 'numeric', autoComplete: 'off', style: { fontSize: 32, textAlign: 'center' } } }}
+          error={typed || (value !== '' && !ok)}
+          helperText={typed ? '編號請點下方的數字，鍵盤與掃描槍輸入不會記錄' : value !== '' && !ok ? `請輸入 1 到 ${PRIZE_NO_MAX} 的數字` : ' '}
+          slotProps={{ htmlInput: { readOnly: true, tabIndex: -1, inputMode: 'none', style: { fontSize: 32, textAlign: 'center' } } }}
         />
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
+          {PAD_KEYS.map(k => (
+            <Button
+              key={k}
+              variant={k === 'clear' || k === 'back' ? 'text' : 'outlined'}
+              onMouseDown={keepFocus}
+              onClick={() => press(k)}
+              aria-label={k === 'clear' ? '清除' : k === 'back' ? '刪除一位' : k}
+              sx={{ height: 64, fontSize: k === 'clear' || k === 'back' ? 18 : 28, fontWeight: 700 }}
+            >
+              {k === 'clear' ? '清除' : k === 'back' ? '⌫' : k}
+            </Button>
+          ))}
+        </Box>
       </DialogContent>
       <DialogActions>
-        <Button size="large" onClick={onCancel}>取消</Button>
-        <Button size="large" variant="contained" disabled={!ok} onClick={() => onSubmit(no)}>登記</Button>
+        <Button size="large" onMouseDown={keepFocus} onClick={onCancel}>取消</Button>
+        <Button size="large" variant="contained" disabled={!ok} onMouseDown={keepFocus} onClick={() => onSubmit(no)}>登記</Button>
       </DialogActions>
     </Dialog>
   );
