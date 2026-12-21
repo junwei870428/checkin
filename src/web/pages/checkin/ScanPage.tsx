@@ -147,6 +147,8 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
   const submit = useCallback(async (raw: string, manual = false, prizeNo?: number) => {
     const code = raw.trim();
     if (!code) return;
+    // 刷下一位就關掉上一位的結果，不然會蓋住接著跳出的輸入扭蛋編號視窗，看起來像是這個人已經得獎
+    setOverlay(null);
     const attempt = { code, manual, prizeNo };
     const clientId = newClientId();
     let record: ScanRecord | null = null;
