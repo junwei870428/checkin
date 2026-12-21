@@ -125,7 +125,7 @@ export const staffRoutes = new Hono<AppEnv>()
               json_extract(value, '$.salt'), json_extract(value, '$.hash'), ?
          FROM json_each(?)`,
     ).bind(ev.id, now, JSON.stringify(rows)).run();
-    await audit(c, 'staff_create', `${eventLabel(ev)}：${count} 組`);
+    await audit(c, 'staff_create', `${eventLabel(ev)}：${count} 組`, ev.id);
     return c.json(batch, 201);
   })
 
@@ -138,7 +138,7 @@ export const staffRoutes = new Hono<AppEnv>()
     await c.env.DB.prepare(
       'UPDATE staff_accounts SET pin_salt = ?, pin_hash = ?, session_ver = session_ver + 1, fails = 0, lock_until = 0 WHERE id = ?',
     ).bind(salt, await hashSecret(c.env.PEPPER, salt, pin), r.staff.id).run();
-    await audit(c, 'staff_reset_pin', r.staff.account);
+    await audit(c, 'staff_reset_pin', r.staff.account, r.event.id);
     const out: StaffSecret = { id: r.staff.id, account: r.staff.account, holder: r.staff.holder, pin };
     return c.json(out);
   })
@@ -159,13 +159,13 @@ export const staffRoutes = new Hono<AppEnv>()
       }
       const row = await c.env.DB.prepare(`UPDATE staff_accounts SET holder = ?, emp_no = ? WHERE id = ? RETURNING ${STAFF_COLUMNS}`)
         .bind(h.holder, h.empNo, r.staff.id).first<StaffRow>();
-      if (holderLabel(h) !== holderLabel(prev)) await audit(c, 'staff_rename', `${r.staff.account}：${holderLabel(prev)} → ${holderLabel(h)}`);
+      if (holderLabel(h) !== holderLabel(prev)) await audit(c, 'staff_rename', `${r.staff.account}：${holderLabel(prev)} → ${holderLabel(h)}`, r.event.id);
       return c.json(toStaffAccount(row!));
     }
     const action = b?.action;
     if (!Object.hasOwn(ACTION_SQL, action)) return apiError(c, 400, 'bad_request', '操作必須是 disable、enable 或 unlock');
     const row = await c.env.DB.prepare(`UPDATE staff_accounts SET ${ACTION_SQL[action as StaffAction]} WHERE id = ? RETURNING ${STAFF_COLUMNS}`)
       .bind(r.staff.id).first<StaffRow>();
-    await audit(c, `staff_${action as StaffAction}` as const, r.staff.account);
+    await audit(c, `staff_${action as StaffAction}` as const, r.staff.account, r.event.id);
     return c.json(toStaffAccount(row!));
   });

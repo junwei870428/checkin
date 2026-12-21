@@ -283,7 +283,7 @@ export const eventRoutes = new Hono<AppEnv>()
       if (String((e as Error).message).includes('UNIQUE constraint failed: events.code')) return codeTaken();
       throw e;
     }
-    await audit(c, 'event_create', eventLabel(b));
+    await audit(c, 'event_create', eventLabel(b), id);
     return c.json({ id }, 201);
   })
 
@@ -383,7 +383,7 @@ export const eventRoutes = new Hono<AppEnv>()
       if (isStale(e)) return stale(c);
       throw e;
     }
-    await audit(c, 'event_update', eventLabel({ name: u.name, code: ev.code }));
+    await audit(c, 'event_update', eventLabel({ name: u.name, code: ev.code }), ev.id);
     return c.json({ ok: true });
   })
 
@@ -409,7 +409,7 @@ export const eventRoutes = new Hono<AppEnv>()
       unknown: unknown.map(x => x.emp_no),
       active: (res.at(-1)!.results[0] as { n: number }).n,
     };
-    await audit(c, 'event_members', `${eventLabel(ev)}：${empNos.length} 人`);
+    await audit(c, 'event_members', `${eventLabel(ev)}：${empNos.length} 人`, ev.id);
     return c.json(out);
   })
 
@@ -433,7 +433,7 @@ export const eventRoutes = new Hono<AppEnv>()
       ...recalcStatements(db, ev.id, ev.scope),
     ]);
     if (!res) return stale(c);
-    await audit(c, 'event_member_add', `${eventLabel(ev)}：${employeeLabel(f.employee)}`);
+    await audit(c, 'event_member_add', `${eventLabel(ev)}：${employeeLabel(f.employee)}`, ev.id);
     return c.json(f.employee, 201);
   })
 
@@ -452,7 +452,7 @@ export const eventRoutes = new Hono<AppEnv>()
     const [del, emp] = res;
     if (!del.meta.changes) return apiError(c, 404, 'not_found', '這位人員不是臨時加入的');
     const name = (emp.results[0] as { name: string } | undefined)?.name ?? '';
-    await audit(c, 'event_member_remove', `${eventLabel(ev)}：${employeeLabel({ empNo, name })}`);
+    await audit(c, 'event_member_remove', `${eventLabel(ev)}：${employeeLabel({ empNo, name })}`, ev.id);
     return c.json({ ok: true });
   })
 
@@ -468,7 +468,7 @@ export const eventRoutes = new Hono<AppEnv>()
     await c.env.DB.prepare('UPDATE events SET rehearsal = ? WHERE id = ?').bind(on ? 1 : 0, r.event.id).run();
     // 演練中看板只顯示演練紀錄，切換後看板要換一份
     notifyBoard(c, r.event.id);
-    await audit(c, on ? 'event_rehearsal_on' : 'event_rehearsal_off', eventLabel(r.event));
+    await audit(c, on ? 'event_rehearsal_on' : 'event_rehearsal_off', eventLabel(r.event), r.event.id);
     return c.json({ rehearsal: on });
   })
 
@@ -485,7 +485,7 @@ export const eventRoutes = new Hono<AppEnv>()
     ).bind(now, r.event.id, now, now).run();
     if (!res.meta.changes) return stale(c);
     notifyBoard(c, r.event.id);
-    await audit(c, 'event_open_now', eventLabel(r.event));
+    await audit(c, 'event_open_now', eventLabel(r.event), r.event.id);
     return c.json({ startAt: now });
   })
 
@@ -495,7 +495,7 @@ export const eventRoutes = new Hono<AppEnv>()
     const now = Date.now();
     if (eventPhase(r.event, now) === 'ended') return bad(c, '活動已經結束');
     await c.env.DB.prepare('UPDATE events SET end_at = ?, start_at = MIN(start_at, ?), version = version + 1 WHERE id = ?').bind(now, now, r.event.id).run();
-    await audit(c, 'event_close', eventLabel(r.event));
+    await audit(c, 'event_close', eventLabel(r.event), r.event.id);
     return c.json({ endAt: now });
   })
 
@@ -536,7 +536,7 @@ export const eventRoutes = new Hono<AppEnv>()
     ]);
     const out: PromoteResult = { promoted: res[0].meta.changes + res[1].meta.changes, skipped: (res.at(-1)!.results[0] as { n: number }).n };
     notifyBoard(c, ev.id);
-    await audit(c, 'event_promote_rehearsal', `${eventLabel(ev)}：轉正式 ${out.promoted} 筆，略過 ${out.skipped} 筆`);
+    await audit(c, 'event_promote_rehearsal', `${eventLabel(ev)}：轉正式 ${out.promoted} 筆，略過 ${out.skipped} 筆`, ev.id);
     return c.json(out);
   })
 
@@ -549,7 +549,7 @@ export const eventRoutes = new Hono<AppEnv>()
       db.prepare('UPDATE events SET rehearsal = 0, board_rev = board_rev + 1 WHERE id = ?').bind(r.event.id),
     ]);
     notifyBoard(c, r.event.id);
-    await audit(c, 'event_clear_rehearsal', `${eventLabel(r.event)}：${del.meta.changes} 筆`);
+    await audit(c, 'event_clear_rehearsal', `${eventLabel(r.event)}：${del.meta.changes} 筆`, r.event.id);
     return c.json({ deleted: del.meta.changes });
   })
 
@@ -562,7 +562,7 @@ export const eventRoutes = new Hono<AppEnv>()
       ['scans', 'staff_accounts', 'event_members', 'event_adhoc_members', 'prizes', 'stations', 'board_images'].map(t => db.prepare(`DELETE FROM ${t} WHERE event_id = ?`).bind(id))
         .concat(db.prepare('DELETE FROM events WHERE id = ?').bind(id)),
     );
-    await audit(c, 'event_delete', eventLabel(r.event));
+    await audit(c, 'event_delete', eventLabel(r.event), r.event.id);
     return c.json({ ok: true });
   })
 

@@ -42,7 +42,7 @@ export const authRoutes = new Hono<AppEnv>()
     if (!r.ok) return apiError(c, LOGIN_STATUS[r.code], r.code, r.message);
     if ('choose' in r) return c.json<BadgeLoginResponse>({ choose: r.choose });
     const s = r.staff;
-    await writeAudit(c.env.DB, s.id, 'badge_login', `${eventLabel(s)}：${s.account} ${employeeLabel({ name: s.holder, empNo })}`);
+    await writeAudit(c.env.DB, s.id, 'badge_login', `${eventLabel(s)}：${s.account} ${employeeLabel({ name: s.holder, empNo })}`, s.event_id);
     await issueCookie(c, r.payload);
     return c.json<BadgeLoginResponse>({ ok: true });
   })

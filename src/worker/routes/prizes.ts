@@ -135,6 +135,6 @@ export const prizeRoutes = new Hono<AppEnv>()
       throw e;
     }
     notifyBoard(c, ev.id);
-    await audit(c, 'prize_update', `${eventLabel(ev)}／${station.name}：${prizes.length} 項，已填得獎人 ${winners.length} 項`);
+    await audit(c, 'prize_update', `${eventLabel(ev)}／${station.name}：${prizes.length} 項，已填得獎人 ${winners.length} 項`, ev.id);
     return c.json({ ok: true });
   });

@@ -43,7 +43,7 @@ export const boardRoutes = new Hono<AppEnv>()
     const token = b64urlEncode(randomBytes(24));
     const theme = await c.env.DB.prepare('UPDATE events SET board_token = ? WHERE id = ? RETURNING board_theme').bind(token, r.event.id).first<string | null>('board_theme');
     notifyBoard(c, r.event.id);
-    await audit(c, 'board_link_reset', eventLabel(r.event));
+    await audit(c, 'board_link_reset', eventLabel(r.event), r.event.id);
     const images = await imageIds(c.env.DB, r.event.id);
     const body: BoardLink = { token, theme: withImages(storedBoardTheme(theme ?? null), images), images: [...images] };
     return c.json(body);
@@ -57,7 +57,7 @@ export const boardRoutes = new Hono<AppEnv>()
     if (!p.ok) return apiError(c, 400, 'bad_request', p.message);
     await c.env.DB.prepare('UPDATE events SET board_theme = ?, board_rev = board_rev + 1 WHERE id = ?').bind(JSON.stringify(p.theme), r.event.id).run();
     notifyBoard(c, r.event.id);
-    await audit(c, 'board_theme_update', eventLabel(r.event));
+    await audit(c, 'board_theme_update', eventLabel(r.event), r.event.id);
     return c.json(withImages(p.theme, await imageIds(c.env.DB, r.event.id)));
   })
 
@@ -77,7 +77,7 @@ export const boardRoutes = new Hono<AppEnv>()
        SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM board_images WHERE event_id = ?) < ?`,
     ).bind(id, r.event.id, mime, data, Date.now(), r.event.id, BOARD_IMAGES_MAX).run();
     if (!res.meta.changes) return apiError(c, 400, 'bad_request', `每場活動最多 ${BOARD_IMAGES_MAX} 張圖片，請先刪除不用的圖片`);
-    await audit(c, 'board_image_add', eventLabel(r.event));
+    await audit(c, 'board_image_add', eventLabel(r.event), r.event.id);
     return c.json({ id });
   })
 
@@ -100,7 +100,7 @@ export const boardRoutes = new Hono<AppEnv>()
     ]);
     if (!del!.meta.changes) return apiError(c, 404, 'not_found', '找不到這張圖片');
     notifyBoard(c, r.event.id);
-    await audit(c, 'board_image_delete', eventLabel(r.event));
+    await audit(c, 'board_image_delete', eventLabel(r.event), r.event.id);
     return c.json({ ok: true });
   })
 
