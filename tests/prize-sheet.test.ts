@@ -31,8 +31,16 @@ describe('parsePrizeWorkbook', () => {
 
   it('現場抽的關卡下載時工號欄標成領獎工號，重新匯入時不會當成得獎人', () => {
     const wb = prizeTemplate([{ no: 1, name: '禮券', winner: '002001' }], true);
-    expect(utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1 })[0]).toEqual(['編號', '獎項', '領獎工號（現場抽自動登記，匯入時不會用到）']);
+    expect(utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1 })[0]).toEqual(['編號', '獎項', '領獎工號（現場抽自動登記，匯入時不會用到）', '姓名', '部門']);
     expect(parsePrizeWorkbook(wb)).toEqual({ ok: true, prizes: [{ no: 1, name: '禮券', winner: null }] });
+  });
+
+  it('下載的檔案有得獎人的工號、姓名與部門，重新匯入時不讀姓名、部門', () => {
+    const wb = prizeTemplate([{ no: 1, name: '禮券', winner: '002001', winnerName: '王小明', winnerDept: '資訊室' }, { no: 2, name: '耳機', winner: null }]);
+    expect(utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' })).toEqual([
+      ['編號', '獎項', '工號', '姓名', '部門'], [1, '禮券', '002001', '王小明', '資訊室'], [2, '耳機', '', '', ''],
+    ]);
+    expect(parsePrizeWorkbook(wb)).toEqual({ ok: true, prizes: [{ no: 1, name: '禮券', winner: '002001' }, { no: 2, name: '耳機', winner: null }] });
   });
 
   it('下載的檔案可以原樣匯入', () => {
