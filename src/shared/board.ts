@@ -33,6 +33,8 @@ export interface BoardLink {
 /** 看板連結上的隨機碼 */
 export const BOARD_TOKEN = /^[A-Za-z0-9_-]{32}$/;
 export const BOARD_POLL_MS = 3000;
+/** 看板連著即時通知時的補救檢查間隔 */
+export const BOARD_LIVE_POLL_MS = 30_000;
 
 /** 看板外觀：先選主題，再微調顏色、文字、Logo 與版面 */
 export const BOARD_PRESETS = {

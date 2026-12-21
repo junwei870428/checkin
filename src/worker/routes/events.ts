@@ -9,6 +9,7 @@ import {
 import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRecord, type EventRow } from '../access';
 import { audit, employeeLabel, eventLabel } from '../audit';
 import { requireAuth, requireUser } from '../auth';
+import { notifyBoard } from '../boardHub';
 import { boardRevStmt, recalcStatements } from '../counts';
 import { newId } from '../crypto';
 import { apiError, type AppEnv } from '../env';
@@ -465,6 +466,8 @@ export const eventRoutes = new Hono<AppEnv>()
       return bad(c, phase === 'ended' ? '活動已結束，不能切換演練模式' : '活動已開始，不能切換演練模式');
     }
     await c.env.DB.prepare('UPDATE events SET rehearsal = ? WHERE id = ?').bind(on ? 1 : 0, r.event.id).run();
+    // 演練中看板只顯示演練紀錄，切換後看板要換一份
+    notifyBoard(c, r.event.id);
     await audit(c, on ? 'event_rehearsal_on' : 'event_rehearsal_off', eventLabel(r.event));
     return c.json({ rehearsal: on });
   })
@@ -481,6 +484,7 @@ export const eventRoutes = new Hono<AppEnv>()
       'UPDATE events SET start_at = ?, rehearsal = 0, version = version + 1 WHERE id = ? AND start_at > ? AND end_at > ?',
     ).bind(now, r.event.id, now, now).run();
     if (!res.meta.changes) return stale(c);
+    notifyBoard(c, r.event.id);
     await audit(c, 'event_open_now', eventLabel(r.event));
     return c.json({ startAt: now });
   })
@@ -531,6 +535,7 @@ export const eventRoutes = new Hono<AppEnv>()
       rehearsalScansStmt(db, ev.id),
     ]);
     const out: PromoteResult = { promoted: res[0].meta.changes + res[1].meta.changes, skipped: (res.at(-1)!.results[0] as { n: number }).n };
+    notifyBoard(c, ev.id);
     await audit(c, 'event_promote_rehearsal', `${eventLabel(ev)}：轉正式 ${out.promoted} 筆，略過 ${out.skipped} 筆`);
     return c.json(out);
   })
@@ -543,6 +548,7 @@ export const eventRoutes = new Hono<AppEnv>()
       db.prepare('DELETE FROM scans WHERE event_id = ? AND rehearsal = 1').bind(r.event.id),
       db.prepare('UPDATE events SET rehearsal = 0, board_rev = board_rev + 1 WHERE id = ?').bind(r.event.id),
     ]);
+    notifyBoard(c, r.event.id);
     await audit(c, 'event_clear_rehearsal', `${eventLabel(r.event)}：${del.meta.changes} 筆`);
     return c.json({ deleted: del.meta.changes });
   })

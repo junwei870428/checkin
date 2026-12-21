@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { apiError, type AppEnv, type Bindings } from './env';
+export { BoardHub } from './boardHub';
 import { runRetention } from './retention';
 import { auditRoutes } from './routes/audit';
 import { authRoutes } from './routes/auth';
@@ -21,6 +22,8 @@ app.use('*', async (c, next) => {
     if (!ct.toLowerCase().startsWith('application/json')) return apiError(c, 400, 'bad_content_type', '請以 JSON 格式送出');
   }
   await next();
+  // 看板的 WebSocket 連線（101）不能改 header
+  if (c.res.status === 101) return;
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('Referrer-Policy', 'same-origin');
   // 看板圖片自己設定長期快取，其他 API 一律不快取
