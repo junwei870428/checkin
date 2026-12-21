@@ -10,7 +10,7 @@ import {
 } from '@mui/material';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import type { CheckinContext, CheckinStation, Device, ScanRequest, ScanResponse, VoidRequest, VoidResponse } from '../../../shared/checkin';
+import type { CheckinContext, CheckinPerson, CheckinStation, Device, ScanRequest, ScanResponse, VoidRequest, VoidResponse } from '../../../shared/checkin';
 import { isPrizeMode, STAFF_GRACE_HOURS } from '../../../shared/event';
 import { api, ApiError } from '../../api';
 import { useAuth } from '../../auth';
@@ -325,7 +325,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
 
       {drawFor && (
         <DrawDialog
-          person={off.people?.find(x => x.empNo === drawFor.code)?.name ?? null}
+          person={off.people?.find(x => x.empNo === drawFor.code) ?? null}
           code={drawFor.code}
           onCancel={() => setDrawFor(null)}
           onSubmit={no => { setDrawFor(null); void submit(drawFor.code, drawFor.manual, no); }}
@@ -350,7 +350,12 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
 /** 掃描槍是模擬鍵盤快速打字，每個字間隔通常不到 30 毫秒；人手輸入不會這麼快 */
 const SCANNER_MS_PER_CHAR = 35;
 
-function DrawDialog({ person, code, onCancel, onSubmit }: { person: string | null; code: string; onCancel: () => void; onSubmit: (no: number) => void }) {
+/** QR 感應器刷到識別證會自動送出 Enter：確認用的步驟不吃 Enter 與空白鍵，按鈕也不自動取得焦點，只能由工作人員看完自己點 */
+const clickOnly = (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') e.preventDefault(); };
+
+/** 現場抽領獎：確認領獎人 → 輸入扭蛋編號 → 大字確認後才送出 */
+function DrawDialog({ person, code, onCancel, onSubmit }: { person: CheckinPerson | null; code: string; onCancel: () => void; onSubmit: (no: number) => void }) {
+  const [step, setStep] = useState<'confirm' | 'number' | 'review'>('confirm');
   const [value, setValue] = useState('');
   const [scanned, setScanned] = useState(false);
   const typing = useRef<number[]>([]);
@@ -371,14 +376,57 @@ function DrawDialog({ person, code, onCancel, onSubmit }: { person: string | nul
       setScanned(true);
       return;
     }
-    if (ok) onSubmit(no);
+    if (ok) setStep('review');
   };
+  if (step === 'confirm') {
+    return (
+      <Dialog open fullWidth maxWidth="xs" onClose={onCancel} onKeyDown={clickOnly}>
+        <DialogTitle sx={{ fontWeight: 700 }}>確認領獎人</DialogTitle>
+        <DialogContent>
+          {person ? (
+            <>
+              <Typography sx={{ fontSize: 36, fontWeight: 700 }}>{person.name}</Typography>
+              <Typography variant="h6">工號 {code}</Typography>
+              <Typography color="text.secondary">{person.dept}｜{person.plant}</Typography>
+            </>
+          ) : (
+            <>
+              <Typography variant="h6">工號 {code}</Typography>
+              <Typography color="text.secondary">名單中沒有這個工號的姓名，請核對識別證</Typography>
+            </>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button size="large" onClick={onCancel}>取消</Button>
+          <Button size="large" variant="contained" onClick={() => setStep('number')}>輸入獎項編號</Button>
+        </DialogActions>
+      </Dialog>
+    );
+  }
+  if (step === 'review') {
+    return (
+      <Dialog open fullWidth maxWidth="xs" onClose={onCancel} onKeyDown={clickOnly}>
+        <DialogTitle sx={{ fontWeight: 700 }}>確認登記</DialogTitle>
+        <DialogContent sx={{ textAlign: 'center' }}>
+          <Typography sx={{ fontSize: 28, fontWeight: 700 }}>{person ? person.name : `工號 ${code}`}</Typography>
+          {person && <Typography color="text.secondary">工號 {code}</Typography>}
+          <Typography sx={{ mt: 2 }}>抽到</Typography>
+          <Typography sx={{ fontSize: 72, fontWeight: 900, lineHeight: 1.1, color: 'primary.main' }}>第 {no} 項</Typography>
+          <Typography color="text.secondary" sx={{ mt: 1 }}>請核對扭蛋上的編號，沒錯再按確認登記</Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button size="large" onClick={() => setStep('number')}>修改編號</Button>
+          <Button size="large" variant="contained" onClick={() => onSubmit(no)}>確認登記</Button>
+        </DialogActions>
+      </Dialog>
+    );
+  }
   return (
     <Dialog open fullWidth maxWidth="xs" onClose={onCancel}>
       <DialogTitle sx={{ fontWeight: 700 }}>輸入扭蛋編號</DialogTitle>
       <DialogContent>
         <Typography sx={{ mb: 2 }}>
-          {person ? `${person}（${code}）` : `工號 ${code}`} 抽到第幾項？
+          {person ? `${person.name}（${code}）` : `工號 ${code}`} 抽到第幾項？
         </Typography>
         <TextField
           autoFocus
@@ -394,7 +442,7 @@ function DrawDialog({ person, code, onCancel, onSubmit }: { person: string | nul
       </DialogContent>
       <DialogActions>
         <Button size="large" onClick={onCancel}>取消</Button>
-        <Button size="large" variant="contained" disabled={!ok} onClick={() => onSubmit(no)}>登記</Button>
+        <Button size="large" variant="contained" disabled={!ok} onClick={() => setStep('review')}>下一步</Button>
       </DialogActions>
     </Dialog>
   );
