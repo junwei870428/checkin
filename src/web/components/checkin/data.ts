@@ -56,6 +56,9 @@ export function updateCachedCount(cacheKey: string, stationId: string, passedCou
   store(ctxKey(cacheKey), c);
 }
 
+/** 網路卡住時不會自己失敗，等太久就放棄，改用這台裝置存的資料或顯示重試 */
+const CONTEXT_TIMEOUT_MS = 10_000;
+
 export const loadCheckinContext = ({ apiBase, cacheKey }: CheckinSession) =>
-  api.get<CheckinContext>(`${apiBase}/context`)
+  api.get<CheckinContext>(`${apiBase}/context`, { timeoutMs: CONTEXT_TIMEOUT_MS })
     .then(c => { store(ctxKey(cacheKey), c); return c; }, offlineFallback<CheckinContext>(ctxKey(cacheKey)));
