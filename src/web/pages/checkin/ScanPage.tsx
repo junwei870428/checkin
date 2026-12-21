@@ -353,9 +353,9 @@ const SCANNER_MS_PER_CHAR = 35;
 /** QR 感應器刷到識別證會自動送出 Enter：確認用的步驟不吃 Enter 與空白鍵，按鈕也不自動取得焦點，只能由工作人員看完自己點 */
 const clickOnly = (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') e.preventDefault(); };
 
-/** 現場抽領獎：確認領獎人 → 輸入扭蛋編號 → 大字確認後才送出 */
+/** 現場抽領獎：同一個畫面核對領獎人並輸入扭蛋編號 → 大字確認後才送出 */
 function DrawDialog({ person, code, onCancel, onSubmit }: { person: CheckinPerson | null; code: string; onCancel: () => void; onSubmit: (no: number) => void }) {
-  const [step, setStep] = useState<'confirm' | 'number' | 'review'>('confirm');
+  const [step, setStep] = useState<'input' | 'review'>('input');
   const [value, setValue] = useState('');
   const [scanned, setScanned] = useState(false);
   const typing = useRef<number[]>([]);
@@ -378,31 +378,6 @@ function DrawDialog({ person, code, onCancel, onSubmit }: { person: CheckinPerso
     }
     if (ok) setStep('review');
   };
-  if (step === 'confirm') {
-    return (
-      <Dialog open fullWidth maxWidth="xs" onClose={onCancel} onKeyDown={clickOnly}>
-        <DialogTitle sx={{ fontWeight: 700 }}>確認領獎人</DialogTitle>
-        <DialogContent>
-          {person ? (
-            <>
-              <Typography sx={{ fontSize: 36, fontWeight: 700 }}>{person.name}</Typography>
-              <Typography variant="h6">工號 {code}</Typography>
-              <Typography color="text.secondary">{person.dept}｜{person.plant}</Typography>
-            </>
-          ) : (
-            <>
-              <Typography variant="h6">工號 {code}</Typography>
-              <Typography color="text.secondary">名單中沒有這個工號的姓名，請核對識別證</Typography>
-            </>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button size="large" onClick={onCancel}>取消</Button>
-          <Button size="large" variant="contained" onClick={() => setStep('number')}>輸入獎項編號</Button>
-        </DialogActions>
-      </Dialog>
-    );
-  }
   if (step === 'review') {
     return (
       <Dialog open fullWidth maxWidth="xs" onClose={onCancel} onKeyDown={clickOnly}>
@@ -415,30 +390,43 @@ function DrawDialog({ person, code, onCancel, onSubmit }: { person: CheckinPerso
           <Typography color="text.secondary" sx={{ mt: 1 }}>請核對扭蛋上的編號，沒錯再按確認登記</Typography>
         </DialogContent>
         <DialogActions>
-          <Button size="large" onClick={() => setStep('number')}>修改編號</Button>
+          <Button size="large" onClick={() => setStep('input')}>修改編號</Button>
           <Button size="large" variant="contained" onClick={() => onSubmit(no)}>確認登記</Button>
         </DialogActions>
       </Dialog>
     );
   }
   return (
-    <Dialog open fullWidth maxWidth="xs" onClose={onCancel}>
-      <DialogTitle sx={{ fontWeight: 700 }}>輸入扭蛋編號</DialogTitle>
+    <Dialog open fullWidth maxWidth="sm" onClose={onCancel}>
+      <DialogTitle sx={{ fontWeight: 700 }}>確認領獎人，輸入扭蛋編號</DialogTitle>
       <DialogContent>
-        <Typography sx={{ mb: 2 }}>
-          {person ? `${person.name}（${code}）` : `工號 ${code}`} 抽到第幾項？
-        </Typography>
-        <TextField
-          autoFocus
-          fullWidth
-          label="扭蛋上的編號"
-          value={value}
-          onChange={e => { setValue(e.target.value); setScanned(false); }}
-          onKeyDown={onKeyDown}
-          error={scanned || (value.trim() !== '' && !ok)}
-          helperText={scanned ? '剛才讀到的是識別證，請手動輸入扭蛋上的編號' : value.trim() !== '' && !ok ? `請輸入 1 到 ${PRIZE_NO_MAX} 的數字` : ' '}
-          slotProps={{ htmlInput: { inputMode: 'numeric', autoComplete: 'off', style: { fontSize: 32, textAlign: 'center' } } }}
-        />
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={3} sx={{ alignItems: { sm: 'center' }, pt: 1 }}>
+          <Box sx={{ flex: 1 }}>
+            {person ? (
+              <>
+                <Typography sx={{ fontSize: 36, fontWeight: 700, lineHeight: 1.2 }}>{person.name}</Typography>
+                <Typography variant="h6">工號 {code}</Typography>
+                <Typography color="text.secondary">{person.dept}｜{person.plant}</Typography>
+              </>
+            ) : (
+              <>
+                <Typography variant="h6">工號 {code}</Typography>
+                <Typography color="text.secondary">名單中沒有這個工號的姓名，請核對識別證</Typography>
+              </>
+            )}
+          </Box>
+          <TextField
+            autoFocus
+            label="扭蛋上的編號"
+            value={value}
+            onChange={e => { setValue(e.target.value); setScanned(false); }}
+            onKeyDown={onKeyDown}
+            error={scanned || (value.trim() !== '' && !ok)}
+            helperText={scanned ? '剛才讀到的是識別證，請手動輸入扭蛋上的編號' : value.trim() !== '' && !ok ? `請輸入 1 到 ${PRIZE_NO_MAX} 的數字` : ' '}
+            slotProps={{ htmlInput: { inputMode: 'numeric', autoComplete: 'off', style: { fontSize: 32, textAlign: 'center' } } }}
+            sx={{ flex: 1 }}
+          />
+        </Stack>
       </DialogContent>
       <DialogActions>
         <Button size="large" onClick={onCancel}>取消</Button>
