@@ -50,3 +50,27 @@ export interface AuditLog {
   action: AuditAction;
   target: string;
 }
+
+/** 活動「紀錄」分頁：刷卡、撤銷與後台操作依時間排在一起 */
+export interface EventLogEntry {
+  /** 'scan:<id>'、'void:<id>'、'op:<id>' */
+  id: string;
+  at: number;
+  kind: 'scan' | 'void' | 'op';
+  /** 做這件事的人：後台帳號「名稱（帳號）」，報到帳號「帳號（使用人）」 */
+  actor: string;
+  rehearsal: boolean;
+  /** 這筆刷卡後來被撤銷了；撤銷那一筆另外列出 */
+  voided: boolean;
+  /** 刷卡與撤銷才有 */
+  person: { empNo: string; name: string; dept: string } | null;
+  station: string | null;
+  prize: { no: number; name: string | null } | null;
+  manual: boolean;
+  /** 後台操作才有 */
+  action: AuditAction | null;
+  target: string;
+}
+
+/** 每一類最多列出的筆數 */
+export const EVENT_LOG_LIMIT = 5000;

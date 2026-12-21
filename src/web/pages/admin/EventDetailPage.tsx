@@ -15,6 +15,7 @@ import { EventStatusChip } from '../../components/EventStatusChip';
 import { Loading } from '../../components/Loading';
 import { useNotify } from '../../components/notify';
 import { fmtDate, fmtDT } from '../../format';
+import LogsTab from './event/LogsTab';
 import OverviewTab from './event/OverviewTab';
 import PrizesTab from './event/PrizesTab';
 import RosterTab from './event/RosterTab';
@@ -31,6 +32,7 @@ const TABS = [
   { value: 'roster', label: '名單與報表', Panel: RosterTab },
   { value: 'prizes', label: '獎項', Panel: PrizesTab },
   { value: 'staff', label: '報到人員帳號', Panel: StaffTab },
+  { value: 'logs', label: '紀錄', Panel: LogsTab },
   { value: 'settings', label: '活動設定', Panel: SettingsTab },
 ];
 
