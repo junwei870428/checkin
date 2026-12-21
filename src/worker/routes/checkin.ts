@@ -3,6 +3,7 @@ import { GIFT_ONLINE_ONLY, type CheckinContext, type CheckinPerson, type Device,
 import { eventPhase, type GiftMode, type StationKind } from '../../shared/event';
 import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRow } from '../access';
 import { requireAuth } from '../auth';
+import { notifyBoard } from '../boardHub';
 import { boardRevStmt, recalcStatements } from '../counts';
 import { newId } from '../crypto';
 import { apiError, type AppEnv } from '../env';
@@ -298,6 +299,7 @@ const scanRoutes = new Hono<AppEnv>()
       // 同一人同時在兩台裝置刷：回傳實際寫入的那一項，不是這台輸入的編號
       return c.json(toResponse({ kind: 'dup', rehearsal: d.rehearsal, employee: d.employee, previous, prize: prizeOf(prev) }, passedCount));
     }
+    if (d.prize) notifyBoard(c, a.eventId);
     const body: ScanResponse = {
       status: 'ok', reason: null, rehearsal: d.rehearsal, employee: d.employee, prize: d.prize,
       scan: { id, scannedAt: at, byAccount: account, byHolder: holder }, previous: null, passedCount,
@@ -328,6 +330,7 @@ const scanRoutes = new Hono<AppEnv>()
       countStmt(db, scan.station_id, rehearsal),
     ]);
     if (results[0].meta.changes === 0) return apiError(c, 400, 'already_voided', '此紀錄已撤銷');
+    if (scan.prize_no !== null) notifyBoard(c, ev.id);
     const body: VoidResponse = { passedCount: first<{ n: number }>(results[results.length - 1])!.n };
     return c.json(body);
   });

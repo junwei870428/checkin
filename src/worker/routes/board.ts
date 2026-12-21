@@ -4,6 +4,7 @@ import { BOARD_IMAGE_ID, BOARD_IMAGE_MAX_BYTES, BOARD_IMAGES_MAX } from '../../s
 import { eventPhase } from '../../shared/event';
 import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRow } from '../access';
 import { audit, eventLabel } from '../audit';
+import { notifyBoard } from '../boardHub';
 import { requireAuth, requireUser } from '../auth';
 import { b64urlEncode, randomBytes } from '../crypto';
 import { apiError, type AppEnv } from '../env';
@@ -41,6 +42,7 @@ export const boardRoutes = new Hono<AppEnv>()
     if (!r.ok) return r.response;
     const token = b64urlEncode(randomBytes(24));
     const theme = await c.env.DB.prepare('UPDATE events SET board_token = ? WHERE id = ? RETURNING board_theme').bind(token, r.event.id).first<string | null>('board_theme');
+    notifyBoard(c, r.event.id);
     await audit(c, 'board_link_reset', eventLabel(r.event));
     const images = await imageIds(c.env.DB, r.event.id);
     const body: BoardLink = { token, theme: withImages(storedBoardTheme(theme ?? null), images), images: [...images] };
@@ -54,6 +56,7 @@ export const boardRoutes = new Hono<AppEnv>()
     const p = parseBoardTheme(await c.req.json().catch(() => null));
     if (!p.ok) return apiError(c, 400, 'bad_request', p.message);
     await c.env.DB.prepare('UPDATE events SET board_theme = ?, board_rev = board_rev + 1 WHERE id = ?').bind(JSON.stringify(p.theme), r.event.id).run();
+    notifyBoard(c, r.event.id);
     await audit(c, 'board_theme_update', eventLabel(r.event));
     return c.json(withImages(p.theme, await imageIds(c.env.DB, r.event.id)));
   })
@@ -96,6 +99,7 @@ export const boardRoutes = new Hono<AppEnv>()
       c.env.DB.prepare('DELETE FROM board_images WHERE id = ? AND event_id = ?').bind(imageId, r.event.id),
     ]);
     if (!del!.meta.changes) return apiError(c, 404, 'not_found', '找不到這張圖片');
+    notifyBoard(c, r.event.id);
     await audit(c, 'board_image_delete', eventLabel(r.event));
     return c.json({ ok: true });
   })
@@ -106,6 +110,17 @@ export const boardRoutes = new Hono<AppEnv>()
     const id = await c.env.DB.prepare('SELECT id FROM events WHERE board_token = ?').bind(token).first<string>('id');
     if (!id) return apiError(c, 404, 'not_found', NOT_FOUND);
     return sendImage(c, id, c.req.param('imageId'));
+  })
+
+  // 開著的看板連進來等通知；資料一變就收到 changed，再自己重新讀取
+  .get('/board/:token/live', async c => {
+    const token = c.req.param('token');
+    if (!BOARD_TOKEN.test(token)) return apiError(c, 404, 'not_found', NOT_FOUND);
+    const id = await c.env.DB.prepare('SELECT id FROM events WHERE board_token = ?').bind(token).first<string>('id');
+    if (!id) return apiError(c, 404, 'not_found', NOT_FOUND);
+    const ns = c.env.BOARD_HUB;
+    if (!ns) return apiError(c, 503, 'unavailable', '即時通知未啟用');
+    return ns.get(ns.idFromName(id)).fetch(c.req.raw);
   })
 
   // 公開的唯讀資料：只有獎項、得獎人姓名、部門與看板外觀，不含工號

@@ -3,13 +3,13 @@ import { Box, Button, Chip, Typography } from '@mui/material';
 import { keyframes } from '@mui/material/styles';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
-import { BOARD_POLL_MS, DEFAULT_BOARD_THEME, type BoardData } from '../../../shared/board';
+import { BOARD_LIVE_POLL_MS, BOARD_POLL_MS, DEFAULT_BOARD_THEME, type BoardData } from '../../../shared/board';
 import { BOARD_LAYOUTS, ZONE_AREAS, type BoardReveal, type BoardZone } from '../../../shared/board-layout';
 import { prizeLines } from '../../../shared/checkin';
 import { Widget, type Claim, type WidgetData } from './BoardWidgets';
 import { f, Pal, palette, usePal } from './palette';
 
-// 電視用的得獎看板：不用登入，每 3 秒檢查一次，資料有變才重新下載
+// 電視用的得獎看板：不用登入；伺服器有新的得獎紀錄會馬上通知，通知連不上時每 3 秒檢查一次，資料有變才重新下載
 // 版型、元件與外觀由承辦人在「得獎看板 → 外觀設定」調整；文字色會依底色自動換成看得清楚的顏色，全部純色不用漸層
 
 const ROLL_MS = 2500;
@@ -25,7 +25,14 @@ export default function BoardPage() {
     let stop = false;
     let timer: ReturnType<typeof setTimeout>;
     let etag: string | null = null;
+    let loading = false;
+    let again = false;
+    let live = false;
     const load = async () => {
+      // 讀取中又收到通知就讀完再讀一次，不同時發兩個請求
+      if (loading) { again = true; return; }
+      loading = true;
+      clearTimeout(timer);
       try {
         const headers: Record<string, string> = { Accept: 'application/json' };
         if (etag) headers['If-None-Match'] = etag;
@@ -35,6 +42,8 @@ export default function BoardPage() {
         if (stop) return;
         if (res.status === 404) {
           setError((body as { error?: { message?: string } } | null)?.error?.message ?? '看板連結無效');
+          stop = true;
+          ws?.close();
           return;
         }
         if (res.status !== 304) {
@@ -46,10 +55,44 @@ export default function BoardPage() {
       } catch {
         if (!stop) setOffline(true);
       }
-      if (!stop) timer = setTimeout(load, BOARD_POLL_MS);
+      loading = false;
+      if (stop) return;
+      if (again) { again = false; void load(); return; }
+      // 有即時通知時只偶爾檢查（活動時間等設定變更、漏掉通知時補救），沒有就每 3 秒檢查
+      timer = setTimeout(load, live ? BOARD_LIVE_POLL_MS : BOARD_POLL_MS);
+    };
+
+    let ws: WebSocket | null = null;
+    let ping: ReturnType<typeof setInterval>;
+    let retry: ReturnType<typeof setTimeout>;
+    let backoff = 1000;
+    const connect = () => {
+      if (stop) return;
+      const s = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/board/${encodeURIComponent(token)}/live`);
+      ws = s;
+      s.onopen = () => {
+        live = true;
+        backoff = 1000;
+        // 連上前可能漏掉通知，先讀一次
+        void load();
+        ping = setInterval(() => s.send('ping'), 30_000);
+      };
+      s.onmessage = e => { if (e.data === 'changed') void load(); };
+      s.onclose = () => {
+        clearInterval(ping);
+        if (ws !== s) return;
+        live = false;
+        ws = null;
+        if (stop) return;
+        // 斷線後馬上檢查一次，之後回到每 3 秒，不等原本排好的 30 秒
+        void load();
+        retry = setTimeout(connect, backoff);
+        backoff = Math.min(backoff * 2, 30_000);
+      };
     };
     void load();
-    return () => { stop = true; clearTimeout(timer); };
+    connect();
+    return () => { stop = true; clearTimeout(timer); clearTimeout(retry); clearInterval(ping); ws?.close(); };
   }, [token]);
 
   const title = data ? data.theme.title || data.event.name : '';

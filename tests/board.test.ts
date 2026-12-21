@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_BOARD_THEME, presetTheme, type BoardData, type BoardLink, type BoardTheme } from '../src/shared/board';
 import type { EventDetail } from '../src/shared/event';
+import type { Bindings } from '../src/worker/env';
 import { call, makeEnv, seedEmployees, seedEvent, seedStaff, seedUser } from './helpers/d1';
 
 const WANG = { empNo: '001023', name: '王小明', dept: '資訊室', plant: '台中廠' };
@@ -302,5 +303,71 @@ describe('得獎看板', () => {
       const res = await call(env, 'PUT', `/api/events/${ev.id}/board/theme`, { cookie: owner.cookie, body: { ...back, title: '改標題' } });
       expect(res.status).toBe(200);
     });
+  });
+});
+
+describe('看板即時通知', () => {
+  // 假的通知中心：記錄被通知的活動，連線請求原樣回給測試檢查
+  function withHub(env: Bindings) {
+    const notified: string[] = [];
+    const forwarded: string[] = [];
+    env.BOARD_HUB = {
+      idFromName: (name: string) => name,
+      get: (id: string) => ({
+        changed: async () => { notified.push(id); },
+        fetch: async (req: Request) => { forwarded.push(`${id} ${req.headers.get('Upgrade')}`); return new Response(null, { status: 204 }); },
+      }),
+    } as unknown as Bindings['BOARD_HUB'];
+    return { notified, forwarded };
+  }
+
+  it('領獎、撤銷、改獎項、改外觀、重設連結都會通知這場活動的看板；非獎項關卡的刷卡不通知', async () => {
+    const { env, ev, gift, owner, staff, scan, link } = await setup();
+    const { notified } = withHub(env);
+    await link();
+    expect(notified).toEqual([ev.id]);
+
+    const won = await scan(WANG.empNo, 2);
+    expect(notified).toHaveLength(2);
+    // 同一個人重刷（已領過）不會再通知
+    await scan(WANG.empNo, 1);
+    expect(notified).toHaveLength(2);
+
+    const [checkin] = ev.stationIds as [string];
+    await call(env, 'POST', '/api/checkin/scan', { cookie: staff.cookie, body: { stationId: checkin, code: LEE.empNo } });
+    expect(notified).toHaveLength(2);
+
+    await call(env, 'POST', '/api/checkin/void', { cookie: staff.cookie, body: { scanId: won.json.scan.id } });
+    expect(notified).toHaveLength(3);
+
+    await call(env, 'PUT', `/api/events/${ev.id}/stations/${gift}/prizes`, {
+      cookie: owner.cookie, body: { prizes: [{ no: 1, name: '頭獎 MacBook', winner: null }] },
+    });
+    expect(notified).toHaveLength(4);
+    expect(new Set(notified)).toEqual(new Set([ev.id]));
+  });
+
+  it('開關演練模式、提早開放報到會通知看板', async () => {
+    const { env, ev, owner } = await setup({ startAt: Date.now() + 3600_000 });
+    const { notified } = withHub(env);
+    expect((await call(env, 'POST', `/api/events/${ev.id}/rehearsal`, { cookie: owner.cookie, body: { on: true } })).status).toBe(200);
+    expect(notified).toEqual([ev.id]);
+    expect((await call(env, 'POST', `/api/events/${ev.id}/open-now`, { cookie: owner.cookie })).status).toBe(200);
+    expect(notified).toEqual([ev.id, ev.id]);
+  });
+
+  it('連結正確才轉給這場活動的通知中心；連結錯誤回 404，沒設定通知回 503', async () => {
+    const { env, ev, link } = await setup();
+    const token = await link();
+    expect((await call(env, 'GET', `/api/board/${token}/live`)).status).toBe(503);
+
+    const { forwarded } = withHub(env);
+    const res = await call(env, 'GET', `/api/board/${token}/live`, { headers: { Upgrade: 'websocket' } });
+    expect(res.status).toBe(204);
+    expect(forwarded).toEqual([`${ev.id} websocket`]);
+
+    expect((await call(env, 'GET', `/api/board/${'x'.repeat(32)}/live`)).status).toBe(404);
+    expect((await call(env, 'GET', '/api/board/bad/live')).status).toBe(404);
+    expect(forwarded).toHaveLength(1);
   });
 });

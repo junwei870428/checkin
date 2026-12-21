@@ -5,6 +5,8 @@ export interface Bindings {
   DB: D1Database;
   SESSION_SECRET: string;
   PEPPER: string;
+  /** 看板即時通知；測試環境沒有 */
+  BOARD_HUB?: DurableObjectNamespace<import('./boardHub').BoardHub>;
 }
 
 export type AuthInfo =

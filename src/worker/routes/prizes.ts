@@ -4,6 +4,7 @@ import { MAX_PRIZES, PRIZE_NAME_MAX, PRIZE_NO_MAX, type PrizeInput, type PrizeRo
 import { loadEventFor } from '../access';
 import { audit, eventLabel } from '../audit';
 import { requireAuth, requireUser } from '../auth';
+import { notifyBoard } from '../boardHub';
 import { boardRevStmt } from '../counts';
 import { apiError, type AppEnv } from '../env';
 import { giftModeSql } from '../scan';
@@ -133,6 +134,7 @@ export const prizeRoutes = new Hono<AppEnv>()
       if (String((e as Error).message).includes('UNIQUE constraint failed')) return bad(c, '得獎人和其他關卡重複了，請重新整理後再試');
       throw e;
     }
+    notifyBoard(c, ev.id);
     await audit(c, 'prize_update', `${eventLabel(ev)}／${station.name}：${prizes.length} 項，已填得獎人 ${winners.length} 項`);
     return c.json({ ok: true });
   });

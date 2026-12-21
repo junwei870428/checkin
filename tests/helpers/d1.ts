@@ -131,6 +131,8 @@ export interface CallResult<T> {
   headers: Headers;
 }
 
+const waitUntils: Promise<unknown>[] = [];
+
 export async function call<T = any>(
   env: Bindings,
   method: string,
@@ -142,7 +144,9 @@ export async function call<T = any>(
   if (write) headers['Content-Type'] = 'application/json';
   if (opts.cookie) headers.Cookie = opts.cookie;
   const req = new Request(`http://localhost${path}`, { method, headers, body: write ? JSON.stringify(opts.body ?? {}) : undefined });
-  const res = await worker.fetch(req, env);
+  const ctx = { waitUntil: (p: Promise<unknown>) => { waitUntils.push(p); }, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
+  const res = await worker.fetch(req, env, ctx);
+  await Promise.all(waitUntils.splice(0));
   // 圖片等非 JSON 回應不解析，json 是 null
   const text = res.headers.get('Content-Type')?.startsWith('image/') ? '' : await res.text();
   return { status: res.status, json: text ? JSON.parse(text) : null, headers: res.headers };
