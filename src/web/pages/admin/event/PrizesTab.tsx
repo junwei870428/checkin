@@ -37,6 +37,11 @@ const fromInput = (p: PrizeInput, saved: PrizeRow[]): DraftPrize => {
   return { key: `p-${++seq}`, no: String(p.no), name: p.name, winner: p.winner ?? '', saved: s };
 };
 const rawInput = (d: DraftPrize): PrizeInput => ({ no: Number(d.no), name: d.name.trim(), winner: d.winner.trim() || null });
+/** 下載用：工號沒改過才帶出已儲存的姓名、部門 */
+const sheetRow = (d: DraftPrize) => {
+  const s = d.saved && (d.saved.winner ?? '') === d.winner.trim() ? d.saved : null;
+  return { ...rawInput(d), winnerName: s?.winnerName ?? null, winnerDept: s?.winnerDept ?? null };
+};
 
 export default function PrizesTab({ event }: EventTabProps) {
   const notify = useNotify();
@@ -172,7 +177,7 @@ export default function PrizesTab({ event }: EventTabProps) {
           新增一項
         </Button>
         <Button startIcon={<UploadFileIcon />} onClick={() => fileRef.current?.click()}>匯入 Excel</Button>
-        <Button startIcon={<DownloadIcon />} onClick={() => downloadWorkbook(`${event.name}_獎項.xlsx`, prizeTemplate(draft.map(rawInput), draw))}>
+        <Button startIcon={<DownloadIcon />} onClick={() => downloadWorkbook(`${event.name}_獎項.xlsx`, prizeTemplate(draft.map(sheetRow), draw))}>
           下載 Excel
         </Button>
         <BoardLinkButton eventId={event.id} eventName={event.name} />
