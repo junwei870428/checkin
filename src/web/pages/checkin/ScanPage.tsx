@@ -28,6 +28,7 @@ import { useCheckinSession, type CheckinSession } from '../../components/checkin
 import { useWakeLock } from '../../components/checkin/wakeLock';
 import { isNetworkError, newClientId, useOffline } from '../../components/checkin/offline';
 import { decideOffline } from '../../components/checkin/offlineDecide';
+import { retryOnNetwork } from '../../components/checkin/retry';
 import { classifyUploadError, replaySummary, type ReplayOutcome } from '../../components/checkin/offlineQueue';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Loading } from '../../components/Loading';
@@ -39,8 +40,9 @@ const MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
 const DEVICE: Device = MOBILE ? 'mobile' : 'desktop';
 const DAY_MS = 86_400_000;
 const SCAN_TIMEOUT_MS = 5_000;
-/** 禮品關卡不能離線登記，等久一點也比直接失敗好 */
-const GIFT_TIMEOUT_MS = 12_000;
+/** 禮品關卡不能離線登記：每次只等 2 秒，沒回應就換一條新連線重送，最多送 6 次（約 12 秒） */
+const GIFT_ATTEMPT_MS = 2_000;
+const GIFT_TRIES = 6;
 
 const OFFLINE_TITLE: Record<'ended' | 'not_started' | 'not_in_list' | 'need_online', string> = {
   need_online: '需要連線才能登記',
@@ -141,6 +143,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
   // 現場抽的獎項關卡：先不帶編號送出，伺服器檢查都通過後回 need_prize_no，才跳出輸入扭蛋編號的視窗
   const [drawFor, setDrawFor] = useState<{ code: string; manual: boolean } | null>(null);
   const [sending, setSending] = useState(0);
+  const [retrying, setRetrying] = useState(false);
   const drawOpen = useRef(false);
   drawOpen.current = drawFor !== null;
 
@@ -159,7 +162,9 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
       setSending(n => n + 1);
       try {
         const body: ScanRequest = { stationId: station.id, code, manual, device: DEVICE, clientId, prizeNo };
-        const res = await api.post<ScanResponse>(`${session.apiBase}/scan`, body, { timeoutMs: gift ? GIFT_TIMEOUT_MS : SCAN_TIMEOUT_MS });
+        const res = gift
+          ? await retryOnNetwork(() => api.post<ScanResponse>(`${session.apiBase}/scan`, body, { timeoutMs: GIFT_ATTEMPT_MS }), GIFT_TRIES, () => setRetrying(true))
+          : await api.post<ScanResponse>(`${session.apiBase}/scan`, body, { timeoutMs: SCAN_TIMEOUT_MS });
         off.markOnline();
         setCount(res.passedCount);
         setPhase(p => phaseAfterScan(res, p, event.endAt));
@@ -177,6 +182,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         else serverBusy = true;
       } finally {
         setSending(n => n - 1);
+        setRetrying(false);
       }
     }
     if (!record) {
@@ -272,6 +278,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
 
       <Container maxWidth="sm" sx={{ py: 2 }}>
         <PhaseAlert phase={phase} startAt={event.startAt} backend={!!session.backTo} />
+        {retrying && <Alert severity="info" sx={{ mb: 2 }}>連線較慢，重新送出中…</Alert>}
         {(!off.online || off.queue.length > 0) && (
           <Alert severity={off.online ? 'info' : 'warning'} sx={{ mb: 2 }}>
             {off.online
