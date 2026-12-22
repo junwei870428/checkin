@@ -18,6 +18,7 @@ import { CameraPanel } from '../../components/checkin/CameraPanel';
 import { errorMessage, loadCheckinContext, updateCachedCount, useLoad } from '../../components/checkin/data';
 import { FailedList } from '../../components/checkin/FailedList';
 import { feedback, primeAudio } from '../../components/checkin/feedback';
+import { useKeepAlive } from '../../components/checkin/keepAlive';
 import { ManualPanel } from '../../components/checkin/ManualPanel';
 import { PhaseAlert } from '../../components/checkin/PhaseAlert';
 import { RecentList } from '../../components/checkin/RecentList';
@@ -50,6 +51,9 @@ const OFFLINE_TITLE: Record<'ended' | 'not_started' | 'not_in_list' | 'need_onli
   not_started: '活動尚未開始',
   not_in_list: '不在本活動名單',
 };
+
+/** checked：伺服器已確認這個人可以領獎 */
+interface DrawTarget { code: string; manual: boolean; checked: boolean }
 
 type Mode = 'scanner' | 'camera' | 'manual';
 
@@ -140,12 +144,18 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     return () => timers.forEach(clearTimeout);
   }, [event, ctx.event, syncContext]);
 
-  // 現場抽的獎項關卡：先不帶編號送出，伺服器檢查都通過後回 need_prize_no，才跳出輸入扭蛋編號的視窗
-  const [drawFor, setDrawFor] = useState<{ code: string; manual: boolean } | null>(null);
+  useKeepAlive(station.kind === 'gift');
+
+  // 現場抽的獎項關卡：先不帶編號送出，伺服器檢查都通過後回 need_prize_no 才能登記。
+  // 名單上有、這台也沒看過他領獎的人，不等檢查結果就先跳出輸入扭蛋編號的視窗；檢查沒過再關掉視窗顯示原因
+  const [drawFor, setDrawFor] = useState<DrawTarget | null>(null);
+  const drawRef = useRef<DrawTarget | null>(null);
+  const openDraw = useCallback((d: DrawTarget | null) => {
+    drawRef.current = d;
+    setDrawFor(d);
+  }, []);
   const [sending, setSending] = useState(0);
   const [retrying, setRetrying] = useState(false);
-  const drawOpen = useRef(false);
-  drawOpen.current = drawFor !== null;
 
   const submit = useCallback(async (raw: string, manual = false, prizeNo?: number) => {
     const code = raw.trim();
@@ -157,6 +167,9 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     let record: ScanRecord | null = null;
     let serverBusy = false;
     const gift = station.kind === 'gift';
+    const early: DrawTarget | null = gift && station.giftMode === 'draw' && prizeNo === undefined
+      && off.data.people.has(code) && !off.data.passed.get(station.id)?.has(code) ? { code, manual, checked: false } : null;
+    if (early) openDraw(early);
     // 禮品關卡沒有離線可以退，之前判定離線也照樣送出，連得上就馬上恢復
     if (off.online || gift) {
       setSending(n => n + 1);
@@ -172,7 +185,8 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         record = recordFromResponse(res, attempt, station, ctx.stations);
       } catch (e) {
         if (e instanceof ApiError && e.code === 'need_prize_no') {
-          setDrawFor({ code, manual });
+          // 檢查期間按了取消，或已經在處理別人，就不再跳出視窗
+          if (drawRef.current === early) openDraw({ code, manual, checked: true });
           return;
         }
         const err = classifyUploadError(e);
@@ -201,14 +215,19 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         record = { ...base, status: 'error', title: OFFLINE_TITLE[d.reason], detail };
       }
     }
+    if (early) {
+      // 檢查期間已經按了取消：沒有登記任何東西，不用再跳出結果
+      if (drawRef.current !== early && record.status !== 'ok') return;
+      if (drawRef.current === early) openDraw(null);
+    }
     feedback(record.status);
     setOverlay(record);
     add(record);
-  }, [session.apiBase, session.backTo, station, ctx.stations, event, add, off]);
+  }, [session.apiBase, session.backTo, station, ctx.stations, event, add, off, openDraw]);
 
   // 輸入扭蛋編號的視窗開著時，相機或掃描槍讀到的碼一律不處理
   const handleCode = useCallback((raw: string, manual = false) => {
-    if (!drawOpen.current) void submit(raw, manual);
+    if (!drawRef.current) void submit(raw, manual);
   }, [submit]);
 
   const voidScan = async (r: ScanRecord) => {
@@ -334,8 +353,10 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
         <DrawDialog
           person={off.people?.find(x => x.empNo === drawFor.code) ?? null}
           code={drawFor.code}
-          onCancel={() => setDrawFor(null)}
-          onSubmit={no => { setDrawFor(null); void submit(drawFor.code, drawFor.manual, no); }}
+          checked={drawFor.checked}
+          retrying={retrying}
+          onCancel={() => openDraw(null)}
+          onSubmit={no => { openDraw(null); void submit(drawFor.code, drawFor.manual, no); }}
         />
       )}
       {overlay && <ResultOverlay key={overlay.id} record={overlay} onClose={closeOverlay} />}
@@ -361,7 +382,7 @@ const SCANNER_MS_PER_CHAR = 35;
 const clickOnly = (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') e.preventDefault(); };
 
 /** 現場抽領獎：同一個畫面核對領獎人並輸入扭蛋編號 → 大字確認後才送出 */
-function DrawDialog({ person, code, onCancel, onSubmit }: { person: CheckinPerson | null; code: string; onCancel: () => void; onSubmit: (no: number) => void }) {
+function DrawDialog({ person, code, checked, retrying, onCancel, onSubmit }: { person: CheckinPerson | null; code: string; checked: boolean; retrying: boolean; onCancel: () => void; onSubmit: (no: number) => void }) {
   const [step, setStep] = useState<'input' | 'review'>('input');
   const [value, setValue] = useState('');
   const [scanned, setScanned] = useState(false);
@@ -385,6 +406,9 @@ function DrawDialog({ person, code, onCancel, onSubmit }: { person: CheckinPerso
     }
     if (ok) setStep('review');
   };
+  const eligibility = checked
+    ? <Typography sx={{ mt: 1, fontWeight: 700, color: 'success.main' }}>可以領獎</Typography>
+    : <Typography sx={{ mt: 1, fontWeight: 700, color: 'warning.dark' }}>{retrying ? '連線較慢，重新確認中…' : '正在確認能不能領獎…'}</Typography>;
   if (step === 'review') {
     return (
       <Dialog open fullWidth maxWidth="xs" onClose={onCancel} onKeyDown={clickOnly}>
@@ -395,10 +419,11 @@ function DrawDialog({ person, code, onCancel, onSubmit }: { person: CheckinPerso
           <Typography sx={{ mt: 2 }}>抽到</Typography>
           <Typography sx={{ fontSize: 72, fontWeight: 900, lineHeight: 1.1, color: 'primary.main' }}>第 {no} 項</Typography>
           <Typography color="text.secondary" sx={{ mt: 1 }}>請核對扭蛋上的編號，沒錯再按確認登記</Typography>
+          {!checked && eligibility}
         </DialogContent>
         <DialogActions>
           <Button size="large" onClick={() => setStep('input')}>修改編號</Button>
-          <Button size="large" variant="contained" onClick={() => onSubmit(no)}>確認登記</Button>
+          <Button size="large" variant="contained" disabled={!checked} onClick={() => onSubmit(no)}>確認登記</Button>
         </DialogActions>
       </Dialog>
     );
@@ -421,6 +446,7 @@ function DrawDialog({ person, code, onCancel, onSubmit }: { person: CheckinPerso
                 <Typography color="text.secondary">名單中沒有這個工號的姓名，請核對識別證</Typography>
               </>
             )}
+            {eligibility}
           </Box>
           <TextField
             autoFocus
