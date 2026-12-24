@@ -45,7 +45,7 @@ describe('得獎看板', () => {
       event: { name: '尾牙' },
       rehearsal: false,
       stations: [{
-        id: gift, name: '扭蛋',
+        id: gift, name: '扭蛋', draw: true,
         prizes: [
           { no: 1, name: '頭獎 iPad', winnerName: null, winnerDept: null, at: null },
           { no: 2, name: '二獎 氣炸鍋', winnerName: WANG.name, winnerDept: WANG.dept, at: expect.any(Number) },
@@ -141,6 +141,116 @@ describe('得獎看板', () => {
 
     await call(env, 'PUT', `/api/events/${ev.id}/board/theme`, { cookie: owner.cookie, body: { ...DEFAULT_BOARD_THEME, title: '年終感恩' } });
     expect((await changed()).theme.title).toBe('年終感恩');
+  });
+
+  describe('事先指定得獎人的關卡', () => {
+    async function presetSetup(o: Parameters<typeof setup>[0] = {}) {
+      const s = await setup(o);
+      const { env, ev, owner, gift, staff } = s;
+      const detail = async () => (await call<EventDetail>(env, 'GET', `/api/events/${ev.id}`, { cookie: owner.cookie })).json;
+      const d = await detail();
+      await call(env, 'PUT', `/api/events/${ev.id}`, {
+        cookie: owner.cookie,
+        body: {
+          name: d.name, startAt: d.startAt, endAt: d.endAt, scope: d.scope, version: d.version,
+          stations: [...d.stations.map(x => ({ id: x.id, name: x.name, requireCheckin: x.requireCheckin })), { name: '摸彩', requireCheckin: false, giftMode: 'prize' }],
+        },
+      });
+      const preset = (await detail()).stations.at(-1)!.id;
+      const saveWinner = async (winner: string | null) => {
+        const res = await call(env, 'PUT', `/api/events/${ev.id}/stations/${preset}/prizes`, { cookie: owner.cookie, body: { prizes: [{ no: 1, name: '頭獎 電視', winner }] } });
+        expect(res.status).toBe(200);
+      };
+      const claim = async (code: string) => {
+        const res = await call(env, 'POST', '/api/checkin/scan', { cookie: staff.cookie, body: { stationId: preset, code } });
+        expect(res.json.status).toBe('ok');
+        return res.json.scan.id as string;
+      };
+      const token = await s.link();
+      const stations = async () => (await s.board(token)).json.stations;
+      const prize = async () => (await stations()).find(x => x.id === preset)!.prizes[0]!;
+      const drawn = async () => (await stations()).find(x => x.id === gift)!.prizes;
+      return { ...s, token, saveWinner, claim, prize, drawn };
+    }
+
+    it('存好得獎人就顯示姓名與部門，還沒有領獎時間；本人刷卡後才有領獎時間；不含工號', async () => {
+      const { token, board, saveWinner, claim, prize } = await presetSetup();
+      await saveWinner(null);
+      const first = await board(token);
+      expect(first.json.stations.map(x => [x.name, x.draw])).toEqual([['扭蛋', true], ['摸彩', false]]);
+      expect(await prize()).toEqual({ no: 1, name: '頭獎 電視', winnerName: null, winnerDept: null, at: null });
+
+      await saveWinner(WANG.empNo);
+      const res = await board(token, first.headers.get('ETag'));
+      expect(res.status).toBe(200);
+      expect(await prize()).toEqual({ no: 1, name: '頭獎 電視', winnerName: WANG.name, winnerDept: WANG.dept, at: null });
+      expect(JSON.stringify(res.json)).not.toContain(WANG.empNo);
+
+      await claim(WANG.empNo);
+      expect(await prize()).toEqual({ no: 1, name: '頭獎 電視', winnerName: WANG.name, winnerDept: WANG.dept, at: expect.any(Number) });
+    });
+
+    it('換人後顯示新的人，清空後回到還沒抽出', async () => {
+      const { saveWinner, prize } = await presetSetup();
+      await saveWinner(WANG.empNo);
+      await saveWinner(LEE.empNo);
+      expect(await prize()).toMatchObject({ winnerName: LEE.name, winnerDept: LEE.dept, at: null });
+      await saveWinner(null);
+      expect(await prize()).toMatchObject({ winnerName: null, winnerDept: null, at: null });
+    });
+
+    it('撤銷領獎後回到待領獎，得獎人不變', async () => {
+      const { env, staff, saveWinner, claim, prize } = await presetSetup();
+      await saveWinner(WANG.empNo);
+      const scanId = await claim(WANG.empNo);
+      await call(env, 'POST', '/api/checkin/void', { cookie: staff.cookie, body: { scanId } });
+      expect(await prize()).toMatchObject({ winnerName: WANG.name, at: null });
+    });
+
+    it('同一場的現場抽關卡不受影響：刷卡登記後才有得獎人', async () => {
+      const { saveWinner, scan, drawn } = await presetSetup();
+      await saveWinner(WANG.empNo);
+      expect((await drawn()).map(p => p.winnerName)).toEqual([null, null]);
+      await scan(LEE.empNo, 2);
+      expect(await drawn()).toMatchObject([{ winnerName: null, at: null }, { winnerName: LEE.name, at: expect.any(Number) }]);
+    });
+
+    it('演練時也顯示得獎人，領獎狀態看演練紀錄；換人或清空後不沿用前一個人的演練紀錄；正式開始後回到待領獎', async () => {
+      const { env, ev, owner, saveWinner, claim, prize } = await presetSetup({ startAt: Date.now() + 1800_000, rehearsal: true });
+      await saveWinner(WANG.empNo);
+      expect(await prize()).toMatchObject({ winnerName: WANG.name, at: null });
+      await claim(WANG.empNo);
+      expect(await prize()).toMatchObject({ winnerName: WANG.name, at: expect.any(Number) });
+
+      await saveWinner(LEE.empNo);
+      expect(await prize()).toMatchObject({ winnerName: LEE.name, at: null });
+      await saveWinner(null);
+      expect(await prize()).toMatchObject({ winnerName: null, at: null });
+
+      await saveWinner(WANG.empNo);
+      expect(await prize()).toMatchObject({ winnerName: WANG.name, at: expect.any(Number) });
+      expect((await call(env, 'POST', `/api/events/${ev.id}/open-now`, { cookie: owner.cookie })).status).toBe(200);
+      expect(await prize()).toMatchObject({ winnerName: WANG.name, at: null });
+    });
+
+    it('關閉「顯示得獎人部門」時，待領獎的人也不送部門', async () => {
+      const { env, ev, owner, token, board, saveWinner, prize } = await presetSetup();
+      await saveWinner(WANG.empNo);
+      await call(env, 'PUT', `/api/events/${ev.id}/board/theme`, { cookie: owner.cookie, body: { ...DEFAULT_BOARD_THEME, showDept: false } });
+      expect(await prize()).toMatchObject({ winnerName: WANG.name, winnerDept: null });
+      expect(JSON.stringify((await board(token)).json)).not.toContain(WANG.dept);
+    });
+
+    it('連結錯誤或已失效時回 404，不會帶出得獎人', async () => {
+      const { token, link, board, saveWinner } = await presetSetup();
+      await saveWinner(WANG.empNo);
+      await link();
+      for (const bad of [token, 'x'.repeat(32), 'x']) {
+        const res = await board(bad);
+        expect(res.status).toBe(404);
+        expect(res.json).toEqual({ error: { code: 'not_found', message: '看板連結無效，請向活動承辦人索取新的連結' } });
+      }
+    });
   });
 
   describe('看板外觀', () => {

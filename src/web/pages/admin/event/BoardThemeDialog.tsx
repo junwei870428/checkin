@@ -25,7 +25,7 @@ function sample(eventName: string, theme: BoardTheme): BoardData {
     rehearsal: false,
     theme,
     stations: [{
-      id: 'preview', name: '抽獎',
+      id: 'preview', name: '抽獎', draw: false,
       prizes: names.map((name, i) => {
         const w = won[i];
         return { no: i + 1, name, winnerName: w?.[0] ?? null, winnerDept: w?.[1] ?? null, at: w ? i + 1 : null };

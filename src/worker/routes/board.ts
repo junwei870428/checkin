@@ -139,21 +139,23 @@ export const boardRoutes = new Hono<AppEnv>()
     // Cloudflare 壓縮回應時會把 ETag 改成 W/"…"，比對時去掉
     if (c.req.header('If-None-Match')?.replace(/^W\//, '') === etag) return c.body(null, 304);
     const { results } = await db.prepare(
-      `SELECT s.id AS stationId, s.name AS stationName, p.no, p.name, e.name AS winnerName, e.dept AS winnerDept, x.scanned_at AS at
+      // 事先指定的關卡以填好的得獎人為準，只認本人的領獎紀錄：演練領過再換人時，舊的演練紀錄還在
+      `SELECT s.id AS stationId, s.name AS stationName, s.prize_draw AS draw, p.no, p.name, e.name AS winnerName, e.dept AS winnerDept, x.scanned_at AS at
          FROM stations s
          JOIN prizes p ON p.station_id = s.id
          LEFT JOIN scans x ON x.station_id = p.station_id AND x.prize_no = p.no AND x.rehearsal = ? AND x.voided_at IS NULL
-         LEFT JOIN employees e ON e.emp_no = x.emp_no
+                          AND (s.prize_draw = 1 OR x.emp_no = p.winner)
+         LEFT JOIN employees e ON e.emp_no = COALESCE(p.winner, x.emp_no)
         WHERE s.event_id = ? AND s.kind = 'gift' AND s.gift_mode = 'prize'
         ORDER BY s.sort_order, s.rowid, p.no`,
     ).bind(rehearsal ? 1 : 0, ev.id).all<{
-      stationId: string; stationName: string; no: number; name: string; winnerName: string | null; winnerDept: string | null; at: number | null;
+      stationId: string; stationName: string; draw: number; no: number; name: string; winnerName: string | null; winnerDept: string | null; at: number | null;
     }>();
     const theme = withImages(storedBoardTheme(row.board_theme), await imageIds(db, ev.id));
     const stations: BoardStation[] = [];
     for (const x of results) {
       let st = stations.at(-1);
-      if (st?.id !== x.stationId) stations.push((st = { id: x.stationId, name: x.stationName, prizes: [] }));
+      if (st?.id !== x.stationId) stations.push((st = { id: x.stationId, name: x.stationName, draw: x.draw === 1, prizes: [] }));
       st.prizes.push({ no: x.no, name: x.name, winnerName: x.winnerName, winnerDept: theme.showDept ? x.winnerDept : null, at: x.at });
     }
     const body: BoardData = { event: { name: ev.name }, rehearsal, stations, theme };

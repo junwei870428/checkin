@@ -1,24 +1,27 @@
 import { defaultZones, parseBoardLayout, upgradeLegacyLayout, type BoardLayoutId, type BoardReveal, type BoardWidget, type BoardZone } from './board-layout';
 
-/** 得獎看板上的一個獎項；還沒抽出時得獎人與時間是 null */
+/** 得獎看板上的一個獎項；winnerName 是 null 表示還沒抽出 */
 export interface BoardPrize {
   no: number;
   name: string;
   winnerName: string | null;
   /** 看板設定不顯示部門時一律是 null */
   winnerDept: string | null;
+  /** 領獎時間；有得獎人但這裡是 null 表示待領獎 */
   at: number | null;
 }
 
 export interface BoardStation {
   id: string;
   name: string;
+  /** 現場抽：得獎人就是領獎紀錄上的人；false 是事先指定得獎人 */
+  draw: boolean;
   prizes: BoardPrize[];
 }
 
 export interface BoardData {
   event: { name: string };
-  /** 演練期間顯示演練紀錄，畫面上標示「演練」 */
+  /** 演練期間領獎狀態看演練紀錄，畫面上標示「演練」；事先填好的得獎人不分演練與正式 */
   rehearsal: boolean;
   stations: BoardStation[];
   theme: BoardTheme;
