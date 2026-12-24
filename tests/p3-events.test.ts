@@ -222,13 +222,13 @@ describe('PUT /api/events/:id', () => {
     expect((await detail(s, ev.id)).stations).toHaveLength(2);
   });
 
-  it('活動已結束：不能改時間，名稱與關卡名稱仍可改', async () => {
+  it('活動已結束超過 2 小時：不能改時間，名稱與關卡名稱仍可改', async () => {
     const s = await setup();
     const now = Date.now();
-    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt: now - 3 * HOUR, endAt: now - HOUR });
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt: now - 5 * HOUR, endAt: now - 3 * HOUR });
     const moved = await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body: await putBody(s, ev.id, { endAt: now + HOUR }) });
     expect(moved.status).toBe(400);
-    expect(moved.json.error.message).toBe('活動已結束，開始與結束時間不能再修改');
+    expect(moved.json.error.message).toBe('活動已結束超過 2 小時，開始與結束時間不能再修改');
     const renamed = await call(s.env, 'PUT', `/api/events/${ev.id}`, {
       cookie: s.owner.cookie,
       body: await putBody(s, ev.id, {
@@ -239,7 +239,7 @@ describe('PUT /api/events/:id', () => {
     expect(renamed.status).toBe(200);
     const d = await detail(s, ev.id);
     expect(d.name).toBe('已結束的活動');
-    expect(d.endAt).toBe(now - HOUR);
+    expect(d.endAt).toBe(now - 3 * HOUR);
     expect(d.stations.map(x => x.name)).toEqual(['進場', '禮品']);
   });
 

@@ -1,9 +1,9 @@
 import { Hono, type Context } from 'hono';
 import { EMP_MAX_LEN, type EmployeeData } from '../../shared/employees';
-import { eventPhase, RETAIN_MS, type EventDetail, type GiftMode, type Scope, type StationKind } from '../../shared/event';
+import { canExtend, eventPhase, RETAIN_MS, STAFF_GRACE_HOURS, type EventDetail, type GiftMode, type Scope, type StationKind } from '../../shared/event';
 import { giftModeColumns, giftModeSql } from '../scan';
 import {
-  CODE_RE, END_IN_PAST, GIFT_QUANTITY_MAX, MAX_MEMBERS, MAX_STATIONS, NAME_MAX, STATION_NAME_MAX,
+  CODE_RE, END_IN_PAST, EXTEND_IN_PAST, GIFT_QUANTITY_MAX, MAX_MEMBERS, MAX_STATIONS, NAME_MAX, STATION_NAME_MAX,
   type CreateEventBody, type EventListItem, type MembersResult, type PromoteResult, type ScopeGroup, type ScopeOptions, type StationInput, type UpdateEventBody,
 } from '../../shared/events-admin';
 import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRecord, type EventRow } from '../access';
@@ -36,6 +36,13 @@ const bad = (c: Context, message: string) => apiError(c, 400, 'bad_request', mes
 const stale = (c: Context) => apiError(c, 409, 'stale', '活動設定已被其他人或其他裝置修改，請重新整理後再改');
 const isStale = (e: unknown) => String((e as Error).message).includes('NOT NULL constraint failed: events.version');
 const readJson = (c: Context): Promise<any> => c.req.json().catch(() => null);
+
+const taipeiParts = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+/** 自己組字串：Intl 整串輸出的空白會隨執行環境的版本不同 */
+function taipeiDT(t: number): string {
+  const p = Object.fromEntries(taipeiParts.formatToParts(t).map(x => [x.type, x.value]));
+  return `${p.month}/${p.day} ${p.hour}:${p.minute}`;
+}
 
 async function batchAtVersion(db: D1Database, ev: EventRecord, stmts: D1PreparedStatement[]): Promise<D1Result[] | null> {
   try {
@@ -332,11 +339,13 @@ export const eventRoutes = new Hono<AppEnv>()
     if (typeof u === 'string') return bad(c, u);
     if (u.version !== ev.version) return stale(c);
     const now = Date.now();
-    if (eventPhase(ev, now) === 'ended') {
-      if (u.startAt !== ev.startAt || u.endAt !== ev.endAt) return bad(c, '活動已結束，開始與結束時間不能再修改');
-    } else if (u.endAt <= now) {
-      return bad(c, END_IN_PAST);
+    const ended = eventPhase(ev, now) === 'ended';
+    const extended = ended && u.endAt !== ev.endAt;
+    if (ended && !canExtend(ev, now) && (extended || u.startAt !== ev.startAt)) {
+      return bad(c, `活動已結束超過 ${STAFF_GRACE_HOURS} 小時，開始與結束時間不能再修改`);
     }
+    if (ended && u.startAt !== ev.startAt) return bad(c, '活動已結束，開始時間不能再修改');
+    if ((extended || !ended) && u.endAt <= now) return bad(c, ended ? EXTEND_IN_PAST : END_IN_PAST);
     const db = c.env.DB;
     const { results: current } = await db.prepare(
       `SELECT s.id, s.name, s.kind, ${giftModeSql('s')} AS gift_mode, s.gift_quantity, EXISTS (SELECT 1 FROM scans x WHERE x.event_id = s.event_id AND x.station_id = s.id) AS used
@@ -377,13 +386,16 @@ export const eventRoutes = new Hono<AppEnv>()
           ).bind(newId(), ev.id, s.name, s.requireCheckin ? 1 : 0, s.sortOrder, m.gift_mode, m.prize_draw, s.giftQuantity);
         }),
         ...(next.scope_type !== prev.scope_type ? [db.prepare('DELETE FROM event_adhoc_members WHERE event_id = ?').bind(ev.id)] : []),
-        ...(scopeChanged ? recalcStatements(db, ev.id, u.scope) : []),
+        // 員工資料異動只會重算未結束的活動，結束期間漏算的在延長時補上
+        ...(scopeChanged || extended ? recalcStatements(db, ev.id, u.scope) : []),
       ]);
     } catch (e) {
       if (isStale(e)) return stale(c);
       throw e;
     }
-    await audit(c, 'event_update', eventLabel({ name: u.name, code: ev.code }), ev.id);
+    const label = eventLabel({ name: u.name, code: ev.code });
+    if (extended) await audit(c, 'event_extend', `${label}：結束時間從 ${taipeiDT(ev.endAt)} 延到 ${taipeiDT(u.endAt)}`, ev.id);
+    else await audit(c, 'event_update', label, ev.id);
     return c.json({ ok: true });
   })
 

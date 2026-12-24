@@ -12,6 +12,7 @@ export const MAX_MEMBERS = 5000;
 export const STAFF_BATCH_MAX = 50;
 export const START_HINT = '這個時間之前不能正式報到，請填開放入場的時間';
 export const END_IN_PAST ='結束時間必須晚於現在。要提早結束請用「立即結束活動」';
+export const EXTEND_IN_PAST = '新的結束時間必須晚於現在';
 
 export interface EventListItem {
   id: string;

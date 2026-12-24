@@ -10,13 +10,15 @@ export function fmtTime(t: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+export const fmtHM = (t: number) => fmtTime(t).slice(0, 5);
+
 export function fmtDate(t: number): string {
   const d = new Date(t);
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
 
 export function fmtDateTime(t: number): string {
-  return `${fmtDate(t)} ${fmtTime(t).slice(0, 5)}`;
+  return `${fmtDate(t)} ${fmtHM(t)}`;
 }
 
 export function toLocalInput(t: number): string {
