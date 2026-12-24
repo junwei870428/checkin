@@ -15,6 +15,8 @@ const roster: EventRoster = {
     { empNo: '001023', name: '王小明', plant: '台中廠', dept: '資訊室', adhoc: false, former: null, passes: { a: { id: 's', at: AT, by: 'XMAS-02', byHolder: '李小華', byUser: false, manual: true, prize: null }, b: { id: 's', at: AT, by: 'XMAS-01', byHolder: '王大明', byUser: false, manual: false, prize: null } } },
     { empNo: '002', name: '李小華', plant: '台中廠', dept: '資訊室', adhoc: false, former: null, passes: { a: { id: 's', at: AT, by: 'XMAS-01', byHolder: '', byUser: false, manual: false, prize: null } } },
     { empNo: '004', name: '林美玲', plant: '高雄廠', dept: '資訊室', adhoc: true, former: null, passes: { a: { id: 's', at: AT, by: 'XMAS-01', byHolder: '', byUser: false, manual: false, prize: null } } },
+    { empNo: '005', name: '張志明', plant: '高雄廠', dept: '資訊室', adhoc: false, former: 'inactive', passes: { b: { id: 's', at: AT, by: 'XMAS-01', byHolder: '', byUser: false, manual: false, prize: null } } },
+    { empNo: '006', name: '周小芬', plant: '高雄廠', dept: '資訊室', adhoc: false, former: 'out_of_scope', passes: { a: { id: 's', at: AT, by: 'XMAS-01', byHolder: '', byUser: false, manual: false, prize: null } } },
   ],
   voids: [
     {
@@ -33,7 +35,7 @@ function roundTrip(r: EventRoster) {
 }
 
 describe('buildRosterWorkbook', () => {
-  it('統計工作表依廠別、部門列出應到與各關卡通過數，含廠別小計與合計', () => {
+  it('統計工作表依廠別、部門列出應到與各關卡通過數，含廠別小計與合計，已停用或不在目前名單的人也算', () => {
     const wb = roundTrip(roster);
     expect(wb.SheetNames).toEqual(['統計', '撤銷紀錄', '入場報到', '領取禮品']);
     expect(utils.sheet_to_json(wb.Sheets['統計'], { header: 1 })).toEqual([
@@ -41,24 +43,26 @@ describe('buildRosterWorkbook', () => {
       ['台中廠', '人資室', 1, 0, '0%', 0, '0%'],
       ['台中廠', '資訊室', 2, 2, '100%', 1, '50%'],
       ['台中廠 小計', '', 3, 2, '67%', 1, '33%'],
-      ['高雄廠', '資訊室', 1, 1, '100%', 0, '0%'],
-      ['高雄廠 小計', '', 1, 1, '100%', 0, '0%'],
-      ['合計', '', 4, 3, '75%', 1, '25%'],
+      ['高雄廠', '資訊室', 3, 2, '67%', 1, '33%'],
+      ['高雄廠 小計', '', 3, 2, '67%', 1, '33%'],
+      ['合計', '', 6, 4, '67%', 2, '33%'],
     ]);
   });
 
-  it('每個關卡一張名單，工號維持文字（保留前導零），時間含年份', () => {
+  it('每個關卡一張名單，工號維持文字（保留前導零），時間含年份，標示已停用或不在目前名單的人', () => {
     const ws = roundTrip(roster).Sheets['領取禮品'];
     expect(utils.sheet_to_json(ws, { header: 1, defval: '' })).toEqual([
-      ['廠別', '部門', '工號', '姓名', '狀態', '時間', '處理帳號', '處理人員', '手動處理', '臨時加入'],
-      ['台中廠', '人資室', '003', '陳大同', '未通過', '', '', '', '', ''],
-      ['台中廠', '資訊室', '001023', '王小明', '已通過', '2026/12/24 18:30', 'XMAS-01', '王大明', '', ''],
-      ['台中廠', '資訊室', '002', '李小華', '未通過', '', '', '', '', ''],
-      ['高雄廠', '資訊室', '004', '林美玲', '未通過', '', '', '', '', '是'],
+      ['廠別', '部門', '工號', '姓名', '狀態', '時間', '處理帳號', '處理人員', '手動處理', '臨時加入', '人員狀態'],
+      ['台中廠', '人資室', '003', '陳大同', '未通過', '', '', '', '', '', ''],
+      ['台中廠', '資訊室', '001023', '王小明', '已通過', '2026/12/24 18:30', 'XMAS-01', '王大明', '', '', ''],
+      ['台中廠', '資訊室', '002', '李小華', '未通過', '', '', '', '', '', ''],
+      ['高雄廠', '資訊室', '004', '林美玲', '未通過', '', '', '', '', '是', ''],
+      ['高雄廠', '資訊室', '005', '張志明', '已通過', '2026/12/24 18:30', 'XMAS-01', '', '', '', '已停用'],
+      ['高雄廠', '資訊室', '006', '周小芬', '未通過', '', '', '', '', '', '不在目前名單'],
     ]);
     expect(ws.C3).toMatchObject({ t: 's', v: '001023' });
     expect(utils.sheet_to_json(roundTrip(roster).Sheets['入場報到'], { header: 1 })[2]).toEqual(
-      ['台中廠', '資訊室', '001023', '王小明', '已通過', '2026/12/24 18:30', 'XMAS-02', '李小華', '是', ''],
+      ['台中廠', '資訊室', '001023', '王小明', '已通過', '2026/12/24 18:30', 'XMAS-02', '李小華', '是', '', ''],
     );
   });
 

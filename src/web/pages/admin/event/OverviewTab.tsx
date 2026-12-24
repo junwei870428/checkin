@@ -152,7 +152,7 @@ export default function OverviewTab({ event }: EventTabProps) {
         </TableContainer>
       )}
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-        只計算正式紀錄與目前參加範圍內的在職人員。人數每 20 秒更新，分組表每 2 分鐘更新，切到其他分頁時暫停。
+        只計算正式紀錄。應到是參加範圍內的在職人員，加上已經有紀錄、之後才停用或移出名單的人。人數每 20 秒更新，分組表每 2 分鐘更新，切到其他分頁時暫停。
       </Typography>
     </>
   );

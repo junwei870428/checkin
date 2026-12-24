@@ -352,7 +352,7 @@ export default function EmployeesPage() {
       <ConfirmDialog
         open={!!disableTarget}
         title="停用員工"
-        body={`停用後 ${disableTarget?.name ?? ''}（${disableTarget?.empNo ?? ''}）不能再報到，也不再計入各活動的應到與已通過人數。之後可以再啟用。`}
+        body={`停用後 ${disableTarget?.name ?? ''}（${disableTarget?.empNo ?? ''}）不能再報到，也不再計入各活動的應到人數；已經有報到或領取紀錄的活動照樣計入。之後可以再啟用。`}
         confirmText="停用"
         danger
         onClose={() => setDisableTarget(null)}

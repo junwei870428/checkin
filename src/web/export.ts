@@ -1,5 +1,5 @@
 import { utils, type WorkBook } from 'xlsx';
-import type { EventRoster, RosterPerson } from '../shared/reports';
+import { ROSTER_FORMER_TEXT, type EventRoster, type RosterPerson } from '../shared/reports';
 import { downloadWorkbook } from './excel';
 import { fmtDateTime } from './format';
 
@@ -63,10 +63,10 @@ export function buildRosterWorkbook(r: EventRoster): WorkBook {
   for (const s of r.stations) {
     const rows = r.people.map(p => {
       const x = p.passes[s.id];
-      return [p.plant, p.dept, p.empNo, p.name, x ? (x.prize ? `已領第 ${x.prize} 項` : '已通過') : '未通過', x ? fmtDateTime(x.at) : '', x?.by ?? '', x?.byHolder ?? '', x?.manual ? '是' : '', p.adhoc ? '是' : ''];
+      return [p.plant, p.dept, p.empNo, p.name, x ? (x.prize ? `已領第 ${x.prize} 項` : '已通過') : '未通過', x ? fmtDateTime(x.at) : '', x?.by ?? '', x?.byHolder ?? '', x?.manual ? '是' : '', p.adhoc ? '是' : '', p.former ? ROSTER_FORMER_TEXT[p.former] : ''];
     });
-    const ws = utils.aoa_to_sheet([['廠別', '部門', '工號', '姓名', '狀態', '時間', '處理帳號', '處理人員', '手動處理', '臨時加入'], ...rows]);
-    ws['!cols'] = [{ wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 10 }, { wch: 8 }, { wch: 17 }, { wch: 12 }, { wch: 10 }, { wch: 8 }, { wch: 8 }];
+    const ws = utils.aoa_to_sheet([['廠別', '部門', '工號', '姓名', '狀態', '時間', '處理帳號', '處理人員', '手動處理', '臨時加入', '人員狀態'], ...rows]);
+    ws['!cols'] = [{ wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 10 }, { wch: 8 }, { wch: 17 }, { wch: 12 }, { wch: 10 }, { wch: 8 }, { wch: 8 }, { wch: 14 }];
     utils.book_append_sheet(wb, ws, sheetName(s.name, used));
   }
   return wb;
