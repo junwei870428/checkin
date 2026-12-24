@@ -162,9 +162,9 @@ export function useOffline(
     const tick = () => {
       const queued = storeRef.current.queue.length > 0;
       if (queued) void flush();
-      if (!onlineRef.current) {
-        if (!queued) refresh().then(() => setOn(true)).catch(() => {});
-      } else if (Date.now() - lastPoll.current >= POLL_MS) refresh().catch(e => { if (isNetworkError(e)) setOn(false); });
+      if (!onlineRef.current && !queued) refresh().then(() => setOn(true)).catch(() => {});
+      // 判定連不上、紀錄也一直傳不上去時照樣回報，後台才看得到這台還有幾筆沒上傳
+      else if (Date.now() - lastPoll.current >= POLL_MS) refresh().catch(e => { if (isNetworkError(e)) setOn(false); });
     };
     const t = setInterval(tick, PROBE_MS);
     window.addEventListener('online', tick);
