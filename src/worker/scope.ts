@@ -61,6 +61,17 @@ export function scopeSql(scope: Scope, eventId: string): SqlPart {
   return { sql: `(e.active = 1 AND (${rule.sql} OR ${ADHOC_SQL}))`, binds: [...rule.binds, eventId] };
 }
 
+export const FORMAL = 's.rehearsal = 0 AND s.voided_at IS NULL';
+
+/** 應到的人：範圍內的在職員工，加上有未撤銷正式紀錄的人（之後停用或移出範圍也算） */
+export function expectedSql(scope: Scope, eventId: string): SqlPart {
+  const sc = scopeSql(scope, eventId);
+  return {
+    sql: `(${sc.sql} OR e.emp_no IN (SELECT s.emp_no FROM scans s WHERE s.event_id = ? AND ${FORMAL}))`,
+    binds: [...sc.binds, eventId],
+  };
+}
+
 export function adhocOnlySql(scope: Scope, eventId: string): SqlPart {
   if (scope.type === 'all') return { sql: '0', binds: [] };
   const rule = ruleSql(scope, eventId);

@@ -272,19 +272,20 @@ describe('POST /api/checkin/void', () => {
 });
 
 describe('GET /api/checkin/context', () => {
-  it('進行中：回傳活動、各關卡正式人數與範圍內在職人數', async () => {
+  it('進行中：回傳活動、各關卡正式人數與應到人數（範圍內在職的人加上已有正式紀錄的人）', async () => {
     const { env, ev, checkin, gift, staff } = await setup({ scope: { type: 'plants', plants: ['台中廠'] } });
     await seedScan(env, { eventId: ev.id, stationId: checkin, empNo: '001023' });
+    await seedScan(env, { eventId: ev.id, stationId: checkin, empNo: '003001' });
     const res = await call<CheckinContext>(env, 'GET', '/api/checkin/context', { cookie: staff.cookie });
     expect(res.status).toBe(200);
     expect(res.json).toEqual({
       event: { id: ev.id, name: '聖誕晚會', startAt: expect.any(Number), endAt: expect.any(Number), rehearsal: false },
       phase: 'live',
       stations: [
-        { id: checkin, name: '入場報到', kind: 'checkin', requireCheckin: false, giftMode: 'souvenir', giftQuantity: null, prizeCount: 0, passedCount: 1 },
+        { id: checkin, name: '入場報到', kind: 'checkin', requireCheckin: false, giftMode: 'souvenir', giftQuantity: null, prizeCount: 0, passedCount: 2 },
         { id: gift, name: '領取禮品', kind: 'gift', requireCheckin: true, giftMode: 'souvenir', giftQuantity: null, prizeCount: 0, passedCount: 0 },
       ],
-      scopeTotal: 1,
+      scopeTotal: 2,
     });
   });
 

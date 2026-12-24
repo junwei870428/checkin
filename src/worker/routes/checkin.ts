@@ -9,7 +9,7 @@ import { newId } from '../crypto';
 import { apiError, type AppEnv } from '../env';
 import { decideScan, giftModeSql, isPrizeStation, quotaOf, type ScanDecision } from '../scan';
 import { PRIZE_NO_MAX } from '../../shared/events-admin';
-import { scopeSql } from '../scope';
+import { expectedSql, scopeSql } from '../scope';
 
 const MAX_CODE = 64;
 const CLIENT_ID = /^[A-Za-z0-9-]{8,64}$/;
@@ -107,7 +107,7 @@ const scanRoutes = new Hono<AppEnv>()
     ]);
     const ev = toEventRecord(first<EventRow>(evRes)!);
     const phase = eventPhase(ev, Date.now());
-    const s = scopeSql(ev.scope, ev.id);
+    const s = expectedSql(ev.scope, ev.id);
     const [totalRes, rehearsalRes] = await db.batch([
       db.prepare(`SELECT COUNT(*) AS n FROM employees e WHERE ${s.sql}`).bind(...s.binds),
       ...(phase === 'rehearsal'
@@ -351,7 +351,7 @@ const scanRoutes = new Hono<AppEnv>()
       db.prepare('UPDATE scans SET voided_at = ?, voided_by = ?, voided_by_holder = ?, voided_by_user_id = ? WHERE id = ? AND voided_at IS NULL')
         .bind(Date.now(), a.account, a.holder, a.userId, scanId),
       ...(scan.prize_no !== null ? [boardRevStmt(db, ev.id)] : []),
-      ...(rehearsal ? [] : recalcStatements(db, ev.id, ev.scope)),
+      ...(rehearsal ? [] : recalcStatements(db, ev.id)),
       countStmt(db, scan.station_id, rehearsal),
     ]);
     if (results[0].meta.changes === 0) return apiError(c, 400, 'already_voided', '此紀錄已撤銷');

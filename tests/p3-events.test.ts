@@ -52,21 +52,21 @@ afterEach(() => {
 });
 
 describe('GET /api/events', () => {
-  it('承辦人只看到自己的活動，含各關卡已通過人數與範圍內在職人數', async () => {
+  it('承辦人只看到自己的活動，含各關卡已通過人數與應到人數（範圍內在職的人加上已有正式紀錄的人）', async () => {
     const s = await setup();
     const mine = await seedEvent(s.env, { ownerId: s.owner.id, code: 'MINE', scope: { type: 'plants', plants: ['台中廠'] } });
     await seedEvent(s.env, { ownerId: s.other.id, code: 'OTHER' });
-    await seedScan(s.env, { eventId: mine.id, stationId: mine.stationIds[0], empNo: '001' });
+    for (const empNo of ['001', '003', '004']) await seedScan(s.env, { eventId: mine.id, stationId: mine.stationIds[0], empNo });
 
     const res = await call<EventListItem[]>(s.env, 'GET', '/api/events', { cookie: s.owner.cookie });
     expect(res.status).toBe(200);
     expect(res.json).toHaveLength(1);
     const [e] = res.json;
     expect(e.code).toBe('MINE');
-    expect(e.total).toBe(2);
+    expect(e.total).toBe(4);
     expect(e.deleteAt).toBe(e.endAt + 10 * DAY);
     expect(e.stations).toEqual([
-      { id: mine.stationIds[0], name: '入場報到', kind: 'checkin', passedCount: 1 },
+      { id: mine.stationIds[0], name: '入場報到', kind: 'checkin', passedCount: 3 },
       { id: mine.stationIds[1], name: '領取禮品', kind: 'gift', passedCount: 0 },
     ]);
   });
@@ -181,7 +181,7 @@ describe('PUT /api/events/:id', () => {
     expect(d.stations.map(x => x.id).slice(0, 2)).toEqual([gift, checkin]);
   });
 
-  it('修改範圍後重新計算已通過人數', async () => {
+  it('修改範圍後，已經通過的人照樣計入', async () => {
     const s = await setup();
     const ev = await seedEvent(s.env, { ownerId: s.owner.id });
     for (const empNo of ['001', '002', '003']) await seedScan(s.env, { eventId: ev.id, stationId: ev.stationIds[0], empNo });
@@ -193,7 +193,7 @@ describe('PUT /api/events/:id', () => {
     expect(res.status).toBe(200);
     const d = await detail(s, ev.id);
     expect(d.scope).toEqual({ type: 'depts', depts: [['台中廠', '資訊室'], ['高雄廠', '資訊室']] });
-    expect(d.stations.map(x => x.passedCount)).toEqual([2, 0]);
+    expect(d.stations.map(x => x.passedCount)).toEqual([3, 0]);
   });
 
   it('刪除入場報到關卡回 400，整個請求不寫入', async () => {
@@ -370,7 +370,7 @@ describe('PUT /api/events/:id', () => {
 });
 
 describe('POST /api/events/:id/members', () => {
-  it('取代名單、去除重複，回傳不在員工資料中與已停用的工號並重新計算人數', async () => {
+  it('取代名單、去除重複，回傳不在員工資料中與已停用的工號；已經通過的人不在新名單上也照樣計入', async () => {
     const s = await setup();
     const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: { type: 'list' }, members: ['001', '002', '003'] });
     for (const empNo of ['001', '002']) await seedScan(s.env, { eventId: ev.id, stationId: ev.stationIds[0], empNo });
@@ -383,7 +383,7 @@ describe('POST /api/events/:id/members', () => {
     expect(res.status).toBe(200);
     expect(res.json).toEqual({ count: 4, unknown: ['888', '999'], inactive: ['004'], active: 1 });
     expect((await detail(s, ev.id)).memberCount).toBe(4);
-    expect(await passed(s, ev.id)).toEqual([1, 0]);
+    expect(await passed(s, ev.id)).toEqual([2, 0]);
   });
 
   it.each([
@@ -531,6 +531,8 @@ describe('臨時加入人員', () => {
     (await call<CheckinPerson[]>(s.env, 'GET', `/api/events/${id}/checkin/people`, { cookie: s.owner.cookie })).json.map(p => p.empNo).sort();
   const roster = async (s: Setup, id: string) =>
     (await call<EventRoster>(s.env, 'GET', `/api/events/${id}/roster`, { cookie: s.owner.cookie })).json.people.map(p => [p.empNo, p.adhoc]);
+  const formers = async (s: Setup, id: string) =>
+    (await call<EventRoster>(s.env, 'GET', `/api/events/${id}/roster`, { cookie: s.owner.cookie })).json.people.filter(p => p.former).map(p => [p.empNo, p.former]);
 
   async function withStaff(s: Setup, scope: Scope = PLANTS) {
     const ev = await seedEvent(s.env, { ownerId: s.owner.id, name: '尾牙', code: 'ADD', scope });
@@ -565,7 +567,7 @@ describe('臨時加入人員', () => {
     expect((await auditLogs(s)).map(l => [l.action, l.target])).toEqual([['event_member_add', '尾牙（ADD）：員工003（003）']]);
   });
 
-  it('移除後不在範圍內，已通過的紀錄不再計入人數；不是臨時加入的人回 404', async () => {
+  it('移除後不能再報到，已通過的紀錄照樣計入人數，名單標示不在目前名單；不是臨時加入的人回 404', async () => {
     const s = await setup();
     const { ev, scan } = await withStaff(s);
     await add(s, ev.id, '003');
@@ -576,8 +578,9 @@ describe('臨時加入人員', () => {
     const res = await remove(s, ev.id, '003');
     expect(res.status).toBe(200);
     expect(await adhocRows(s, ev.id)).toEqual([]);
-    expect(await passed(s, ev.id)).toEqual([1, 0]);
+    expect(await passed(s, ev.id)).toEqual([2, 0]);
     expect(await people(s, ev.id)).toEqual(['001', '002']);
+    expect(await formers(s, ev.id)).toEqual([['003', 'out_of_scope']]);
     expect((await scan('003')).json).toMatchObject({ status: 'error', reason: 'out_of_scope' });
     expect((await auditLogs(s)).map(l => [l.action, l.target])).toEqual([
       ['event_member_remove', '尾牙（ADD）：員工003（003）'],
@@ -589,7 +592,7 @@ describe('臨時加入人員', () => {
       expect(again.status).toBe(404);
       expect(again.json.error.message).toBe('這位人員不是臨時加入的');
     }
-    expect(await passed(s, ev.id)).toEqual([1, 0]);
+    expect(await passed(s, ev.id)).toEqual([2, 0]);
   });
 
   it('查無工號回 404、已停用回 400，並請承辦人找系統管理員；已在範圍內回 409；都不寫入', async () => {
@@ -681,7 +684,7 @@ describe('臨時加入人員', () => {
     expect(opts.json.listActive).toBe(1);
   });
 
-  it('參加範圍的類型改變時清掉臨時加入的人並重算人數；同類型只改內容時保留', async () => {
+  it('參加範圍的類型改變時清掉臨時加入的人，已通過的紀錄照樣計入；同類型只改內容時保留', async () => {
     const s = await setup();
     const { ev, scan } = await withStaff(s);
     await add(s, ev.id, '003');
@@ -696,7 +699,8 @@ describe('臨時加入人員', () => {
     expect(await put({ type: 'depts', depts: [['台中廠', '資訊室']] })).toBe(200);
     expect(await adhocRows(s, ev.id)).toEqual([]);
     expect((await detail(s, ev.id)).adhocCount).toBe(0);
-    expect(await passed(s, ev.id)).toEqual([0, 0]);
+    expect(await passed(s, ev.id)).toEqual([1, 0]);
+    expect(await formers(s, ev.id)).toEqual([['003', 'out_of_scope']]);
     expect(await people(s, ev.id)).toEqual(['001']);
   });
 
@@ -750,11 +754,9 @@ describe('臨時加入人員', () => {
     expect((await detail(s, ev.id)).name).toBe('尾牙');
   });
 
-  it('加入途中活動設定被別人改掉時回 409，不會留下跨過範圍類型變更的臨時加入紀錄，也不會把人數算回舊範圍', async () => {
+  it('加入途中活動設定被別人改掉時回 409，不會留下跨過範圍類型變更的臨時加入紀錄', async () => {
     const s = await setup();
-    const { ev, scan } = await withStaff(s);
-    await scan('001');
-    await scan('002');
+    const { ev } = await withStaff(s);
     const body = await putBody(s, ev.id, { scope: { type: 'depts', depts: [['台中廠', '資訊室']] } });
     const realBatch = s.env.DB.batch.bind(s.env.DB);
     vi.spyOn(s.env.DB, 'batch').mockImplementationOnce(async stmts => {
@@ -766,7 +768,6 @@ describe('臨時加入人員', () => {
     expect(res.status).toBe(409);
     expect(res.json.error.code).toBe('stale');
     expect(await adhocRows(s, ev.id)).toEqual([]);
-    expect(await passed(s, ev.id)).toEqual([1, 0]);
     expect((await auditLogs(s)).map(l => l.action)).toEqual(['event_update']);
 
     expect((await add(s, ev.id, '003')).status).toBe(201);
@@ -1076,7 +1077,7 @@ describe('POST /api/events/:id/promote-rehearsal', () => {
       WHERE s.event_id = ? AND s.rehearsal = 1 ORDER BY s.emp_no`,
   ).bind(eventId).all()).results;
 
-  it('未撤銷的演練紀錄轉為正式，同關卡同一人已有正式紀錄的保留為演練，並重新計算已通過人數', async () => {
+  it('未撤銷的演練紀錄轉為正式並計入已通過人數，不在範圍內的人也算；同關卡同一人已有正式紀錄的保留為演練', async () => {
     const s = await setup();
     const ev = await seedEvent(s.env, { ownerId: s.owner.id, name: '尾牙', code: 'PROMO', scope: HOME });
     const another = await seedEvent(s.env, { ownerId: s.owner.id });
@@ -1091,13 +1092,13 @@ describe('POST /api/events/:id/promote-rehearsal', () => {
       { empNo: '002', station: '入場報到', voided: 0 },
       { empNo: '005', station: '入場報到', voided: 1 },
     ]);
-    expect(await detail(s, ev.id)).toMatchObject({ rehearsalScans: 1, stations: [{ passedCount: 2 }, { passedCount: 2 }] });
+    expect(await detail(s, ev.id)).toMatchObject({ rehearsalScans: 1, stations: [{ passedCount: 3 }, { passedCount: 2 }] });
     expect(await rehearsalRows(s, another.id)).toHaveLength(6);
     expect(await auditLogs(s)).toMatchObject([{ action: 'event_promote_rehearsal', target: '尾牙（PROMO）：轉正式 4 筆，略過 1 筆' }]);
 
     const again = await call<PromoteResult>(s.env, 'POST', `/api/events/${ev.id}/promote-rehearsal`, { cookie: s.owner.cookie });
     expect(again.json).toEqual({ promoted: 0, skipped: 1 });
-    expect(await passed(s, ev.id)).toEqual([2, 2]);
+    expect(await passed(s, ev.id)).toEqual([3, 2]);
   });
 
   it('需先入場的領取紀錄，只有同一人有正式入場紀錄時才轉正式', async () => {

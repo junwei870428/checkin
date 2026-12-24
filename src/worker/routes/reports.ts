@@ -14,9 +14,7 @@ import { loadEventFor } from '../access';
 import { requireAuth, requireUser } from '../auth';
 import { apiError, type AppEnv } from '../env';
 import { giftModeSql } from '../scan';
-import { adhocOnlySql, scopeSql } from '../scope';
-
-const FORMAL = 's.rehearsal = 0 AND s.voided_at IS NULL';
+import { adhocOnlySql, expectedSql, FORMAL, scopeSql } from '../scope';
 
 const STATIONS_SQL = 'SELECT id, name, kind FROM stations WHERE event_id = ? ORDER BY sort_order, rowid';
 
@@ -41,7 +39,7 @@ export const reportRoutes = new Hono<AppEnv>()
     if (!r.ok) return r.response;
     const ev = r.event;
     const db = c.env.DB;
-    const sc = scopeSql(ev.scope, ev.id);
+    const ex = expectedSql(ev.scope, ev.id);
     const [st, tot, reh] = await Promise.all([
       db.prepare(
         `SELECT s.id, s.name, s.kind, s.passed_count AS passed, ${giftModeSql('s')} AS giftMode, s.gift_quantity AS giftQuantity,
@@ -49,7 +47,7 @@ export const reportRoutes = new Hono<AppEnv>()
            FROM stations s WHERE s.event_id = ? ORDER BY s.sort_order, s.rowid`,
       )
         .bind(ev.id).all<EventSummary['stations'][number]>(),
-      total ? db.prepare(`SELECT COUNT(*) AS n FROM employees e WHERE ${sc.sql}`).bind(...sc.binds).all<{ n: number }>() : null,
+      total ? db.prepare(`SELECT COUNT(*) AS n FROM employees e WHERE ${ex.sql}`).bind(...ex.binds).all<{ n: number }>() : null,
       eventPhase(ev, Date.now()) === 'rehearsal'
         ? db.prepare(`SELECT s.station_id AS id, COUNT(*) AS n FROM scans s WHERE s.event_id = ? AND s.rehearsal = 1 AND s.voided_at IS NULL GROUP BY s.station_id`)
           .bind(ev.id).all<{ id: string; n: number }>()
@@ -70,17 +68,17 @@ export const reportRoutes = new Hono<AppEnv>()
     if (!r.ok) return r.response;
     const ev = r.event;
     const db = c.env.DB;
-    const sc = scopeSql(ev.scope, ev.id);
+    const ex = expectedSql(ev.scope, ev.id);
     const [st, exp, pass] = await db.batch([
       db.prepare(STATIONS_SQL).bind(ev.id),
-      db.prepare(`SELECT e.plant, e.dept, COUNT(*) AS n FROM employees e WHERE ${sc.sql} GROUP BY e.plant, e.dept ORDER BY e.plant, e.dept`)
-        .bind(...sc.binds),
+      db.prepare(`SELECT e.plant, e.dept, COUNT(*) AS n FROM employees e WHERE ${ex.sql} GROUP BY e.plant, e.dept ORDER BY e.plant, e.dept`)
+        .bind(...ex.binds),
       db.prepare(
         `SELECT e.plant, e.dept, s.station_id AS stationId, COUNT(*) AS n
            FROM scans s JOIN employees e ON e.emp_no = s.emp_no
-          WHERE s.event_id = ? AND ${FORMAL} AND ${sc.sql}
+          WHERE s.event_id = ? AND ${FORMAL}
           GROUP BY e.plant, e.dept, s.station_id`,
-      ).bind(ev.id, ...sc.binds),
+      ).bind(ev.id),
     ]);
     logRowsRead('breakdown', [st, exp, pass]);
 
@@ -112,11 +110,13 @@ export const reportRoutes = new Hono<AppEnv>()
     const ev = r.event;
     const db = c.env.DB;
     const sc = scopeSql(ev.scope, ev.id);
+    const ex = expectedSql(ev.scope, ev.id);
     const ad = adhocOnlySql(ev.scope, ev.id);
     const [st, people, voids] = await db.batch([
       db.prepare(STATIONS_SQL).bind(ev.id),
       db.prepare(
-        `SELECT e.emp_no AS empNo, e.name, e.dept, e.plant, ${ad.sql} AS adhoc, p.passes
+        `SELECT e.emp_no AS empNo, e.name, e.dept, e.plant, ${ad.sql} AS adhoc,
+                CASE WHEN ${sc.sql} THEN NULL WHEN e.active = 1 THEN 'out_of_scope' ELSE 'inactive' END AS former, p.passes
            FROM employees e
            LEFT JOIN (
              SELECT s.emp_no, json_group_object(s.station_id, json_object(
@@ -126,9 +126,9 @@ export const reportRoutes = new Hono<AppEnv>()
                FROM scans s ${SCANNED_BY.join} WHERE s.event_id = ? AND ${FORMAL}
               GROUP BY s.emp_no
            ) p ON p.emp_no = e.emp_no
-          WHERE ${sc.sql}
+          WHERE ${ex.sql}
           ORDER BY e.plant, e.dept, e.emp_no`,
-      ).bind(...ad.binds, ev.id, ...sc.binds),
+      ).bind(...ad.binds, ...sc.binds, ev.id, ...ex.binds),
       db.prepare(
         `SELECT e.emp_no AS empNo, e.name, e.dept, e.plant, s.station_id AS stationId,
                 s.scanned_at AS at, ${SCANNED_BY.account} AS "by", ${SCANNED_BY.holder} AS byHolder,
@@ -142,7 +142,7 @@ export const reportRoutes = new Hono<AppEnv>()
     const body: EventRoster = {
       stations: st.results as unknown as ReportStation[],
       people: (people.results as Array<Omit<RosterPerson, 'adhoc' | 'passes'> & { adhoc: number; passes: string | null }>)
-        .map(p => ({ ...p, adhoc: p.adhoc === 1, passes: p.passes ? JSON.parse(p.passes) : {} })),
+        .map(p => ({ ...p, adhoc: p.adhoc === 1 && !p.former, passes: p.passes ? JSON.parse(p.passes) : {} })),
       voids: voids.results as unknown as RosterVoid[],
     };
     return c.json(body);

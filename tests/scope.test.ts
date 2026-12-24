@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Scope } from '../src/shared/event';
-import { adhocOnlySql, matchesScope, parseScope, scopeSql, serializeScope } from '../src/worker/scope';
-import { makeEnv, seedEmployees, seedEvent, seedUser } from './helpers/d1';
+import { adhocOnlySql, expectedSql, matchesScope, parseScope, scopeSql, serializeScope } from '../src/worker/scope';
+import { makeEnv, seedEmployees, seedEvent, seedScan, seedUser } from './helpers/d1';
 
 describe('parseScope / serializeScope', () => {
   const scopes: Scope[] = [
@@ -105,6 +105,24 @@ describe('scopeSql', () => {
     expect(got.rows).toEqual(expected);
     expect(got.marked).toEqual(onlyAdhoc);
     expect(pure(scope, { members, adhoc })).toEqual(expected);
+  });
+
+  it.each(cases)('應到的人是範圍內的在職員工，加上這場活動有未撤銷正式紀錄的人：%j', async (scope, _, inList) => {
+    const env = makeEnv();
+    await seedEmployees(env, [...employees, { empNo: '007', active: false }, { empNo: '008', active: false }, { empNo: '009', active: false }]);
+    const owner = await seedUser(env);
+    const ev = await seedEvent(env, { ownerId: owner.id, scope, members, adhoc });
+    const other = await seedEvent(env, { ownerId: owner.id });
+    const [checkin, gift] = ev.stationIds;
+    await seedScan(env, { eventId: ev.id, stationId: checkin, empNo: '003' });
+    await seedScan(env, { eventId: ev.id, stationId: gift, empNo: '003' });
+    await seedScan(env, { eventId: ev.id, stationId: gift, empNo: '004' });
+    await seedScan(env, { eventId: ev.id, stationId: checkin, empNo: '007', voided: true });
+    await seedScan(env, { eventId: ev.id, stationId: checkin, empNo: '008', rehearsal: true });
+    await seedScan(env, { eventId: other.id, stationId: other.stationIds[0], empNo: '009' });
+    const s = expectedSql(scope, ev.id);
+    const rows = await env.DB.prepare(`SELECT emp_no FROM employees e WHERE ${s.sql} ORDER BY emp_no`).bind(...s.binds).raw();
+    expect(rows.flat()).toEqual([...new Set([...inList, '003', '004'])].sort());
   });
 
   it('臨時加入的人只算在自己的活動', async () => {

@@ -173,17 +173,4 @@ describe('活動結束後延長結束時間', () => {
     expect((await s.put(patch, '')).status).toBe(401);
     expect(await s.detail()).toEqual(s.before);
   });
-
-  it('結束期間停用的員工，延長後關卡人數不再算他', async () => {
-    const s = await setup();
-    const admin = await seedUser(s.env, { role: 'admin' });
-    const [checkin] = s.ev.stationIds;
-    for (const empNo of ['001', '002']) await seedScan(s.env, { eventId: s.ev.id, stationId: checkin!, empNo });
-    await s.env.DB.prepare('UPDATE stations SET passed_count = 2 WHERE id = ?').bind(checkin!).run();
-    expect((await call(s.env, 'PATCH', '/api/employees/002', { cookie: admin.cookie, body: { active: false } })).status).toBe(200);
-    expect((await s.detail()).stations[0]!.passedCount).toBe(2);
-
-    expect((await s.put({ endAt: Date.now() + HOUR })).status).toBe(200);
-    expect((await s.detail()).stations[0]!.passedCount).toBe(1);
-  });
 });

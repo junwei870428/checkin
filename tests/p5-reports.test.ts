@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { utils } from 'xlsx';
 import type { Scope } from '../src/shared/event';
 import { rosterActor, type EventBreakdown, type EventRoster, type EventSummary } from '../src/shared/reports';
-import { recalcStatements } from '../src/worker/counts';
 import type { Bindings } from '../src/worker/env';
+import { buildRosterWorkbook } from '../src/web/export';
 import { serializeScope } from '../src/worker/scope';
 import { call, makeEnv, seedEmployees, seedEvent, seedScan, seedStaff, seedUser } from './helpers/d1';
 
 const T = Date.now() - 1800_000;
 
-async function setup(o: { startAt?: number; rehearsal?: boolean } = {}) {
+async function setup(o: { startAt?: number; endAt?: number; rehearsal?: boolean } = {}) {
   const env = makeEnv();
   await seedEmployees(env, [
     { empNo: '001', name: '王小明', plant: '台中廠', dept: '資訊室' },
@@ -18,7 +19,7 @@ async function setup(o: { startAt?: number; rehearsal?: boolean } = {}) {
     { empNo: '005', name: '張志明', plant: '高雄廠', dept: '資訊室', active: false },
   ]);
   const owner = await seedUser(env);
-  const ev = await seedEvent(env, { ownerId: owner.id, ...o, endAt: Date.now() + 86_400_000 * 2 });
+  const ev = await seedEvent(env, { ownerId: owner.id, endAt: Date.now() + 86_400_000 * 2, ...o });
   const [checkin, gift] = ev.stationIds;
   const scan = (stationId: string, empNo: string, x: Partial<Parameters<typeof seedScan>[1]> = {}) =>
     seedScan(env, { eventId: ev.id, stationId, empNo, scannedAt: T, ...x });
@@ -29,11 +30,13 @@ async function setup(o: { startAt?: number; rehearsal?: boolean } = {}) {
   await scan(checkin, '003', { voided: true });
   await scan(checkin, '003', { rehearsal: true });
   await scan(gift, '001');
-  await recalc(env, ev.id, { type: 'all' });
   return { env, owner, ev, checkin, gift };
 }
 
-const recalc = (env: Bindings, eventId: string, scope: Scope) => env.DB.batch(recalcStatements(env.DB, eventId, scope));
+async function setScope(env: Bindings, eventId: string, scope: Scope) {
+  const { scope_type, scope_values } = serializeScope(scope);
+  await env.DB.prepare('UPDATE events SET scope_type = ?, scope_values = ? WHERE id = ?').bind(scope_type, scope_values, eventId).run();
+}
 
 const STATIONS = (checkin: string, gift: string) => [
   { id: checkin, name: '入場報到', kind: 'checkin' },
@@ -41,16 +44,16 @@ const STATIONS = (checkin: string, gift: string) => [
 ];
 
 describe('GET /api/events/:id/summary', () => {
-  it('回傳各關卡已通過人數；total=1 時另回傳範圍內在職人數', async () => {
+  it('回傳各關卡已通過人數；total=1 時另回傳應到人數，兩者都含已停用但有正式紀錄的人', async () => {
     const { env, owner, ev, checkin, gift } = await setup();
     const res = await call<EventSummary>(env, 'GET', `/api/events/${ev.id}/summary`, { cookie: owner.cookie });
     expect(res.status).toBe(200);
     expect(res.json).toEqual({
-      stations: STATIONS(checkin, gift).map((s, i) => ({ ...s, passed: [3, 1][i], giftMode: 'souvenir', giftQuantity: null, prizeCount: 0 })),
+      stations: STATIONS(checkin, gift).map((s, i) => ({ ...s, passed: [4, 1][i], giftMode: 'souvenir', giftQuantity: null, prizeCount: 0 })),
     });
 
     const withTotal = await call<EventSummary>(env, 'GET', `/api/events/${ev.id}/summary?total=1`, { cookie: owner.cookie });
-    expect(withTotal.json.total).toBe(4);
+    expect(withTotal.json.total).toBe(5);
     expect(withTotal.json.rehearsal).toBeUndefined();
   });
 
@@ -76,7 +79,7 @@ describe('GET /api/events/:id/summary', () => {
 });
 
 describe('GET /api/events/:id/breakdown', () => {
-  it('依廠別、部門回傳應到與各關卡通過數，含廠別小計', async () => {
+  it('依廠別、部門回傳應到與各關卡通過數，含廠別小計與已停用但有正式紀錄的人', async () => {
     const { env, owner, ev, checkin, gift } = await setup();
     const res = await call<EventBreakdown>(env, 'GET', `/api/events/${ev.id}/breakdown`, { cookie: owner.cookie });
     expect(res.status).toBe(200);
@@ -90,7 +93,7 @@ describe('GET /api/events/:id/breakdown', () => {
             { dept: '資訊室', expected: 2, passed: [2, 1] },
           ],
         },
-        { plant: '高雄廠', expected: 1, passed: [1, 0], depts: [{ dept: '資訊室', expected: 1, passed: [1, 0] }] },
+        { plant: '高雄廠', expected: 2, passed: [2, 0], depts: [{ dept: '資訊室', expected: 2, passed: [2, 0] }] },
       ],
     });
   });
@@ -104,7 +107,7 @@ describe('GET /api/events/:id/breakdown', () => {
 });
 
 describe('GET /api/events/:id/roster', () => {
-  it('回傳範圍內在職人員與各關卡的正式通過紀錄，依廠別、部門、工號排序', async () => {
+  it('回傳應到的人與各關卡的正式通過紀錄，依廠別、部門、工號排序，已停用但有紀錄的人標示原因', async () => {
     const { env, owner, ev, checkin, gift } = await setup();
     const res = await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie });
     expect(res.status).toBe(200);
@@ -112,10 +115,11 @@ describe('GET /api/events/:id/roster', () => {
     expect(res.json).toEqual({
       stations: STATIONS(checkin, gift),
       people: [
-        { empNo: '003', name: '陳大同', plant: '台中廠', dept: '人資室', adhoc: false, passes: {} },
-        { empNo: '001', name: '王小明', plant: '台中廠', dept: '資訊室', adhoc: false, passes: { [checkin]: pass(T, 'XMAS-02', true), [gift]: pass(T) } },
-        { empNo: '002', name: '李小華', plant: '台中廠', dept: '資訊室', adhoc: false, passes: { [checkin]: pass(T + 1000) } },
-        { empNo: '004', name: '林美玲', plant: '高雄廠', dept: '資訊室', adhoc: false, passes: { [checkin]: pass(T) } },
+        { empNo: '003', name: '陳大同', plant: '台中廠', dept: '人資室', adhoc: false, former: null, passes: {} },
+        { empNo: '001', name: '王小明', plant: '台中廠', dept: '資訊室', adhoc: false, former: null, passes: { [checkin]: pass(T, 'XMAS-02', true), [gift]: pass(T) } },
+        { empNo: '002', name: '李小華', plant: '台中廠', dept: '資訊室', adhoc: false, former: null, passes: { [checkin]: pass(T + 1000) } },
+        { empNo: '004', name: '林美玲', plant: '高雄廠', dept: '資訊室', adhoc: false, former: null, passes: { [checkin]: pass(T) } },
+        { empNo: '005', name: '張志明', plant: '高雄廠', dept: '資訊室', adhoc: false, former: 'inactive', passes: { [checkin]: pass(T) } },
       ],
       voids: [
         {
@@ -134,7 +138,7 @@ describe('GET /api/events/:id/roster', () => {
     await seedScan(env, { eventId: ev.id, stationId: gift, empNo: '004', scannedAt: T, byAccount: 'XMAS-03', byHolder: '陳小美' });
     const passes = async () => {
       const r = (await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie })).json;
-      return Object.fromEntries(r.people.map(p => [p.empNo, p.passes[gift]]));
+      return Object.fromEntries(r.people.filter(p => p.passes[gift]).map(p => [p.empNo, p.passes[gift]]));
     };
     expect(await passes()).toEqual({
       '001': { id: expect.any(String), at: T, by: 'TEST-01', byHolder: '', byUser: false, manual: false, prize: null },
@@ -184,18 +188,15 @@ describe('GET /api/events/:id/roster', () => {
     expect((await call<EventRoster>(env, 'GET', `/api/events/${other.id}/roster`, { cookie: owner.cookie })).json.voids).toHaveLength(1);
   });
 
-  it('撤銷紀錄不受參加範圍限制：範圍外員工被撤銷的正式紀錄照樣列出，名單仍只有範圍內的人', async () => {
+  it('範圍外的人：有未撤銷的正式紀錄就留在名單上；只剩已撤銷或演練紀錄的不在名單上，被撤銷的正式紀錄照樣列在撤銷紀錄', async () => {
     const { env, owner, ev, checkin, gift } = await setup();
-    const scope: Scope = { type: 'plants', plants: ['台中廠'] };
-    const { scope_type, scope_values } = serializeScope(scope);
-    await env.DB.batch([
-      env.DB.prepare('UPDATE events SET scope_type = ?, scope_values = ? WHERE id = ?').bind(scope_type, scope_values, ev.id),
-      ...recalcStatements(env.DB, ev.id, scope),
-    ]);
-    await seedScan(env, { eventId: ev.id, stationId: gift, empNo: '004', scannedAt: T + 1000, voidedAt: T + 2000 });
+    await seedEmployees(env, [{ empNo: '006', plant: '高雄廠' }, { empNo: '007', plant: '高雄廠', active: false }]);
+    await setScope(env, ev.id, { type: 'plants', plants: ['台中廠'] });
+    await seedScan(env, { eventId: ev.id, stationId: gift, empNo: '006', scannedAt: T + 1000, voidedAt: T + 2000 });
+    await seedScan(env, { eventId: ev.id, stationId: gift, empNo: '007', rehearsal: true });
     const r = (await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie })).json;
-    expect(r.people.map(p => p.empNo)).toEqual(['003', '001', '002']);
-    expect(r.voids.map(v => [v.empNo, v.plant, v.stationId])).toEqual([['003', '台中廠', checkin], ['004', '高雄廠', gift]]);
+    expect(r.people.map(p => [p.empNo, p.former])).toEqual([['003', null], ['001', null], ['002', null], ['004', 'out_of_scope'], ['005', 'inactive']]);
+    expect(r.voids.map(v => [v.empNo, v.plant, v.stationId])).toEqual([['003', '台中廠', checkin], ['006', '高雄廠', gift]]);
   });
 
   it('沒有人也沒有撤銷紀錄時，名單與撤銷紀錄都是空陣列', async () => {
@@ -242,30 +243,28 @@ describe('GET /api/events/:id/roster', () => {
 });
 
 describe('臨時加入的人員', () => {
-  it('名單標出只因為臨時加入才在範圍內的人，三支報表的人數都算進去', async () => {
+  it('名單標出只因為臨時加入才在範圍內的人，三支報表的人數都算進去；停用後改標示已停用', async () => {
     const { env, owner, ev } = await setup();
-    const scope: Scope = { type: 'plants', plants: ['台中廠'] };
-    const { scope_type, scope_values } = serializeScope(scope);
-    await env.DB.batch([
-      env.DB.prepare('UPDATE events SET scope_type = ?, scope_values = ? WHERE id = ?').bind(scope_type, scope_values, ev.id),
-      env.DB.prepare('INSERT INTO event_adhoc_members (event_id, emp_no) VALUES (?, ?), (?, ?), (?, ?)').bind(ev.id, '004', ev.id, '002', ev.id, '005'),
-      ...recalcStatements(env.DB, ev.id, scope),
-    ]);
+    await setScope(env, ev.id, { type: 'plants', plants: ['台中廠'] });
+    await env.DB.prepare('INSERT INTO event_adhoc_members (event_id, emp_no) VALUES (?, ?), (?, ?), (?, ?)').bind(ev.id, '004', ev.id, '002', ev.id, '005').run();
     const cookie = owner.cookie;
     const r = (await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie })).json;
-    expect(r.people.map(p => [p.empNo, p.adhoc])).toEqual([['003', false], ['001', false], ['002', false], ['004', true]]);
+    expect(r.people.map(p => [p.empNo, p.adhoc, p.former])).toEqual([
+      ['003', false, null], ['001', false, null], ['002', false, null], ['004', true, null], ['005', false, 'inactive'],
+    ]);
     const s = (await call<EventSummary>(env, 'GET', `/api/events/${ev.id}/summary?total=1`, { cookie })).json;
-    expect([s.total, s.stations.map(x => x.passed)]).toEqual([4, [3, 1]]);
+    expect([s.total, s.stations.map(x => x.passed)]).toEqual([5, [4, 1]]);
     const b = (await call<EventBreakdown>(env, 'GET', `/api/events/${ev.id}/breakdown`, { cookie })).json;
-    expect(b.plants.map(p => [p.plant, p.expected, p.passed])).toEqual([['台中廠', 3, [2, 1]], ['高雄廠', 1, [1, 0]]]);
+    expect(b.plants.map(p => [p.plant, p.expected, p.passed])).toEqual([['台中廠', 3, [2, 1]], ['高雄廠', 2, [2, 0]]]);
   });
 });
 
-describe('三支報表 API 的人數一致', () => {
+describe('即時人數、分組表、名單、匯出四個數字一致', () => {
   async function report(env: Bindings, cookie: string, id: string) {
     const s = (await call<EventSummary>(env, 'GET', `/api/events/${id}/summary?total=1`, { cookie })).json;
     const b = (await call<EventBreakdown>(env, 'GET', `/api/events/${id}/breakdown`, { cookie })).json;
     const r = (await call<EventRoster>(env, 'GET', `/api/events/${id}/roster`, { cookie })).json;
+    const [, , total, ...cells] = utils.sheet_to_json<Array<string | number>>(buildRosterWorkbook(r).Sheets['統計'], { header: 1 }).at(-1)!;
     return {
       summary: { total: s.total, passed: s.stations.map(x => x.passed) },
       breakdown: {
@@ -273,28 +272,36 @@ describe('三支報表 API 的人數一致', () => {
         passed: b.stations.map((_, i) => b.plants.reduce((n, p) => n + p.passed[i], 0)),
       },
       roster: { total: r.people.length, passed: r.stations.map(st => r.people.filter(p => p.passes[st.id]).length) },
+      workbook: { total, passed: r.stations.map((_, i) => cells[i * 2]) },
     };
   }
+  const all = (x: { total: number; passed: number[] }) => ({ summary: x, breakdown: x, roster: x, workbook: x });
 
-  it('已通過的人被移出範圍或停用後，重算人數，三者一致', async () => {
-    const { env, owner, ev } = await setup();
-    const before = await report(env, owner.cookie, ev.id);
-    expect(before.summary).toEqual({ total: 4, passed: [3, 1] });
-    expect(before.breakdown).toEqual(before.summary);
-    expect(before.roster).toEqual(before.summary);
+  it.each([
+    ['進行中', {}],
+    ['已結束', { startAt: T - 7200_000, endAt: T + 60_000 }],
+  ])('活動%s：已通過的人在新匯入的員工檔裡不見了，仍留在四處；沒有紀錄的人才扣掉', async (_, o) => {
+    const { env, owner, ev } = await setup(o);
+    expect(await report(env, owner.cookie, ev.id)).toEqual(all({ total: 5, passed: [4, 1] }));
 
-    const scope: Scope = { type: 'plants', plants: ['台中廠'] };
-    const { scope_type, scope_values } = serializeScope(scope);
-    await env.DB.batch([
-      env.DB.prepare("UPDATE employees SET active = 0 WHERE emp_no = '001'"),
-      env.DB.prepare('UPDATE events SET scope_type = ?, scope_values = ? WHERE id = ?').bind(scope_type, scope_values, ev.id),
-      ...recalcStatements(env.DB, ev.id, scope),
-    ]);
+    const admin = await seedUser(env, { role: 'admin' });
+    const rows = [{ r: 2, empNo: '002', name: '李小華', plant: '台中廠', dept: '資訊室' }];
+    const res = await call(env, 'POST', '/api/employees/import/commit', { cookie: admin.cookie, body: { fileName: '活動後.xlsx', rows } });
+    expect(res.json).toMatchObject({ deactivated: 3 });
+    expect(await report(env, owner.cookie, ev.id)).toEqual(all({ total: 4, passed: [4, 1] }));
+    const r = (await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie })).json;
+    expect(r.people.map(p => [p.empNo, p.former])).toEqual([['001', 'inactive'], ['002', null], ['004', 'inactive'], ['005', 'inactive']]);
+  });
 
-    const after = await report(env, owner.cookie, ev.id);
-    expect(after.summary).toEqual({ total: 2, passed: [1, 0] });
-    expect(after.breakdown).toEqual(after.summary);
-    expect(after.roster).toEqual(after.summary);
+  it('改參加範圍後，有紀錄的人仍留在四處；撤銷他最後一筆紀錄後才從四處一起扣掉', async () => {
+    const { env, owner, ev, checkin } = await setup();
+    await setScope(env, ev.id, { type: 'plants', plants: ['台中廠'] });
+    expect(await report(env, owner.cookie, ev.id)).toEqual(all({ total: 5, passed: [4, 1] }));
+
+    const r = (await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie: owner.cookie })).json;
+    const scanId = r.people.find(p => p.empNo === '004')!.passes[checkin].id;
+    expect((await call(env, 'POST', `/api/events/${ev.id}/checkin/void`, { cookie: owner.cookie, body: { scanId } })).json).toEqual({ passedCount: 3 });
+    expect(await report(env, owner.cookie, ev.id)).toEqual(all({ total: 4, passed: [3, 1] }));
   });
 });
 
