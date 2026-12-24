@@ -29,7 +29,12 @@ export interface BoardData {
 
 export interface BoardLink {
   token: string | null;
+  /** 已經發布、電視上正在用的 */
   theme: BoardTheme;
+  /** 還沒發布的草稿 */
+  draft: BoardTheme | null;
+  /** 存草稿或發布時要帶回去，跟目前的不一樣表示有別人先存了 */
+  rev: number;
   /** 這場活動上傳過的輪播圖片 */
   images: string[];
   /** 這場活動上傳過的背景圖 */
