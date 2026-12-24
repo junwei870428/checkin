@@ -8,7 +8,7 @@ import { prizeLines } from '../../../shared/checkin';
 import { f, usePal, useStacked } from './palette';
 import type { Claim, Winner } from './winners';
 
-// 看板上的各種元件。每個區塊都是 CSS container，字級用 cqh／cqw 跟著區塊大小縮放；字太多時再由 Fit 縮小或自動捲動，不會被切掉
+// 看板上的各種元件。每一塊都是 CSS container，字級用 cqh／cqw 跟著那一塊的大小縮放；字太多時再由 Fit 縮小或自動捲動，不會被切掉
 
 export interface WidgetData {
   /** 已經有得獎人的獎項，最新的在最前面 */
@@ -19,6 +19,10 @@ export interface WidgetData {
   showDept: boolean;
   stations: BoardStation[];
   imageUrl: (id: string) => string;
+  /** 看板標題，沒填時是活動名稱 */
+  title: string;
+  subtitle: string;
+  logo: string | null;
 }
 
 const pop = keyframes`0% { transform: scale(.9); opacity: 0 } 60% { transform: scale(1.02); opacity: 1 } 100% { transform: scale(1) }`;
@@ -40,7 +44,7 @@ const MIN_FIT = 0.35;
 const fs = (px: number, ...rel: string[]) => `calc(min(${[`${px}px`, ...rel].join(', ')}) * var(--fit, 1))`;
 
 /** 直向置中的內容；放不下時把裡面的字（用 fs 設定的）一起縮小到放得下 */
-function Fit({ gap, children }: { gap: string; children: ReactNode }) {
+function Fit({ gap, left = false, children }: { gap: string; left?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const fit = useRef(() => {
     const el = ref.current;
@@ -61,7 +65,7 @@ function Fit({ gap, children }: { gap: string; children: ReactNode }) {
   return (
     <Box ref={ref} sx={{
       width: '100%', height: '100%', minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column',
-      alignItems: 'center', justifyContent: 'safe center', textAlign: 'center', gap,
+      alignItems: left ? 'flex-start' : 'center', justifyContent: 'safe center', textAlign: left ? 'left' : 'center', gap,
     }}>
       {children}
     </Box>
@@ -71,6 +75,10 @@ function Fit({ gap, children }: { gap: string; children: ReactNode }) {
 /** hold：跟其他元件輪流顯示時每次停幾秒；單獨顯示是 null */
 export function Widget({ w, d, hold }: { w: BoardWidget; d: WidgetData; hold: number | null }) {
   switch (w.type) {
+    case 'title': return <Title d={d} center={w.align === 'center'} />;
+    case 'count': return <Count done={d.winners.length} total={d.all.length} />;
+    case 'bunting': return <Bunting />;
+    case 'ticker': return <Ticker text={w.text} />;
     case 'hero': return <Hero claim={d.latest} multi={d.multi} showDept={d.showDept} />;
     case 'list': return <PrizeList d={d} hold={hold} />;
     case 'stats': return <Stats stations={d.stations} hold={hold} />;
@@ -80,6 +88,56 @@ export function Widget({ w, d, hold }: { w: BoardWidget; d: WidgetData; hold: nu
     case 'qr': return <Qr url={w.url} caption={w.caption} />;
     case 'images': return <Images ids={w.ids} seconds={w.seconds} url={d.imageUrl} />;
   }
+}
+
+/** Logo、標題與副標題，排成一列靠左或置中 */
+function Title({ d, center }: { d: WidgetData; center: boolean }) {
+  const pal = usePal();
+  const { s } = pal;
+  return (
+    <Box sx={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: center ? 'center' : 'flex-start', gap: '2cqw' }}>
+      {d.logo && <Box component="img" src={d.logo} alt="" sx={{ height: '80%', maxWidth: '30cqw', objectFit: 'contain', flexShrink: 0 }} />}
+      <Box sx={{ flex: center ? '0 1 auto' : 1, minWidth: 0, height: '100%' }}>
+        <Fit gap="0px" left={!center}>
+          <Typography sx={{ fontSize: fs(f(200, s), `${40 * s}cqh`), fontWeight: 900, color: pal.title, lineHeight: 1.25, whiteSpace: 'nowrap' }}>{d.title}</Typography>
+          {d.subtitle && <Typography sx={{ fontSize: fs(f(120, s), `${23 * s}cqh`), fontWeight: 700, color: pal.ink, opacity: 0.85, lineHeight: 1.4, whiteSpace: 'nowrap' }}>{d.subtitle}</Typography>}
+        </Fit>
+      </Box>
+    </Box>
+  );
+}
+
+function Count({ done, total }: { done: number; total: number }) {
+  const pal = usePal();
+  return (
+    <Fit gap="0px">
+      <Typography sx={{ fontSize: fs(f(120, pal.s), '60cqh', `${7 * pal.s}cqw`), fontWeight: 700, whiteSpace: 'nowrap', lineHeight: 1.4 }}>
+        已抽出 <Box component="span" sx={{ color: pal.title }}>{done}</Box> / {total} 項
+      </Typography>
+    </Fit>
+  );
+}
+
+/** 一整排倒三角彩旗，四個顏色輪流 */
+function Bunting() {
+  const { flags } = usePal();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="40">${flags.map((c, i) => `<path d="M${i * 60 + 2} 0h56l-28 40z" fill="${c}"/>`).join('')}</svg>`;
+  // 縮放後最下面一排像素會混到上緣的顏色，看起來像一條線，切掉
+  return <Box aria-hidden sx={{ height: '100%', clipPath: 'inset(0 0 2px)', backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(svg)}")`, backgroundRepeat: 'repeat-x', backgroundSize: 'auto 100%' }} />;
+}
+
+/** 跑馬燈：文字從右往左跑，長度越長跑越久，速度固定 */
+function Ticker({ text }: { text: string }) {
+  const pal = usePal();
+  const run = keyframes`from { transform: translateX(0) } to { transform: translateX(-100%) }`;
+  return (
+    <Box sx={{ height: '100%', bgcolor: pal.primary, color: pal.heroText, overflow: 'hidden', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center' }}>
+      <Box component="span" sx={{
+        flexShrink: 0, pl: '100cqw', fontSize: `min(${f(120, pal.s)}px, ${50 * pal.s}cqh)`, fontWeight: 900,
+        animation: `${run} ${Math.max(12, text.length * 0.45 + 10)}s linear infinite`,
+      }}>{text}</Box>
+    </Box>
+  );
 }
 
 /** 白底卡片外框，公告、倒數、時鐘、QR Code、統計共用；fit=false 時內容自己處理放不下的情況 */
