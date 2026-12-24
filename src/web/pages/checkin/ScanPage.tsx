@@ -28,7 +28,7 @@ import { ScannerPanel } from '../../components/checkin/ScannerPanel';
 import { useCheckinSession, type CheckinSession } from '../../components/checkin/session';
 import { useWakeLock } from '../../components/checkin/wakeLock';
 import { isNetworkError, newClientId, useOffline } from '../../components/checkin/offline';
-import { decideOffline } from '../../components/checkin/offlineDecide';
+import { decideOffline, expectedCount } from '../../components/checkin/offlineDecide';
 import { retryOnNetwork } from '../../components/checkin/retry';
 import { classifyUploadError, replaySummary, type ReplayOutcome } from '../../components/checkin/offlineQueue';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -267,7 +267,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
   const gift = station.kind === 'gift';
   const prizeMode = gift && isPrizeMode(station.giftMode);
   const quota = gift && station.giftMode === 'souvenir' ? station.giftQuantity : null;
-  const total = prizeMode ? station.prizeCount : quota ?? off.people?.length ?? ctx.scopeTotal;
+  const total = prizeMode ? station.prizeCount : quota ?? (off.people ? expectedCount(off.data) : ctx.scopeTotal);
   const done = count + pendingHere;
   const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
   const countLabel = rehearsal ? '演練人數' : prizeMode ? '已領獎' : quota !== null ? '已發出' : '已通過';

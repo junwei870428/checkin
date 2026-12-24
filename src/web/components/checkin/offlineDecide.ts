@@ -7,6 +7,13 @@ export interface OfflineData {
   rehearsal: boolean;
 }
 
+/** 應到人數：名單上的人，加上有正式紀錄但已停用或移出名單的人 */
+export function expectedCount({ people, passed, rehearsal }: OfflineData): number {
+  if (rehearsal) return people.size;
+  const former = new Set([...passed.values()].flatMap(s => [...s]).filter(e => !people.has(e)));
+  return people.size + former.size;
+}
+
 export type OfflineDecision =
   | { kind: 'queue'; employee: CheckinPerson; rehearsal: boolean }
   | { kind: 'dup'; employee: CheckinPerson; rehearsal: boolean }
