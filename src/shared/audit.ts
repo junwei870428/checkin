@@ -21,6 +21,8 @@ export const AUDIT_LABELS = {
   event_member_remove: '移除臨時加入人員',
   event_rehearsal_on: '開啟演練模式',
   event_rehearsal_off: '關閉演練模式',
+  event_badge_login_on: '開放識別證登入',
+  event_badge_login_off: '關閉識別證登入',
   event_open_now: '提早開放報到',
   event_close: '結束活動',
   event_extend: '延長已結束的活動',

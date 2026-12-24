@@ -116,7 +116,7 @@ describe('POST /api/auth/staff-login', () => {
 });
 
 describe('POST /api/auth/badge-login', () => {
-  const INVALID = { code: 'invalid', message: '這個工號不是目前活動的工作人員，請改用帳號與 PIN 碼登入' };
+  const INVALID = { code: 'invalid', message: '這個工號不能用識別證登入，請改用帳號與 PIN 碼登入' };
 
   async function setup(o: { endAt?: number } = {}) {
     const env = makeEnv();
@@ -204,6 +204,38 @@ describe('POST /api/auth/badge-login', () => {
       expect(r.json.error).toEqual(INVALID);
       expect(r.headers.get('set-cookie')).toBeNull();
     }
+  });
+
+  it('活動關閉識別證登入後，掃識別證回 401，帳號加 PIN 碼照常登入，已登入的裝置不受影響；重新開放後又可以掃', async () => {
+    const { env, owner, ev, staff } = await setup();
+    const toggle = (on: boolean, version: number) =>
+      call(env, 'POST', `/api/events/${ev.id}/badge-login`, { cookie: owner.cookie, body: { on, version } });
+    const signedIn = (await badge(env, { empNo: '11107017' })).headers.get('set-cookie')!.split(';')[0];
+
+    expect((await toggle(false, 0)).status).toBe(200);
+    for (const body of [{ empNo: '11107017' }, { empNo: '11107017', eventId: ev.id }]) {
+      const res = await badge(env, body);
+      expect(res.status).toBe(401);
+      expect(res.json.error).toEqual(INVALID);
+      expect(res.headers.get('set-cookie')).toBeNull();
+    }
+    expect((await pinLogin(env, staff.pin)).status).toBe(200);
+    expect((await call(env, 'GET', '/api/me', { cookie: signedIn })).status).toBe(200);
+
+    expect((await toggle(true, 1)).status).toBe(200);
+    expect((await badge(env, { empNo: '11107017' })).status).toBe(200);
+  });
+
+  it('兩場活動其中一場關閉識別證登入：不列入選單，直接登入另一場', async () => {
+    const { env, owner, ev } = await setup();
+    const spring = await seedEvent(env, { ownerId: owner.id, code: 'SPRING' });
+    const springStaff = await seedStaff(env, { eventId: spring.id, account: 'SPRING-01', empNo: '11107017' });
+    expect((await badge(env, { empNo: '11107017' })).json.choose).toHaveLength(2);
+
+    await call(env, 'POST', `/api/events/${ev.id}/badge-login`, { cookie: owner.cookie, body: { on: false, version: 0 } });
+    const res = await badge(env, { empNo: '11107017' });
+    expect(res.json).toEqual({ ok: true });
+    expect(await session(env, res.headers.get('set-cookie')!)).toMatchObject({ t: 's', id: springStaff.id });
   });
 
   it.each([{}, { empNo: '  ' }, { empNo: 'x'.repeat(65) }, { empNo: 11107017 }])('工號空白、太長或不是字串回 400：%j', async body => {

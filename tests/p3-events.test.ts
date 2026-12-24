@@ -708,6 +708,82 @@ describe('POST /api/events/:id/rehearsal', () => {
   });
 });
 
+describe('POST /api/events/:id/badge-login', () => {
+  const toggle = (s: Setup, id: string, body: unknown, cookie = s.owner.cookie) => call(s.env, 'POST', `/api/events/${id}/badge-login`, { cookie, body });
+
+  it('新活動預設開放；關閉與重新開放都遞增版本，並記在活動的操作紀錄', async () => {
+    const s = await setup();
+    const { id } = (await call(s.env, 'POST', '/api/events', {
+      cookie: s.owner.cookie, body: { name: '春酒', code: 'SPRING', startAt: Date.now() + DAY, endAt: Date.now() + DAY + HOUR },
+    })).json;
+    expect(await detail(s, id)).toMatchObject({ badgeLogin: true, version: 0 });
+
+    const off = await toggle(s, id, { on: false, version: 0 });
+    expect(off.status).toBe(200);
+    expect(off.json).toEqual({ badgeLogin: false });
+    expect(await detail(s, id)).toMatchObject({ badgeLogin: false, version: 1 });
+
+    expect((await toggle(s, id, { on: true, version: 1 }, s.admin.cookie)).status).toBe(200);
+    expect(await detail(s, id)).toMatchObject({ badgeLogin: true, version: 2 });
+
+    const logs = await call(s.env, 'GET', `/api/events/${id}/logs`, { cookie: s.owner.cookie });
+    expect(logs.json.map((x: { action: string; target: string }) => [x.action, x.target])).toEqual([
+      ['event_badge_login_on', '春酒（SPRING）'],
+      ['event_badge_login_off', '春酒（SPRING）'],
+      ['event_create', '春酒（SPRING）'],
+    ]);
+  });
+
+  it('儲存活動設定不會動到這個開關', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id });
+    await toggle(s, ev.id, { on: false, version: 0 });
+    const res = await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body: await putBody(s, ev.id, { name: '新名稱' }) });
+    expect(res.status).toBe(200);
+    expect(await detail(s, ev.id)).toMatchObject({ name: '新名稱', badgeLogin: false });
+  });
+
+  it('帶舊版本、沒帶版本，或寫入前一刻被別人搶先修改時回 409，不寫入也不留操作紀錄', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id });
+    await s.env.DB.prepare('UPDATE events SET version = 3 WHERE id = ?').bind(ev.id).run();
+    for (const body of [{ on: false, version: 2 }, { on: false }]) {
+      const res = await toggle(s, ev.id, body);
+      expect(res.status).toBe(409);
+      expect(res.json.error.code).toBe('stale');
+    }
+
+    const prepare = s.env.DB.prepare.bind(s.env.DB);
+    let raced = false;
+    s.env.DB.prepare = ((sql: string) => {
+      if (!raced && sql.startsWith('UPDATE events SET badge_login')) {
+        raced = true;
+        void prepare('UPDATE events SET version = version + 1 WHERE id = ?').bind(ev.id).run();
+      }
+      return prepare(sql);
+    }) as typeof s.env.DB.prepare;
+    const res = await toggle(s, ev.id, { on: false, version: 3 });
+    s.env.DB.prepare = prepare;
+    expect(raced).toBe(true);
+    expect(res.status).toBe(409);
+    expect(await detail(s, ev.id)).toMatchObject({ badgeLogin: true, version: 4 });
+    expect(await auditLogs(s)).toEqual([]);
+  });
+
+  it('沒有指定 on 回 400，其他承辦人的活動與不存在的活動回 404，報到人員回 403，未登入回 401，都不寫入', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id });
+    const staff = await seedStaff(s.env, { eventId: ev.id, account: `${ev.code}-01` });
+    const off = { on: false, version: 0 };
+    expect((await toggle(s, ev.id, { on: 'no', version: 0 })).status).toBe(400);
+    expect((await toggle(s, ev.id, off, s.other.cookie)).status).toBe(404);
+    expect((await toggle(s, 'no-such-event', off)).status).toBe(404);
+    expect((await toggle(s, ev.id, off, staff.cookie)).status).toBe(403);
+    expect((await call(s.env, 'POST', `/api/events/${ev.id}/badge-login`, { body: off })).status).toBe(401);
+    expect(await detail(s, ev.id)).toMatchObject({ badgeLogin: true, version: 0 });
+  });
+});
+
 describe('POST /api/events/:id/open-now', () => {
   it.each([
     ['尚未開始', false],

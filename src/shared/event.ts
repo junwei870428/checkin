@@ -50,6 +50,7 @@ export interface EventDetail {
   startAt: number;
   endAt: number;
   rehearsal: boolean;
+  badgeLogin: boolean;
   scope: Scope;
   version: number;
   memberCount: number;

@@ -156,14 +156,14 @@ export async function badgeLogin(env: Bindings, empNo: string, eventId: string |
   const { results } = await env.DB.prepare(
     `SELECT s.id, s.account, s.holder, s.session_ver, e.id AS event_id, e.name, e.code, e.start_at, e.end_at
        FROM staff_accounts s JOIN events e ON e.id = s.event_id
-      WHERE s.emp_no = ? AND s.disabled = 0
+      WHERE s.emp_no = ? AND s.disabled = 0 AND e.badge_login = 1
       ORDER BY e.start_at, e.id`,
   ).bind(empNo).all<BadgeStaffRow>();
   const open = results.flatMap(staff => {
     const r = staffSession(staff, now);
     return r.ok && (eventId === null || staff.event_id === eventId) ? [{ staff, payload: r.payload }] : [];
   });
-  if (open.length === 0) return { ok: false, code: 'invalid', message: '這個工號不是目前活動的工作人員，請改用帳號與 PIN 碼登入' };
+  if (open.length === 0) return { ok: false, code: 'invalid', message: '這個工號不能用識別證登入，請改用帳號與 PIN 碼登入' };
   if (open.length > 1) {
     return {
       ok: true,
