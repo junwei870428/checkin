@@ -1,8 +1,8 @@
 import GroupAddIcon from '@mui/icons-material/GroupAdd';
 import PrintIcon from '@mui/icons-material/Print';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, GlobalStyles, Paper, Stack, Table, TableBody, TableCell,
-  TableContainer, TableHead, TableRow, TextField,
+  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, GlobalStyles, Paper, Stack, Switch, Table, TableBody,
+  TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -18,8 +18,9 @@ import { staffLoginUrl } from '../../../staffQr';
 import type { EventTabProps } from '../EventDetailPage';
 
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : '操作失敗，請稍後再試');
+const badgeHint = (event: EventDetail) => (event.badgeLogin ? '填工號的人可以直接掃自己的識別證登入。' : '');
 
-export default function StaffTab({ event }: EventTabProps) {
+export default function StaffTab({ event, reload }: EventTabProps) {
   const notify = useNotify();
   const [list, setList] = useState<StaffAccount[] | null>(null);
   const [names, setNames] = useState('');
@@ -79,6 +80,15 @@ export default function StaffTab({ event }: EventTabProps) {
     notify(`${r.account} 的使用人已改為 ${r.holder}`, 'success');
   });
 
+  const toggleBadgeLogin = (on: boolean) => run(async () => {
+    try {
+      await api.post(`/events/${encodeURIComponent(event.id)}/badge-login`, { on, version: event.version });
+      notify(on ? '已開放識別證登入' : '已關閉識別證登入', 'success');
+    } finally {
+      reload();
+    }
+  });
+
   const now = Date.now();
   const expired = now >= event.endAt + STAFF_GRACE_MS;
   return (
@@ -87,10 +97,25 @@ export default function StaffTab({ event }: EventTabProps) {
         報到人員帳號只能登入這場活動。{fmtDT(event.endAt)} 活動結束後不能再刷新的紀錄，{STAFF_GRACE_HOURS} 小時內還可以登入上傳離線紀錄，之後帳號自動失效。連續輸錯 PIN 碼 5 次會鎖定 15 分鐘。
         PIN 碼只在產生或重設時顯示一次，請當場列印或抄下。每組帳號都要填使用人工號或姓名，報表會記下每筆報到是誰刷的。
       </Alert>
+      <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { sm: 'center' } }}>
+          <Box sx={{ flex: 1 }}>
+            <Typography sx={{ fontWeight: 700, mb: 0.5 }}>允許工作人員掃識別證登入</Typography>
+            <Typography variant="body2" color="text.secondary">
+              關閉後，這場活動只能用帳號加 PIN 碼，或掃帳號單上的 QR code 登入，已經登入的裝置不受影響。
+              同一個網路 15 分鐘內掃識別證登入失敗 10 次，會暫停這個網路的識別證登入 15 分鐘。
+            </Typography>
+          </Box>
+          <FormControlLabel
+            control={<Switch checked={event.badgeLogin} disabled={expired || busy} onChange={e => void toggleBadgeLogin(e.target.checked)} />}
+            label={event.badgeLogin ? '開放' : '關閉'}
+          />
+        </Stack>
+      </Paper>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2, alignItems: { sm: 'flex-start' } }}>
         <TextField size="small" multiline minRows={3} maxRows={10} label="使用人工號或姓名（一行一位）" value={names}
           onChange={e => setNames(e.target.value)} disabled={ended} placeholder={'11107017\n李小華'}
-          error={!!namesError} helperText={namesError || `填工號的人可以直接掃自己的識別證登入。每位產生一組帳號，一次最多 ${STAFF_BATCH_MAX} 位`}
+          error={!!namesError} helperText={namesError || `${badgeHint(event)}每位產生一組帳號，一次最多 ${STAFF_BATCH_MAX} 位`}
           sx={{ width: { sm: 280 } }} />
         <Button variant="contained" startIcon={<GroupAddIcon />} onClick={generate} disabled={ended || !namesValid || busy}>
           {holders.length ? `產生 ${holders.length} 組帳號` : '產生帳號'}
@@ -145,7 +170,7 @@ export default function StaffTab({ event }: EventTabProps) {
       <ConfirmDialog open={!!resetTarget} title={`重設 ${resetTarget?.account ?? ''} 的 PIN 碼？`} confirmText="重設 PIN"
         body="舊的 PIN 碼會失效，正在使用這個帳號的裝置會被登出，需要用新的 PIN 碼重新登入。"
         onClose={() => setResetTarget(null)} onConfirm={() => { if (resetTarget) void resetPin(resetTarget); }} />
-      {renameTarget && <RenameDialog target={renameTarget} busy={busy} onClose={() => setRenameTarget(null)} onSave={h => rename(renameTarget, h)} />}
+      {renameTarget && <RenameDialog event={event} target={renameTarget} busy={busy} onClose={() => setRenameTarget(null)} onSave={h => rename(renameTarget, h)} />}
       {batch && <BatchDialog batch={batch} event={event} list={list ?? []} onClose={() => setBatch(null)} />}
     </>
   );
@@ -223,7 +248,7 @@ function LoginQr({ secret }: { secret: StaffSecret }) {
   );
 }
 
-function RenameDialog({ target, busy, onClose, onSave }: { target: StaffAccount; busy: boolean; onClose: () => void; onSave: (holder: string) => void }) {
+function RenameDialog({ event, target, busy, onClose, onSave }: { event: EventDetail; target: StaffAccount; busy: boolean; onClose: () => void; onSave: (holder: string) => void }) {
   const [value, setValue] = useState(target.empNo ?? target.holder);
   const parsed = parseHolder(value);
   const error = typeof parsed === 'string' ? '' : parsed.error;
@@ -233,7 +258,7 @@ function RenameDialog({ target, busy, onClose, onSave }: { target: StaffAccount;
       <DialogContent>
         <TextField autoFocus fullWidth label="使用人工號或姓名" value={value} onChange={e => setValue(e.target.value)} sx={{ mt: 1 }}
           error={value !== '' && !!error}
-          helperText={(value !== '' && error) || '填工號的人可以直接掃自己的識別證登入。已經寫入的報到紀錄不會改變，之後的紀錄記新的使用人。'}
+          helperText={(value !== '' && error) || `${badgeHint(event)}已經寫入的報到紀錄不會改變，之後的紀錄記新的使用人。`}
           onKeyDown={e => { if (e.key === 'Enter' && typeof parsed === 'string') onSave(parsed); }} />
       </DialogContent>
       <DialogActions>
