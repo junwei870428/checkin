@@ -140,10 +140,11 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
 
   const { event } = off;
   useEffect(() => {
-    if (event !== ctx.event) syncContext();
+    // 狀態變了，人數也要重拿：演練與正式的人數分開算
+    if (event !== ctx.event || phase !== ctx.phase) syncContext();
     const timers = [event.startAt, event.endAt].map(t => t + 1000 - Date.now()).filter(d => d > 0 && d <= DAY_MS).map(d => setTimeout(syncContext, d));
     return () => timers.forEach(clearTimeout);
-  }, [event, ctx.event, syncContext]);
+  }, [event, phase, ctx.event, ctx.phase, syncContext]);
 
   useKeepAlive(station.kind === 'gift');
 
