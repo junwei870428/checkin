@@ -44,7 +44,7 @@ export function BoardLinkButton({ eventId, eventName }: { eventId: string; event
         <DialogTitle>得獎看板</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            {'用接電視的電腦開這個連結並按「全螢幕」，有人領獎時看板會自動更新，顯示獎項與得獎人的姓名、部門（不顯示工號）。'
+            {'用接電視的電腦開這個連結並按「全螢幕」，存好得獎人或現場抽登記後，看板會自動更新，顯示獎項與得獎人的姓名、部門（不顯示工號）。'
               + '連結不用登入，拿到的人都看得到得獎名單；外流時請按「重新產生」，舊連結會立即失效。'}
           </Typography>
           {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}

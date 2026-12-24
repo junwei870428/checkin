@@ -16,7 +16,7 @@ const colors = ({ bg, primary, accent, bunting }: BoardTheme) => ({ bg, primary,
 const W = 1920;
 const H = 1080;
 
-/** 預覽用的假資料：8 項獎品，抽出 3 項 */
+/** 預覽用的假資料：8 項獎品，抽出 3 項，最新的一項待領獎 */
 function sample(eventName: string, theme: BoardTheme): BoardData {
   const won = [['王小明', '資訊室'], ['李小華', '業務部'], ['陳美玲', '財務部']] as const;
   const names = ['頭獎 iPad', '二獎 氣炸鍋', '三獎 吸塵器', '四獎 電影票', '五獎 咖啡機', '六獎 藍牙耳機', '七獎 保溫瓶', '八獎 禮券'];
@@ -28,16 +28,16 @@ function sample(eventName: string, theme: BoardTheme): BoardData {
       id: 'preview', name: '抽獎', draw: false,
       prizes: names.map((name, i) => {
         const w = won[i];
-        return { no: i + 1, name, winnerName: w?.[0] ?? null, winnerDept: w?.[1] ?? null, at: w ? i + 1 : null };
+        return { no: i + 1, name, winnerName: w?.[0] ?? null, winnerDept: w?.[1] ?? null, at: i < won.length - 1 ? i + 1 : null };
       }),
     }],
   };
 }
 
 const REVEAL_HINTS: Record<BoardReveal, string> = {
-  none: '有人領獎時大字報換人、清單那張卡片發亮，不打斷畫面。',
-  fullscreen: '有人領獎時整個畫面變成恭喜畫面加彩帶，停 8 秒後回到原本的版面；同時多人得獎會依序播放。',
-  roll: '先快速跑名字 2.5 秒再停在得獎者，接著顯示恭喜畫面。系統是在扭蛋登記完成後才知道得獎者，跑名字只是效果。',
+  none: '有人得獎時大字報換人、清單那張卡片發亮，不打斷畫面。',
+  fullscreen: '有人得獎時整個畫面變成恭喜畫面加彩帶，停 8 秒後回到原本的版面；同時多人得獎會依序播放。',
+  roll: '先快速跑名字 2.5 秒再停在得獎者，接著顯示恭喜畫面。系統是在存好得獎人或扭蛋登記完成後才知道得獎者，跑名字只是效果。',
 };
 
 /** 看板外觀設定：左邊調整，右邊即時預覽電視畫面（1920×1080 縮小顯示） */
