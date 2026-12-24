@@ -179,17 +179,22 @@ export function useOffline(
     addPassed(item.stationId, empNo);
   }, [addPassed, setStore]);
 
+  /** 紀錄處理完常會接著登出或關掉手機，等下一次定期回報就來不及，後台會一直顯示還有紀錄沒上傳 */
+  const reportNow = useCallback(() => { refresh().catch(() => {}); }, [refresh]);
+
   const dequeue = useCallback((clientId: string, empNo: string | null) => {
     const item = storeRef.current.queue.find(q => q.clientId === clientId);
     if (!item) return false;
     setStore({ ...storeRef.current, queue: storeRef.current.queue.filter(q => q.clientId !== clientId) });
     if (empNo) removePassed(item.stationId, empNo);
+    reportNow();
     return true;
-  }, [removePassed, setStore]);
+  }, [removePassed, reportNow, setStore]);
 
   const resolveFailed = useCallback((clientId: string) => {
     setStore({ ...storeRef.current, failed: storeRef.current.failed.filter(f => f.clientId !== clientId) });
-  }, [setStore]);
+    reportNow();
+  }, [reportNow, setStore]);
 
   return {
     online,
