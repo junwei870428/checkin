@@ -1,13 +1,14 @@
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import { Box, Button, Chip, Typography } from '@mui/material';
 import { keyframes } from '@mui/material/styles';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
-import { BOARD_LIVE_POLL_MS, BOARD_POLL_MS, DEFAULT_BOARD_THEME, type BoardData } from '../../../shared/board';
+import { BOARD_LIVE_POLL_MS, BOARD_POLL_MS, DEFAULT_BOARD_THEME, type BoardData, type BoardStation } from '../../../shared/board';
 import { BOARD_LAYOUTS, ZONE_AREAS, type BoardReveal, type BoardZone } from '../../../shared/board-layout';
 import { prizeLines } from '../../../shared/checkin';
-import { Widget, type Claim, type WidgetData } from './BoardWidgets';
+import { Widget, type WidgetData } from './BoardWidgets';
 import { f, Pal, palette, usePal } from './palette';
+import { nextQueue, trackWinners, type Claim, type Winner, type WinnerLog } from './winners';
 
 // 電視用的得獎看板：不用登入；伺服器有新的得獎紀錄會馬上通知，通知連不上時每 3 秒檢查一次，資料有變才重新下載
 // 版型、元件與外觀由承辦人在「得獎看板 → 外觀設定」調整；文字色會依底色自動換成看得清楚的顏色，全部純色不用漸層
@@ -20,6 +21,7 @@ export default function BoardPage() {
   const [data, setData] = useState<BoardData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
+  const [catchUp, setCatchUp] = useState(false);
 
   useEffect(() => {
     let stop = false;
@@ -28,6 +30,7 @@ export default function BoardPage() {
     let loading = false;
     let again = false;
     let live = false;
+    let missed = false;
     const load = async () => {
       // 讀取中又收到通知就讀完再讀一次，不同時發兩個請求
       if (loading) { again = true; return; }
@@ -49,10 +52,13 @@ export default function BoardPage() {
         if (res.status !== 304) {
           if (!res.ok) throw new Error(String(res.status));
           setData(body as BoardData);
+          setCatchUp(missed);
           etag = res.headers.get('ETag');
         }
+        missed = false;
         setOffline(false);
       } catch {
+        missed = true;
         if (!stop) setOffline(true);
       }
       loading = false;
@@ -102,7 +108,7 @@ export default function BoardPage() {
     return () => { document.title = prev; };
   }, [title]);
 
-  if (data) return <BoardView data={data} offline={offline} imageUrl={id => `/api/board/${encodeURIComponent(token)}/images/${id}`} />;
+  if (data) return <BoardView data={data} offline={offline} catchUp={catchUp} imageUrl={id => `/api/board/${encodeURIComponent(token)}/images/${id}`} />;
   const pal = palette(DEFAULT_BOARD_THEME);
   return (
     <Pal.Provider value={pal}>
@@ -117,17 +123,21 @@ export default function BoardPage() {
 
 /**
  * 看板畫面本體；外觀設定的預覽也用這個（preview 時不藏滑鼠、不顯示全螢幕按鈕）。
+ * catchUp 表示這份資料是斷線後補上的，裡面新出現的得獎人不補播恭喜畫面。
  * revealDemo 每次改變就用最新得獎者播一次揭曉效果，給預覽用。
  */
-export function BoardView({ data, offline = false, preview = false, imageUrl, revealDemo = 0 }: {
-  data: BoardData; offline?: boolean; preview?: boolean; imageUrl: (id: string) => string; revealDemo?: number;
+export function BoardView({ data, offline = false, catchUp = false, preview = false, imageUrl, revealDemo = 0 }: {
+  data: BoardData; offline?: boolean; catchUp?: boolean; preview?: boolean; imageUrl: (id: string) => string; revealDemo?: number;
 }) {
   const t = data.theme;
   const pal = palette(t);
   const { s } = pal;
-  const all: Claim[] = data.stations.flatMap(st => st.prizes.map(p => ({ ...p, stationName: st.name, key: `${st.id}:${p.no}` })));
-  const claims = all.filter(x => x.at !== null).sort((a, b) => b.at! - a.at!);
-  const d: WidgetData = { claims, all, latest: claims[0] ?? null, multi: data.stations.length > 1, showDept: t.showDept, stations: data.stations, imageUrl };
+  const all: Claim[] = data.stations.flatMap(st => st.prizes.map(p => ({ ...p, stationName: st.name, draw: st.draw, key: `${st.id}:${p.no}` })));
+  const [seen, setSeen] = useState<WinnerLog | null>(null);
+  const log = trackWinners(seen, all, catchUp);
+  useEffect(() => setSeen(log), [data.stations]);
+  const { winners } = log;
+  const d: WidgetData = { winners, all, latest: winners[0] ?? null, multi: data.stations.length > 1, showDept: t.showDept, stations: data.stations, imageUrl };
   const lay = BOARD_LAYOUTS[t.layout];
 
   return (
@@ -145,7 +155,7 @@ export function BoardView({ data, offline = false, preview = false, imageUrl, re
           {data.rehearsal && <Chip label="演練" sx={{ bgcolor: pal.pill, color: pal.pillText, fontWeight: 900, fontSize: 22, height: 44, px: 1 }} />}
           {offline && <Chip label="連線中斷，重試中" sx={{ bgcolor: pal.primary, color: pal.heroText, fontWeight: 700, fontSize: 18, height: 40 }} />}
           <Typography sx={{ fontSize: f(24, s), fontWeight: 700, whiteSpace: 'nowrap' }}>
-            已抽出 <Box component="span" sx={{ color: pal.title }}>{claims.length}</Box> / {all.length} 項
+            已抽出 <Box component="span" sx={{ color: pal.title }}>{winners.length}</Box> / {all.length} 項
           </Typography>
           {!preview && <FullscreenButton />}
         </Box>
@@ -158,7 +168,7 @@ export function BoardView({ data, offline = false, preview = false, imageUrl, re
         </Box>
 
         {t.ticker && <Ticker text={t.ticker} />}
-        <Reveal mode={t.reveal} claims={claims} showDept={t.showDept} demo={revealDemo} />
+        <Reveal mode={t.reveal} log={log} stations={data.stations} showDept={t.showDept} demo={revealDemo} />
       </Screen>
     </Pal.Provider>
   );
@@ -213,23 +223,16 @@ const zoom = keyframes`0% { transform: scale(.6); opacity: 0 } 70% { transform: 
 const CONFETTI = Array.from({ length: 48 }, (_, i) => ({ left: (i * 37) % 100, delay: (i % 12) * 0.25, dur: 3 + (i % 5) * 0.6, size: 10 + (i % 4) * 4 }));
 
 /** 有人新得獎時全螢幕顯示；同時多人得獎就依序播。mode 是 none 時不打斷 */
-function Reveal({ mode, claims, showDept, demo }: { mode: BoardReveal; claims: Claim[]; showDept: boolean; demo: number }) {
-  const seen = useRef<Set<string> | null>(null);
-  const [queue, setQueue] = useState<Claim[]>([]);
-  const ids = claims.map(c => `${c.key}:${c.at}`).join(',');
+function Reveal({ mode, log, stations, showDept, demo }: { mode: BoardReveal; log: WinnerLog; stations: BoardStation[]; showDept: boolean; demo: number }) {
+  const { winners } = log;
+  const [queue, setQueue] = useState<Winner[]>([]);
 
-  useEffect(() => {
-    const keys = claims.map(c => `${c.key}:${c.at}`);
-    // 第一次載入的得獎者不播，只記下來
-    if (!seen.current) { seen.current = new Set(keys); return; }
-    const fresh = claims.filter(c => !seen.current!.has(`${c.key}:${c.at}`)).reverse();
-    keys.forEach(k => seen.current!.add(k));
-    if (mode !== 'none' && fresh.length) setQueue(q => [...q, ...fresh]);
-  }, [ids]);
+  // 每收到一份新資料更新一次
+  useEffect(() => setQueue(q => (mode === 'none' ? [] : nextQueue(q, log))), [stations]);
 
   useEffect(() => {
     // 複製一份，播放中再按也會從頭播
-    if (demo && claims[0]) setQueue([{ ...claims[0] }]);
+    if (demo && winners[0]) setQueue([{ ...winners[0] }]);
   }, [demo]);
 
   const cur = queue[0];
@@ -240,10 +243,10 @@ function Reveal({ mode, claims, showDept, demo }: { mode: BoardReveal; claims: C
     return () => clearTimeout(t);
   }, [cur]);
   if (!cur || mode === 'none') return null;
-  return <RevealCard key={`${cur.key}:${cur.at}:${demo}`} claim={cur} roll={roll} showDept={showDept} names={claims.map(c => c.winnerName ?? '').filter(Boolean)} />;
+  return <RevealCard key={`${cur.key}:${cur.winnerName}:${demo}`} claim={cur} roll={roll} showDept={showDept} names={winners.map(w => w.winnerName)} />;
 }
 
-function RevealCard({ claim, roll, showDept, names }: { claim: Claim; roll: boolean; showDept: boolean; names: string[] }) {
+function RevealCard({ claim, roll, showDept, names }: { claim: Winner; roll: boolean; showDept: boolean; names: string[] }) {
   const pal = usePal();
   const [rolling, setRolling] = useState(roll);
   const [n, setN] = useState(0);
@@ -277,7 +280,7 @@ function RevealCard({ claim, roll, showDept, names }: { claim: Claim; roll: bool
         fontSize: 'min(260px, 26cqh, 20cqw)', fontWeight: 900, lineHeight: 1.05, overflowWrap: 'anywhere',
         animation: rolling ? undefined : `${zoom} .8s ease-out`, opacity: rolling ? 0.85 : 1,
       }}>
-        {rolling ? pool[n % pool.length] : claim.winnerName ?? ''}
+        {rolling ? pool[n % pool.length] : claim.winnerName}
       </Typography>
       {!rolling && showDept && claim.winnerDept && <Typography sx={{ fontSize: 'min(64px, 7cqh)', fontWeight: 700, color: pal.heroSub }}>{claim.winnerDept}</Typography>}
     </Box>

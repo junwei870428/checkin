@@ -2,19 +2,19 @@ import { Box, Typography } from '@mui/material';
 import { keyframes } from '@mui/material/styles';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { encode } from 'uqr';
-import type { BoardPrize, BoardStation } from '../../../shared/board';
+import type { BoardStation } from '../../../shared/board';
 import type { BoardWidget } from '../../../shared/board-layout';
 import { prizeLines } from '../../../shared/checkin';
 import { f, usePal } from './palette';
+import type { Claim, Winner } from './winners';
 
 // 看板上的各種元件。每個區塊都是 CSS container，字級用 cqh／cqw 跟著區塊大小縮放，放在小區塊也不會被切掉
 
-export type Claim = BoardPrize & { stationName: string; key: string };
-
 export interface WidgetData {
-  claims: Claim[];
+  /** 已經有得獎人的獎項，最新的在最前面 */
+  winners: Winner[];
   all: Claim[];
-  latest: Claim | null;
+  latest: Winner | null;
   multi: boolean;
   showDept: boolean;
   stations: BoardStation[];
@@ -73,12 +73,12 @@ function GiftIcon() {
   );
 }
 
-export function Hero({ claim, multi, showDept }: { claim: Claim | null; multi: boolean; showDept: boolean }) {
+export function Hero({ claim, multi, showDept }: { claim: Winner | null; multi: boolean; showDept: boolean }) {
   const pal = usePal();
   const { s } = pal;
   const lines = claim ? prizeLines(claim) : [];
   return (
-    <Box key={claim ? `${claim.key}:${claim.at}` : 'empty'} sx={{
+    <Box key={claim ? `${claim.key}:${claim.winnerName}` : 'empty'} sx={{
       height: '100%', boxSizing: 'border-box', borderRadius: '32px', bgcolor: pal.primary, border: `4px solid ${pal.primary}`, boxShadow: 'inset 0 0 0 6px #fff', color: pal.heroText,
       display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: 'min(16px, 2cqh)',
       px: 4, py: 'min(40px, 4cqh)', overflow: 'hidden', animation: claim ? `${pop} .7s ease-out` : undefined,
@@ -95,7 +95,7 @@ export function Hero({ claim, multi, showDept }: { claim: Claim | null; multi: b
             <Box component="span" sx={{ display: 'block', color: pal.heroAccent }}>{lines.at(-1)}</Box>
           </Typography>
           <Typography sx={{ fontSize: { xs: `min(${f(72, s)}px, 16cqh, 18cqw)`, md: `min(${f(108, s)}px, 16cqh, 18cqw)` }, fontWeight: 900, lineHeight: 1.1, overflowWrap: 'anywhere' }}>
-            {claim.winnerName ?? ''}
+            {claim.winnerName}
           </Typography>
           {showDept && <Typography sx={{ fontSize: `min(${f(30, s)}px, 6cqh, 6cqw)`, fontWeight: 700, color: pal.heroSub }}>{claim.winnerDept ?? ''}</Typography>}
         </>
@@ -106,10 +106,10 @@ export function Hero({ claim, multi, showDept }: { claim: Claim | null; multi: b
 
 function PrizeList({ d }: { d: WidgetData }) {
   // 已得獎的排前面（最新的在最上面），還沒抽出的照獎號排在後面
-  const list = [...d.claims, ...d.all.filter(x => x.at === null)];
+  const list = [...d.winners, ...d.all.filter(x => x.winnerName === null)];
   if (d.all.length === 0) return <Typography sx={{ fontSize: 28, fontWeight: 700, opacity: 0.6, textAlign: 'center', mt: 8 }}>還沒有設定獎項</Typography>;
   return (
-    <AutoScroll top={d.latest ? `${d.latest.key}:${d.latest.at}` : ''}>
+    <AutoScroll top={d.latest ? `${d.latest.key}:${d.latest.winnerName}` : ''}>
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 460px), 1fr))', gap: 1.5 }}>
         {list.map(x => <PrizeCard key={x.key} claim={x} multi={d.multi} showDept={d.showDept} fresh={x.key === d.latest?.key} />)}
       </Box>
@@ -121,7 +121,6 @@ function PrizeCard({ claim, multi, showDept, fresh }: { claim: Claim; multi: boo
   const pal = usePal();
   const { s } = pal;
   const lines = prizeLines(claim);
-  const won = claim.at !== null;
   return (
     <Box sx={{
       display: 'flex', alignItems: 'center', gap: 2, py: 1.5, px: 2, borderRadius: '18px', bgcolor: '#fff', border: `2px solid ${pal.accent}`,
@@ -135,11 +134,14 @@ function PrizeCard({ claim, multi, showDept, fresh }: { claim: Claim; multi: boo
           {multi && `${claim.stationName}｜`}{lines.slice(0, -1).join(' ')}
         </Typography>
         <Typography sx={{ fontSize: f(22, s), fontWeight: 900, color: pal.winner, lineHeight: 1.4 }} noWrap>
-          {won
-            ? <>{claim.winnerName ?? ''}{showDept && <Box component="span" sx={{ fontSize: f(18, s), fontWeight: 700, ml: 1.5 }}>{claim.winnerDept ?? ''}</Box>}</>
+          {claim.winnerName !== null
+            ? <>{claim.winnerName}{showDept && <Box component="span" sx={{ fontSize: f(18, s), fontWeight: 700, ml: 1.5 }}>{claim.winnerDept ?? ''}</Box>}</>
             : '—'}
         </Typography>
       </Box>
+      {claim.winnerName !== null && claim.at === null && (
+        <Box sx={{ flexShrink: 0, bgcolor: pal.pill, color: pal.pillText, fontSize: f(18, s), fontWeight: 900, px: 1.5, py: 0.5, borderRadius: 999 }}>待領獎</Box>
+      )}
     </Box>
   );
 }
@@ -172,7 +174,7 @@ function AutoScroll({ top, children }: { top: string; children: ReactNode }) {
 function Stats({ stations }: { stations: BoardStation[] }) {
   const pal = usePal();
   const { s } = pal;
-  const rows = stations.map(st => ({ id: st.id, name: st.name, done: st.prizes.filter(p => p.at !== null).length, total: st.prizes.length }));
+  const rows = stations.map(st => ({ id: st.id, name: st.name, done: st.prizes.filter(p => p.winnerName !== null).length, total: st.prizes.length }));
   const done = rows.reduce((n, r) => n + r.done, 0);
   const total = rows.reduce((n, r) => n + r.total, 0);
   return (
