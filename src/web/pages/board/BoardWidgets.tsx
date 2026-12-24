@@ -230,9 +230,10 @@ function PrizeCard({ claim, multi, showDept, fresh }: { claim: Claim; multi: boo
         <Typography sx={{ fontSize: f(18, s), fontWeight: 700, color: pal.cardInk, overflowWrap: 'anywhere', lineHeight: 1.35 }}>
           {multi && `${claim.stationName}｜`}{lines.slice(0, -1).join(' ')}
         </Typography>
-        <Typography sx={{ fontSize: f(22, s), fontWeight: 900, color: pal.winner, lineHeight: 1.4 }} noWrap>
+        <Typography sx={{ fontSize: f(22, s), fontWeight: 900, color: pal.winner, lineHeight: 1.4, overflowWrap: 'anywhere' }}>
+          {/* 名字或部門太長時換行，部門整個移到下一行，不切成刪節號 */}
           {claim.winnerName !== null
-            ? <>{claim.winnerName}{showDept && <Box component="span" sx={{ fontSize: f(18, s), fontWeight: 700, ml: 1.5 }}>{claim.winnerDept ?? ''}</Box>}</>
+            ? <><Box component="span" sx={{ mr: 1.5 }}>{claim.winnerName}</Box>{showDept && <Box component="span" sx={{ display: 'inline-block', fontSize: f(18, s), fontWeight: 700 }}>{claim.winnerDept ?? ''}</Box>}</>
             : '—'}
         </Typography>
       </Box>
