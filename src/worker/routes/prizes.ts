@@ -13,6 +13,9 @@ import { scopeSql } from '../scope';
 const WINNER_MAX = 64;
 
 const bad = (c: Context, message: string) => apiError(c, 400, 'bad_request', message);
+const stale = (c: Context) =>
+  apiError(c, 409, 'stale', '獎項清單剛被別人改過，這次沒有存進去。請再按一次「儲存」，還是不行就重新整理這一頁');
+const isStale = (e: unknown) => String((e as Error).message).includes('NOT NULL constraint failed: prizes.no');
 const list = (xs: Array<string | number>) => (xs.length > 5 ? `${xs.slice(0, 5).join('、')} 等 ${xs.length} 筆` : xs.join('、'));
 
 export function parsePrizes(v: unknown): PrizeInput[] | string {
@@ -49,6 +52,22 @@ const loadStation = (db: D1Database, eventId: string, stationId: string) =>
   db.prepare(`SELECT s.name, ${giftModeSql('s')} AS gift_mode FROM stations s WHERE s.id = ? AND s.event_id = ? AND s.kind = 'gift'`)
     .bind(stationId, eventId).first<{ name: string; gift_mode: GiftMode }>();
 
+const samePrizes = (base: unknown, now: PrizeInput[]) =>
+  Array.isArray(base) && base.length === now.length
+  && now.every((p, i) => base[i]?.no === p.no && base[i].name === p.name && (base[i].winner ?? null) === p.winner);
+
+/** 放在 batch 第一句：這個關卡的獎項已經不是 expected 時，故意寫入 NULL 編號，讓整批取消 */
+const unchangedStmt = (db: D1Database, stationId: string, expected: PrizeInput[]) => {
+  const json = JSON.stringify(expected);
+  return db.prepare(
+    `INSERT INTO prizes (station_id, event_id, no, name)
+     SELECT '', '', NULL, ''
+      WHERE (SELECT COUNT(*) FROM prizes WHERE station_id = ?) <> json_array_length(?)
+         OR EXISTS (SELECT no, name, winner FROM prizes WHERE station_id = ?
+                    EXCEPT SELECT json_extract(value, '$.no'), json_extract(value, '$.name'), json_extract(value, '$.winner') FROM json_each(?))`,
+  ).bind(stationId, json, stationId, json);
+};
+
 export const prizeRoutes = new Hono<AppEnv>()
   .get('/events/:id/stations/:sid/prizes', requireAuth, requireUser(), async c => {
     const r = await loadEventFor(c, c.req.param('id'));
@@ -73,7 +92,8 @@ export const prizeRoutes = new Hono<AppEnv>()
     const ev = r.event;
     const db = c.env.DB;
     const sid = c.req.param('sid');
-    const prizes = parsePrizes(await c.req.json().catch(() => null));
+    const body: { base?: unknown } | null = await c.req.json().catch(() => null);
+    const prizes = parsePrizes(body);
     if (typeof prizes === 'string') return bad(c, prizes);
     const station = await loadStation(db, ev.id, sid);
     if (!station) return apiError(c, 404, 'not_found', '找不到這個關卡');
@@ -84,7 +104,7 @@ export const prizeRoutes = new Hono<AppEnv>()
       return bad(c, `「${station.name}」是現場抽的關卡，得獎人在刷卡時輸入扭蛋編號決定，不用填得獎工號`);
     }
     const sc = scopeSql(ev.scope, ev.id);
-    const [known, taken, drawn, claimed] = await db.batch([
+    const [known, taken, drawn, current] = await db.batch([
       db.prepare(`SELECT e.emp_no, e.name, e.active, ${sc.sql} AS inScope FROM employees e WHERE e.emp_no IN (SELECT value FROM json_each(?))`)
         .bind(...sc.binds, JSON.stringify(winners)),
       db.prepare(
@@ -97,11 +117,16 @@ export const prizeRoutes = new Hono<AppEnv>()
             AND s.emp_no IN (SELECT value FROM json_each(?))`,
       ).bind(ev.id, sid, JSON.stringify(winners)),
       db.prepare(
-        `SELECT DISTINCT p.no, p.winner FROM prizes p JOIN scans s
+        `SELECT p.no, p.name, p.winner, s.emp_no AS claimedBy FROM prizes p LEFT JOIN scans s
             ON s.event_id = p.event_id AND s.station_id = p.station_id AND s.prize_no = p.no AND s.rehearsal = 0 AND s.voided_at IS NULL
-          WHERE p.station_id = ?`,
+          WHERE p.station_id = ? ORDER BY p.no`,
       ).bind(sid),
     ]);
+    const now = current.results as Array<PrizeInput & { claimedBy: string | null }>;
+    const checkBase = body?.base !== undefined;
+    // 跟 GET 給畫面的內容比：指定得獎人的關卡，得獎人空白但有領取紀錄時，畫面顯示的是領取的人
+    const shown = station.gift_mode === 'draw' ? now : now.map(p => ({ ...p, winner: p.winner ?? p.claimedBy }));
+    if (checkBase && !samePrizes(body.base, shown)) return stale(c);
     const emps = new Map((known.results as Array<{ emp_no: string; name: string; active: number; inScope: number }>).map(x => [x.emp_no, x]));
     const unknown = winners.filter(w => !emps.has(w));
     if (unknown.length) return bad(c, `員工資料裡沒有這些工號：${list(unknown)}`);
@@ -116,13 +141,14 @@ export const prizeRoutes = new Hono<AppEnv>()
       return bad(c, `工號 ${o.winner} 已經是「${o.station}」第 ${o.no} 項的得獎人，一人最多得一項`);
     }
     const next = new Map(prizes.map(p => [p.no, p.winner]));
-    const locked = (claimed.results as Array<{ no: number; winner: string | null }>).filter(x => next.get(x.no) !== x.winner);
+    const locked = now.filter(x => x.claimedBy !== null && next.get(x.no) !== x.winner);
     if (locked.length) {
       return bad(c, `第 ${list(locked.map(x => x.no))} 項已經領取，不能刪除或更換得獎人。要更換請先到名單撤銷領獎紀錄`);
     }
 
     try {
       await db.batch([
+        ...(checkBase ? [unchangedStmt(db, sid, now)] : []),
         db.prepare('DELETE FROM prizes WHERE station_id = ?').bind(sid),
         db.prepare(
           `INSERT INTO prizes (station_id, event_id, no, name, winner)
@@ -131,6 +157,7 @@ export const prizeRoutes = new Hono<AppEnv>()
         boardRevStmt(db, ev.id),
       ]);
     } catch (e) {
+      if (isStale(e)) return stale(c);
       if (String((e as Error).message).includes('UNIQUE constraint failed')) return bad(c, '得獎人和其他關卡重複了，請重新整理後再試');
       throw e;
     }
