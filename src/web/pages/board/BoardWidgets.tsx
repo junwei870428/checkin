@@ -95,13 +95,15 @@ function Title({ d, center }: { d: WidgetData; center: boolean }) {
   const pal = usePal();
   const { s } = pal;
   return (
-    <Box sx={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: center ? 'center' : 'flex-start', gap: '2cqw' }}>
-      {d.logo && <Box component="img" src={d.logo} alt="" sx={{ height: '80%', maxWidth: '30cqw', objectFit: 'contain', flexShrink: 0 }} />}
-      <Box sx={{ flex: center ? '0 1 auto' : 1, minWidth: 0, height: '100%' }}>
-        <Fit gap="0px" left={!center}>
-          <Typography sx={{ fontSize: fs(f(200, s), `${40 * s}cqh`), fontWeight: 900, color: pal.title, lineHeight: 1.25, whiteSpace: 'nowrap' }}>{d.title}</Typography>
-          {d.subtitle && <Typography sx={{ fontSize: fs(f(120, s), `${23 * s}cqh`), fontWeight: 700, color: pal.ink, opacity: 0.85, lineHeight: 1.4, whiteSpace: 'nowrap' }}>{d.subtitle}</Typography>}
-        </Fit>
+    <Box sx={{ height: '100%', display: 'flex', justifyContent: center ? 'center' : 'flex-start' }}>
+      <Box sx={{ minWidth: 0, height: '100%', boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: '2cqw', borderRadius: '16px', bgcolor: pal.plate, px: pal.plate && 3 }}>
+        {d.logo && <Box component="img" src={d.logo} alt="" sx={{ height: '80%', maxWidth: '30cqw', objectFit: 'contain', flexShrink: 0 }} />}
+        <Box sx={{ minWidth: 0, height: '100%' }}>
+          <Fit gap="0px" left={!center}>
+            <Typography sx={{ fontSize: fs(f(200, s), `${40 * s}cqh`), fontWeight: 900, color: pal.title, lineHeight: 1.25, whiteSpace: 'nowrap' }}>{d.title}</Typography>
+            {d.subtitle && <Typography sx={{ fontSize: fs(f(120, s), `${23 * s}cqh`), fontWeight: 700, color: pal.ink, opacity: 0.85, lineHeight: 1.4, whiteSpace: 'nowrap' }}>{d.subtitle}</Typography>}
+          </Fit>
+        </Box>
       </Box>
     </Box>
   );
@@ -111,7 +113,7 @@ function Count({ done, total }: { done: number; total: number }) {
   const pal = usePal();
   return (
     <Fit gap="0px">
-      <Typography sx={{ fontSize: fs(f(120, pal.s), '60cqh', `${7 * pal.s}cqw`), fontWeight: 700, whiteSpace: 'nowrap', lineHeight: 1.4 }}>
+      <Typography sx={{ fontSize: fs(f(120, pal.s), '60cqh', `${7 * pal.s}cqw`), fontWeight: 700, whiteSpace: 'nowrap', lineHeight: 1.4, borderRadius: '16px', bgcolor: pal.plate, px: pal.plate && 3 }}>
         已抽出 <Box component="span" sx={{ color: pal.title }}>{done}</Box> / {total} 項
       </Typography>
     </Fit>
@@ -199,9 +201,10 @@ export function Hero({ claim, multi, showDept }: { claim: Winner | null; multi: 
 }
 
 function PrizeList({ d, hold }: { d: WidgetData; hold: number | null }) {
+  const pal = usePal();
   // 已得獎的排前面（最新的在最上面），還沒抽出的照獎號排在後面
   const list = [...d.winners, ...d.all.filter(x => x.winnerName === null)];
-  if (d.all.length === 0) return <Fit gap="0px"><Typography sx={{ fontSize: fs(28, '12cqh', '8cqw'), fontWeight: 700, opacity: 0.6 }}>還沒有設定獎項</Typography></Fit>;
+  if (d.all.length === 0) return <Fit gap="0px"><Typography sx={{ fontSize: fs(28, '12cqh', '8cqw'), fontWeight: 700, color: pal.ink, borderRadius: '16px', bgcolor: pal.plate, px: 3, py: 1 }}>還沒有設定獎項</Typography></Fit>;
   return (
     <AutoScroll top={d.latest ? `${d.latest.key}:${d.latest.winnerName}` : ''} hold={hold}>
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 440px), 1fr))', gap: 1.5 }}>

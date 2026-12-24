@@ -12,10 +12,11 @@ import { Box, Button, IconButton, Menu, MenuItem, Paper, Stack, TextField, Toggl
 import { useRef, useState, type ReactNode } from 'react';
 import { BOARD_LOGO_MAX_BYTES, BOARD_SUBTITLE_MAX, BOARD_TITLE_MAX, type BoardTheme } from '../../../../shared/board';
 import {
-  BLOCK_WIDGETS_MAX, BOARD_IMAGE_MAX_BYTES, BOARD_IMAGES_MAX, BOARD_TEMPLATES, GRID_COLS, GRID_ROWS, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX, QR_URL_MAX, SHORT_TEXT_MAX, TICKER_MAX, WIDGET_LABELS,
+  BLOCK_WIDGETS_MAX, BOARD_IMAGE_LIMITS, BOARD_TEMPLATES, GRID_COLS, GRID_ROWS, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX, QR_URL_MAX, SHORT_TEXT_MAX, TICKER_MAX, WIDGET_LABELS,
   moveBlock, newWidget, resizeBlock, type BoardBlock, type BoardWidget, type BoardWidgetType,
 } from '../../../../shared/board-layout';
 import { api, ApiError } from '../../../api';
+import { IMAGE_ACCEPT, shrinkImage } from '../../../shrinkImage';
 import { blockLabel, type BoardDrag } from './BoardCanvas';
 
 const HINTS: Record<BoardWidgetType, string> = {
@@ -275,18 +276,19 @@ function ImagesFields({ w, onChange, eventId, images, setImages, onImageGone, se
   const thumb = { width: 88, height: 56, objectFit: 'contain', bgcolor: '#fff', border: 1, borderColor: 'divider', borderRadius: 1, display: 'block' } as const;
   const unused = images.filter(id => !w.ids.includes(id));
 
-  const upload = (file: File) => {
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) return setError('圖片只能是 PNG、JPG 或 WebP');
-    if (file.size > BOARD_IMAGE_MAX_BYTES) return setError('圖片檔案太大，請小於 200KB');
-    const r = new FileReader();
-    r.onload = () => {
-      setBusy(true);
-      api.post<{ id: string }>(base, { data: r.result })
-        .then(({ id }) => { setImages(x => [...x, id]); onChange({ ...w, ids: [...w.ids, id] }); setError(''); })
-        .catch(e => setError(e instanceof ApiError ? e.message : '無法上傳圖片'))
-        .finally(() => setBusy(false));
-    };
-    r.readAsDataURL(file);
+  const limit = BOARD_IMAGE_LIMITS.slide;
+  const upload = async (file: File) => {
+    setBusy(true);
+    setError('');
+    try {
+      const { id } = await api.post<{ id: string }>(base, { data: await shrinkImage(file, limit.bytes), kind: 'slide' });
+      setImages(x => [...x, id]);
+      onChange({ ...w, ids: [...w.ids, id] });
+    } catch (e) {
+      setError(e instanceof ApiError || e instanceof Error ? e.message : '無法上傳圖片');
+    } finally {
+      setBusy(false);
+    }
   };
   // 從圖庫刪除：所有圖片輪播都拿掉這張，開著的看板也會立即拿掉
   const remove = (id: string) => {
@@ -310,15 +312,15 @@ function ImagesFields({ w, onChange, eventId, images, setImages, onImageGone, se
         {w.ids.length === 0 && <Typography variant="body2" color="text.secondary">還沒有選圖片，看板上會跳過這個元件</Typography>}
       </Stack>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-        <Button size="small" startIcon={<UploadFileIcon />} disabled={busy || images.length >= BOARD_IMAGES_MAX} onClick={() => fileRef.current?.click()}>
-          {images.length >= BOARD_IMAGES_MAX ? `圖庫已滿 ${BOARD_IMAGES_MAX} 張` : busy ? '上傳中…' : '上傳圖片'}
+        <Button size="small" startIcon={<UploadFileIcon />} disabled={busy || images.length >= limit.count} onClick={() => fileRef.current?.click()}>
+          {images.length >= limit.count ? `圖庫已滿 ${limit.count} 張` : busy ? '處理中…' : '上傳圖片'}
         </Button>
         <TextField size="small" type="number" label="每張停幾秒" value={w.seconds} sx={{ width: 110 }}
           onChange={e => onChange({ ...w, seconds: Number(e.target.value) || 0 })} slotProps={{ htmlInput: { min: 3, max: 60 } }} />
-        <input ref={fileRef} hidden type="file" accept="image/png,image/jpeg,image/webp"
-          onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) upload(file); }} />
+        <input ref={fileRef} hidden type="file" accept={IMAGE_ACCEPT}
+          onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void upload(file); }} />
       </Stack>
-      <Typography variant="caption" color="text.secondary">PNG、JPG 或 WebP，每張 200KB 內，每場活動最多 {BOARD_IMAGES_MAX} 張；建議橫式 16:9。</Typography>
+      <Typography variant="caption" color="text.secondary">PNG、JPG 或 WebP，太大會自動縮小；每場活動最多 {limit.count} 張，建議橫式 16:9。</Typography>
       {unused.length > 0 && (
         <>
           <Typography variant="caption" sx={{ fontWeight: 700 }}>圖庫裡的其他圖片（點一下加入）</Typography>

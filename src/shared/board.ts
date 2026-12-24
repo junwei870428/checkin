@@ -1,4 +1,4 @@
-import { defaultBlocks, parseBlocks, upgradeLayout, type BoardBlock, type BoardReveal, type BoardWidget } from './board-layout';
+import { BOARD_IMAGE_ID, defaultBlocks, parseBlocks, upgradeLayout, type BoardBlock, type BoardReveal, type BoardWidget } from './board-layout';
 
 /** 得獎看板上的一個獎項；winnerName 是 null 表示還沒抽出 */
 export interface BoardPrize {
@@ -32,6 +32,8 @@ export interface BoardLink {
   theme: BoardTheme;
   /** 這場活動上傳過的輪播圖片 */
   images: string[];
+  /** 這場活動上傳過的背景圖 */
+  backgrounds: string[];
 }
 
 /** 看板連結上的隨機碼 */
@@ -50,6 +52,16 @@ export const BOARD_PRESETS = {
 export type BoardPreset = keyof typeof BOARD_PRESETS;
 export type BoardScale = 'normal' | 'large';
 
+export interface BoardBackground {
+  /** board_images 的 id */
+  image: string;
+  /** cover 鋪滿、裁掉多的邊；contain 完整顯示、不夠的地方露出背景色 */
+  fit: 'cover' | 'contain';
+  /** 蓋上幾 % 的背景色，讓圖變淡 */
+  dim: number;
+}
+export const BACKGROUND_DIM_MAX = 80;
+
 export interface BoardTheme {
   /** 版面格式的版本；2 是格子 */
   v: 2;
@@ -64,6 +76,7 @@ export interface BoardTheme {
   accent: string;
   showDept: boolean;
   blocks: BoardBlock[];
+  background: BoardBackground | null;
   reveal: BoardReveal;
   scale: BoardScale;
   /** data URL；null 表示不放 Logo */
@@ -72,7 +85,7 @@ export interface BoardTheme {
 
 export const presetTheme = (preset: BoardPreset): BoardTheme => {
   const p = BOARD_PRESETS[preset];
-  return { v: 2, preset, title: '', subtitle: '', bg: p.bg, primary: p.primary, accent: p.accent, showDept: true, blocks: defaultBlocks(preset !== 'simple'), reveal: 'none', scale: 'normal', logo: null };
+  return { v: 2, preset, title: '', subtitle: '', bg: p.bg, primary: p.primary, accent: p.accent, showDept: true, blocks: defaultBlocks(preset !== 'simple'), background: null, reveal: 'none', scale: 'normal', logo: null };
 };
 export const DEFAULT_BOARD_THEME = presetTheme('xmas');
 
@@ -82,6 +95,14 @@ export const BOARD_SUBTITLE_MAX = 60;
 export const BOARD_LOGO_MAX_BYTES = 200 * 1024;
 const LOGO = /^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/;
 const HEX = /^#[0-9a-fA-F]{6}$/;
+
+function parseBackground(v: unknown): BoardBackground | null | undefined {
+  if (v === undefined || v === null) return null;
+  const { image, fit, dim } = v as Record<string, unknown>;
+  if (typeof image !== 'string' || !BOARD_IMAGE_ID.test(image) || (fit !== 'cover' && fit !== 'contain')) return undefined;
+  if (typeof dim !== 'number' || !Number.isInteger(dim) || dim < 0 || dim > BACKGROUND_DIM_MAX) return undefined;
+  return { image, fit, dim };
+}
 
 /** 檢查外觀設定，不合法時回傳錯誤訊息；舊格式先換成格子再檢查 */
 export function parseBoardTheme(v: unknown): { ok: true; theme: BoardTheme } | { ok: false; message: string; block?: number } {
@@ -97,6 +118,8 @@ export function parseBoardTheme(v: unknown): { ok: true; theme: BoardTheme } | {
   if (typeof t.showDept !== 'boolean') return { ok: false, message: '看板外觀設定格式不對' };
   const blocks = parseBlocks(t.blocks);
   if (!blocks.ok) return blocks;
+  const background = parseBackground(t.background);
+  if (background === undefined) return { ok: false, message: '背景圖設定格式不對' };
   if (!['none', 'fullscreen', 'roll'].includes(t.reveal as string)) return { ok: false, message: '請選擇得獎揭曉效果' };
   if (!['normal', 'large'].includes(t.scale as string)) return { ok: false, message: '請選擇字體大小' };
   if (t.logo !== null && (typeof t.logo !== 'string' || !LOGO.test(t.logo))) return { ok: false, message: 'Logo 只能是 PNG、JPG、WebP 或 SVG 圖片' };
@@ -108,7 +131,7 @@ export function parseBoardTheme(v: unknown): { ok: true; theme: BoardTheme } | {
     theme: {
       v: 2, preset: t.preset as BoardPreset, title: t.title.trim(), subtitle: t.subtitle.trim(),
       bg: (t.bg as string).toUpperCase(), primary: (t.primary as string).toUpperCase(), accent: (t.accent as string).toUpperCase(),
-      showDept: t.showDept, blocks: blocks.value, reveal: t.reveal as BoardReveal, scale: t.scale as BoardScale, logo: t.logo as string | null,
+      showDept: t.showDept, blocks: blocks.value, background, reveal: t.reveal as BoardReveal, scale: t.scale as BoardScale, logo: t.logo as string | null,
     },
   };
 }
@@ -136,10 +159,11 @@ export const contrast = (a: string, b: string) => {
 export const readable = (fg: string, bg: string, min = 4.5, dark = '#2A1A14') =>
   contrast(fg, bg) >= min ? fg : contrast(dark, bg) >= contrast('#FFFFFF', bg) ? dark : '#FFFFFF';
 
-/** 拿掉已經刪除的圖片；圖片輪播變空時保留元件（看板上會跳過），設定才能照常儲存 */
+/** 拿掉已經刪除的圖片；背景圖不在了就變回沒有背景圖，圖片輪播變空時保留元件（看板上會跳過），設定才能照常儲存 */
 export function withImages(t: BoardTheme, exists: Set<string>): BoardTheme {
   return {
     ...t,
+    background: t.background && exists.has(t.background.image) ? t.background : null,
     blocks: t.blocks.map(b => ({
       ...b,
       widgets: b.widgets.map((w): BoardWidget => (w.type === 'images' ? { ...w, ids: w.ids.filter(id => exists.has(id)) } : w)),

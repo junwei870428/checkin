@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { BOARD_TOKEN, parseBoardTheme, storedBoardTheme, withImages, type BoardData, type BoardLink, type BoardStation } from '../../shared/board';
-import { BOARD_IMAGE_ID, BOARD_IMAGE_MAX_BYTES, BOARD_IMAGES_MAX } from '../../shared/board-layout';
+import { BOARD_IMAGE_ID, BOARD_IMAGE_LIMITS, type BoardImageKind } from '../../shared/board-layout';
 import { eventPhase } from '../../shared/event';
 import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRow } from '../access';
 import { audit, eventLabel } from '../audit';
@@ -13,15 +13,21 @@ const NOT_FOUND = '看板連結無效，請向活動承辦人索取新的連結'
 // SVG 直接開啟時能執行程式，輪播圖片只收點陣圖
 const IMAGE = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
 
-const imageIds = async (db: D1Database, eventId: string) =>
-  new Set((await db.prepare('SELECT id FROM board_images WHERE event_id = ? ORDER BY created_at').bind(eventId).all<{ id: string }>()).results.map(r => r.id));
+async function loadImages(db: D1Database, eventId: string) {
+  const { results } = await db.prepare('SELECT id, kind FROM board_images WHERE event_id = ? ORDER BY created_at').bind(eventId).all<{ id: string; kind: BoardImageKind }>();
+  const of = (kind: BoardImageKind) => results.filter(r => r.kind === kind).map(r => r.id);
+  return { all: new Set(results.map(r => r.id)), images: of('slide'), backgrounds: of('bg') };
+}
 
 /** 回傳圖片本體；網址裡的 id 不會重複使用，可以長期快取 */
 async function sendImage(c: Context<AppEnv>, eventId: string, imageId: string) {
   if (!BOARD_IMAGE_ID.test(imageId)) return apiError(c, 404, 'not_found', '找不到這張圖片');
   const img = await c.env.DB.prepare('SELECT mime, data FROM board_images WHERE id = ? AND event_id = ?').bind(imageId, eventId).first<{ mime: string; data: string }>();
   if (!img) return apiError(c, 404, 'not_found', '找不到這張圖片');
-  const bytes = Uint8Array.from(atob(img.data), ch => ch.charCodeAt(0));
+  // 用迴圈逐字轉：Uint8Array.from 加函式在 600KB 的圖要 45 毫秒，會超過免費方案每次 10 毫秒的運算上限，這樣約 2 毫秒
+  const raw = atob(img.data);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
   return c.body(bytes, 200, { 'Content-Type': img.mime, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
 }
 
@@ -31,8 +37,8 @@ export const boardRoutes = new Hono<AppEnv>()
     if (!r.ok) return r.response;
     const row = await c.env.DB.prepare('SELECT board_token, board_theme FROM events WHERE id = ?').bind(r.event.id)
       .first<{ board_token: string | null; board_theme: string | null }>();
-    const images = await imageIds(c.env.DB, r.event.id);
-    const body: BoardLink = { token: row?.board_token ?? null, theme: withImages(storedBoardTheme(row?.board_theme ?? null), images), images: [...images] };
+    const { all, images, backgrounds } = await loadImages(c.env.DB, r.event.id);
+    const body: BoardLink = { token: row?.board_token ?? null, theme: withImages(storedBoardTheme(row?.board_theme ?? null), all), images, backgrounds };
     return c.json(body);
   })
 
@@ -44,8 +50,8 @@ export const boardRoutes = new Hono<AppEnv>()
     const theme = await c.env.DB.prepare('UPDATE events SET board_token = ? WHERE id = ? RETURNING board_theme').bind(token, r.event.id).first<string | null>('board_theme');
     notifyBoard(c, r.event.id);
     await audit(c, 'board_link_reset', eventLabel(r.event), r.event.id);
-    const images = await imageIds(c.env.DB, r.event.id);
-    const body: BoardLink = { token, theme: withImages(storedBoardTheme(theme ?? null), images), images: [...images] };
+    const { all, images, backgrounds } = await loadImages(c.env.DB, r.event.id);
+    const body: BoardLink = { token, theme: withImages(storedBoardTheme(theme ?? null), all), images, backgrounds };
     return c.json(body);
   })
 
@@ -58,25 +64,27 @@ export const boardRoutes = new Hono<AppEnv>()
     await c.env.DB.prepare('UPDATE events SET board_theme = ?, board_rev = board_rev + 1 WHERE id = ?').bind(JSON.stringify(p.theme), r.event.id).run();
     notifyBoard(c, r.event.id);
     await audit(c, 'board_theme_update', eventLabel(r.event), r.event.id);
-    return c.json(withImages(p.theme, await imageIds(c.env.DB, r.event.id)));
+    return c.json(withImages(p.theme, (await loadImages(c.env.DB, r.event.id)).all));
   })
 
-  // 圖片輪播用的圖片：上傳後回傳 id，放進元件設定才會顯示
+  // 輪播圖或背景圖：上傳後回傳 id，放進看板設定才會顯示
   .post('/events/:id/board/images', requireAuth, requireUser(), async c => {
     const r = await loadEventFor(c, c.req.param('id'));
     if (!r.ok) return r.response;
-    const b = await c.req.json().catch(() => null) as { data?: unknown } | null;
+    const b = await c.req.json().catch(() => null) as { data?: unknown; kind?: unknown } | null;
+    const kind: BoardImageKind = b?.kind === 'bg' ? 'bg' : 'slide';
+    const limit = BOARD_IMAGE_LIMITS[kind];
     const m = typeof b?.data === 'string' ? IMAGE.exec(b.data) : null;
     if (!m) return apiError(c, 400, 'bad_request', '圖片只能是 PNG、JPG 或 WebP');
     const [, mime, data] = m as unknown as [string, string, string];
-    if (Math.floor(data.length * 3 / 4) > BOARD_IMAGE_MAX_BYTES) return apiError(c, 400, 'bad_request', '圖片檔案太大，請小於 200KB');
+    if (Math.floor(data.length * 3 / 4) > limit.bytes) return apiError(c, 400, 'bad_request', `圖片檔案太大，請小於 ${limit.bytes / 1024}KB`);
     const id = b64urlEncode(randomBytes(12));
     // 張數上限跟新增寫在同一句，同時上傳也不會超過
     const res = await c.env.DB.prepare(
-      `INSERT INTO board_images (id, event_id, mime, data, created_at)
-       SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM board_images WHERE event_id = ?) < ?`,
-    ).bind(id, r.event.id, mime, data, Date.now(), r.event.id, BOARD_IMAGES_MAX).run();
-    if (!res.meta.changes) return apiError(c, 400, 'bad_request', `每場活動最多 ${BOARD_IMAGES_MAX} 張圖片，請先刪除不用的圖片`);
+      `INSERT INTO board_images (id, event_id, mime, data, created_at, kind)
+       SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM board_images WHERE event_id = ? AND kind = ?) < ?`,
+    ).bind(id, r.event.id, mime, data, Date.now(), kind, r.event.id, kind, limit.count).run();
+    if (!res.meta.changes) return apiError(c, 400, 'bad_request', `每場活動最多 ${limit.count} 張${limit.label}，請先刪除不用的圖片`);
     await audit(c, 'board_image_add', eventLabel(r.event), r.event.id);
     return c.json({ id });
   })
@@ -151,7 +159,7 @@ export const boardRoutes = new Hono<AppEnv>()
     ).bind(rehearsal ? 1 : 0, ev.id).all<{
       stationId: string; stationName: string; draw: number; no: number; name: string; winnerName: string | null; winnerDept: string | null; at: number | null;
     }>();
-    const theme = withImages(storedBoardTheme(row.board_theme), await imageIds(db, ev.id));
+    const theme = withImages(storedBoardTheme(row.board_theme), (await loadImages(db, ev.id)).all);
     const stations: BoardStation[] = [];
     for (const x of results) {
       let st = stations.at(-1);

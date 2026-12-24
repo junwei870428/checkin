@@ -70,8 +70,12 @@ export type BoardReveal = 'none' | 'fullscreen' | 'roll';
 export const REVEAL_LABELS: Record<BoardReveal, string> = { none: '不打斷', fullscreen: '全螢幕恭喜', roll: '跑名字後揭曉' };
 
 export const BOARD_IMAGE_ID = /^[A-Za-z0-9_-]{16}$/;
-export const BOARD_IMAGES_MAX = 12;
-export const BOARD_IMAGE_MAX_BYTES = 200 * 1024;
+/** 輪播圖與背景圖各自的張數與檔案上限 */
+export const BOARD_IMAGE_LIMITS = {
+  slide: { count: 12, bytes: 200 * 1024, label: '輪播圖片' },
+  bg: { count: 3, bytes: 600 * 1024, label: '背景圖' },
+} as const;
+export type BoardImageKind = keyof typeof BOARD_IMAGE_LIMITS;
 export const BOARD_BLOCKS_MAX = 20;
 export const BLOCK_WIDGETS_MAX = 6;
 export const TICKER_MAX = 200;
@@ -112,7 +116,7 @@ function parseWidget(v: unknown): R<BoardWidget> {
     }
     case 'images': {
       // 允許沒有圖片：圖庫裡的圖片被刪光時不會讓整份設定存不了，看板上會跳過這個元件
-      if (!Array.isArray(w.ids) || w.ids.length > BOARD_IMAGES_MAX || !w.ids.every(x => typeof x === 'string' && BOARD_IMAGE_ID.test(x))) return fail('圖片輪播格式不對');
+      if (!Array.isArray(w.ids) || w.ids.length > BOARD_IMAGE_LIMITS.slide.count || !w.ids.every(x => typeof x === 'string' && BOARD_IMAGE_ID.test(x))) return fail('圖片輪播格式不對');
       if (!int(w.seconds, 3, 60)) return fail('圖片輪播每張停留秒數要在 3～60 秒之間');
       return { ok: true, value: { type: 'images', ids: [...new Set(w.ids as string[])], seconds: w.seconds } };
     }

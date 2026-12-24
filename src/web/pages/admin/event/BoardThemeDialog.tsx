@@ -12,6 +12,7 @@ import { api, ApiError } from '../../../api';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { useNotify } from '../../../components/notify';
 import { BoardView } from '../../board/BoardPage';
+import { BoardBackgroundFields } from './BoardBackgroundFields';
 import { BlockPanel, TemplatePicker, WidgetLibrary } from './BoardBlockPanel';
 import { BoardCanvas, useBoardDrag } from './BoardCanvas';
 import { useHistory } from './useHistory';
@@ -42,8 +43,9 @@ const REVEAL_HINTS: Record<BoardReveal, string> = {
 };
 
 /** 看板外觀與版面：左邊是元件庫與設定，右邊就是真的看板畫面，直接在上面拖拉排版 */
-export function BoardThemeDialog({ eventId, eventName, theme, images, setImages, onClose, onSaved }: {
+export function BoardThemeDialog({ eventId, eventName, theme, images, setImages, backgrounds, setBackgrounds, onClose, onSaved }: {
   eventId: string; eventName: string; theme: BoardTheme; images: string[]; setImages: (f: (ids: string[]) => string[]) => void;
+  backgrounds: string[]; setBackgrounds: (f: (ids: string[]) => string[]) => void;
   onClose: () => void; onSaved: (t: BoardTheme) => void;
 }) {
   const notify = useNotify();
@@ -87,8 +89,9 @@ export function BoardThemeDialog({ eventId, eventName, theme, images, setImages,
       sx={{ flex: 1, minWidth: 96 }} slotProps={{ htmlInput: { 'aria-label': label } }} />
   );
   const onImageGone = (id: string) => {
-    const left = images.filter(v => v !== id);
+    const left = [...images, ...backgrounds].filter(v => v !== id);
     setImages(x => x.filter(v => v !== id));
+    setBackgrounds(x => x.filter(v => v !== id));
     setAll(x => withImages(x, new Set(left)));
   };
 
@@ -161,7 +164,7 @@ export function BoardThemeDialog({ eventId, eventName, theme, images, setImages,
                 {(Object.keys(BOARD_PRESETS) as BoardPreset[]).map(p => <MenuItem key={p} value={p}>{BOARD_PRESETS[p].label}</MenuItem>)}
               </TextField>
               <Stack direction="row" spacing={1}>
-                {color('bg', '背景')}
+                {color('bg', '背景色')}
                 {color('primary', '大字報')}
                 {color('accent', '清單')}
               </Stack>
@@ -169,6 +172,8 @@ export function BoardThemeDialog({ eventId, eventName, theme, images, setImages,
                 文字顏色會依底色自動調整，不會出現看不清楚的字。
               </Typography>
               <Button size="small" onClick={() => setT(x => ({ ...x, ...colors(presetTheme(x.preset)) }))} sx={{ alignSelf: 'flex-start' }}>恢復主題預設顏色</Button>
+              <BoardBackgroundFields value={t.background} onChange={(background, tag) => setT(x => ({ ...x, background }), tag)}
+                eventId={eventId} backgrounds={backgrounds} setBackgrounds={setBackgrounds} onImageGone={onImageGone} setError={setError} />
               <Typography variant="body2" sx={{ fontWeight: 700 }}>字體大小</Typography>
               <ToggleButtonGroup exclusive size="small" fullWidth value={t.scale} onChange={(_, v: BoardScale | null) => v && set('scale', v)}>
                 <ToggleButton value="normal">一般</ToggleButton>
