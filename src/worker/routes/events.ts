@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { EMP_MAX_LEN, type EmployeeData } from '../../shared/employees';
-import { canExtend, eventPhase, RETAIN_MS, STAFF_GRACE_HOURS, type EventDetail, type GiftMode, type Scope, type StationKind } from '../../shared/event';
+import { canExtend, deleteAt, eventPhase, STAFF_GRACE_HOURS, type EventDetail, type GiftMode, type Scope, type StationKind } from '../../shared/event';
 import { giftModeColumns, giftModeSql } from '../scan';
 import {
   CODE_RE, END_IN_PAST, EXTEND_IN_PAST, GIFT_QUANTITY_MAX, MAX_MEMBERS, MAX_STATIONS, NAME_MAX, STATION_NAME_MAX,
@@ -285,7 +285,7 @@ export const eventRoutes = new Hono<AppEnv>()
       startAt: e.startAt,
       endAt: e.endAt,
       rehearsal: e.rehearsal,
-      deleteAt: e.endAt + RETAIN_MS,
+      deleteAt: deleteAt(e),
       total: (totals[i].results[0] as { n: number }).n,
       stations: stations.filter(s => s.event_id === e.id).map(s => ({ id: s.id, name: s.name, kind: s.kind, passedCount: s.passed_count })),
     }));
@@ -350,7 +350,7 @@ export const eventRoutes = new Hono<AppEnv>()
         sortOrder: s.sort_order,
         passedCount: s.passed_count,
       })),
-      deleteAt: ev.endAt + RETAIN_MS,
+      deleteAt: deleteAt(ev),
       rehearsalScans: (rs.results[0] as { n: number }).n,
     };
     return c.json(detail);
