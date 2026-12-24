@@ -98,13 +98,13 @@ describe('報到端定期回報，後台帳號清單顯示最後連線', () => {
     }
   });
 
-  it('關卡改名後顯示新名稱，關卡刪除後沒有名稱', async () => {
+  it('關卡改名後顯示新名稱，關卡刪除後顯示已刪除，不會說成還沒選關卡', async () => {
     const s = await setup();
     await s.report(s.gift, 0);
     await s.env.DB.prepare("UPDATE stations SET name = '領紅包' WHERE id = ?").bind(s.gift).run();
     expect((await s.lastSeen())!.station).toBe('領紅包');
     await s.env.DB.prepare('DELETE FROM stations WHERE id = ?').bind(s.gift).run();
-    expect(await s.lastSeen()).toEqual({ agoMs: 0, station: null, pending: 0 });
+    expect(await s.lastSeen()).toEqual({ agoMs: 0, station: '關卡已刪除', pending: 0 });
   });
 });
 

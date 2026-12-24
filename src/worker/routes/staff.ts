@@ -16,15 +16,16 @@ interface StaffRow {
   lock_until: number;
   last_seen_at: number | null;
   last_seen_pending: number;
+  last_seen_station_id: string | null;
   last_seen_station: string | null;
 }
 
-const STAFF_COLUMNS = `id, account, holder, emp_no, disabled, lock_until, last_seen_at, last_seen_pending,
+const STAFF_COLUMNS = `id, account, holder, emp_no, disabled, lock_until, last_seen_at, last_seen_pending, last_seen_station_id,
   (SELECT st.name FROM stations st WHERE st.id = last_seen_station_id) AS last_seen_station`;
 
 const toStaffAccount = (r: StaffRow): StaffAccount => ({
   id: r.id, account: r.account, holder: r.holder, empNo: r.emp_no, disabled: r.disabled === 1, lockUntil: r.lock_until,
-  lastSeen: r.last_seen_at === null ? null : { agoMs: Date.now() - r.last_seen_at, station: r.last_seen_station, pending: r.last_seen_pending },
+  lastSeen: r.last_seen_at === null ? null : { agoMs: Date.now() - r.last_seen_at, station: r.last_seen_station ?? (r.last_seen_station_id && '關卡已刪除'), pending: r.last_seen_pending },
 });
 
 interface Holder {
