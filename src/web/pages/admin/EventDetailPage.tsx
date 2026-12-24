@@ -15,7 +15,7 @@ import { EventStatusChip } from '../../components/EventStatusChip';
 import { Loading } from '../../components/Loading';
 import { useNotify } from '../../components/notify';
 import { useTick } from '../../components/useTick';
-import { fmtDate, fmtDT, fmtHM } from '../../format';
+import { fmtDate, fmtDT, fmtEventTime, fmtHM } from '../../format';
 import LogsTab from './event/LogsTab';
 import OverviewTab from './event/OverviewTab';
 import PrizesTab from './event/PrizesTab';
@@ -116,7 +116,7 @@ export default function EventDetailPage() {
           </Button>
         )}
       </Stack>
-      <Typography variant="body2" color="text.secondary">{fmtDT(event.startAt)} 到 {fmtDT(event.endAt)}</Typography>
+      <Typography variant="body2" color="text.secondary">{fmtEventTime(event)}</Typography>
       {pending > 0 && (
         <Alert severity="warning" sx={{ mt: 2 }} action={<Button component={Link} to={scanPath} color="inherit" size="small">前往掃描畫面</Button>}>
           這台裝置還有 {pending} 筆離線紀錄沒有上傳

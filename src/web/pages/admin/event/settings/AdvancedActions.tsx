@@ -81,7 +81,7 @@ export function AdvancedActions({ event, onClosed, reload }: {
       </Stack>
 
       <ConfirmDialog open={confirm === 'close'} title="立即結束活動？" danger confirmText="結束活動"
-        body={`報到和領取會馬上關閉，報到人員不能再刷新的紀錄，${STAFF_GRACE_HOURS} 小時內還可以登入上傳離線紀錄。按錯的話，${STAFF_GRACE_HOURS} 小時內可以在「活動設定」把結束時間往後延。資料會保留 10 天後自動刪除。`}
+        body={`報到和領取會馬上關閉，報到人員不能再刷新的紀錄，${STAFF_GRACE_HOURS} 小時內還可以登入上傳離線紀錄。按錯的話，${STAFF_GRACE_HOURS} 小時內可以在「活動設定」把結束時間往後延，活動就會回到按下前的狀態。資料會保留 10 天後自動刪除。`}
         onClose={() => setConfirm(null)} onConfirm={() => void run(actions.close)} />
       <ConfirmDialog open={confirm === 'promote'} title="演練紀錄轉為正式？" confirmText="轉為正式"
         body={`目前有 ${event.rehearsalScans} 筆還沒撤銷的演練紀錄。轉換後會變成正式報到紀錄，計入人數、報表與匯出，無法復原。同一關卡同一人已經有正式紀錄的，以及需先入場的關卡但這個人還沒有正式入場紀錄的，不會轉換，會保留為演練紀錄。`}

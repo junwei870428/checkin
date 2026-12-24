@@ -13,12 +13,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function setup(o: { startAt?: number; endAt?: number } = {}) {
+async function setup(o: { startAt?: number; endAt?: number; rehearsal?: boolean } = {}) {
   const env = makeEnv();
   await seedEmployees(env, [{ empNo: '001' }, { empNo: '002' }]);
   const owner = await seedUser(env);
   const now = Date.now();
-  const ev = await seedEvent(env, { ownerId: owner.id, name: '春酒', code: 'SPRING', startAt: o.startAt ?? now - 5 * HOUR, endAt: o.endAt ?? now - HOUR });
+  const ev = await seedEvent(env, { ownerId: owner.id, name: '春酒', code: 'SPRING', startAt: o.startAt ?? now - 5 * HOUR, endAt: o.endAt ?? now - HOUR, rehearsal: o.rehearsal });
   const staff = await seedStaff(env, { eventId: ev.id, account: 'SPRING-01' });
   const detail = async () => (await call<EventDetail>(env, 'GET', `/api/events/${ev.id}`, { cookie: owner.cookie })).json;
   const before = await detail();
@@ -65,6 +65,24 @@ describe('活動結束後延長結束時間', () => {
     const ctx = await call<CheckinContext>(s.env, 'GET', '/api/checkin/context', { cookie: s.staff.cookie });
     expect(ctx.json.phase).toBe('live');
     expect((await s.scan('001')).json).toMatchObject({ status: 'ok', rehearsal: false, passedCount: 1 });
+  });
+
+  it.each([
+    ['演練中', true, { status: 'ok', rehearsal: true }],
+    ['尚未開始', false, { status: 'error', reason: 'not_started' }],
+  ])('%s誤按立即結束，延長後回到原本的狀態，不會直接變成正式報到', async (_, rehearsal, scanned) => {
+    const startAt = Date.now() + DAY;
+    const s = await setup({ startAt, endAt: startAt + 4 * HOUR, rehearsal });
+    expect((await call(s.env, 'POST', `/api/events/${s.ev.id}/close`, { cookie: s.owner.cookie })).status).toBe(200);
+    expect((await s.scan('001')).json).toMatchObject({ status: 'error', reason: 'ended' });
+
+    const closed = await s.detail();
+    const putClosed = (endAt: number) => s.put({ startAt: closed.startAt, endAt, version: closed.version });
+    expect((await putClosed(Date.now() + HOUR)).json.error?.message).toBe('結束時間必須晚於開始時間');
+    expect((await putClosed(startAt + 4 * HOUR)).status).toBe(200);
+
+    expect(await s.detail()).toMatchObject({ startAt, endAt: startAt + 4 * HOUR, rehearsal });
+    expect((await s.scan('001')).json).toMatchObject(scanned);
   });
 
   it('手機在延長前就收起來，過了原本的失效時間才拿出來用：不用重新登入；沒延長的話就是失效', async () => {

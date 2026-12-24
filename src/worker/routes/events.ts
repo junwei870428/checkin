@@ -506,7 +506,8 @@ export const eventRoutes = new Hono<AppEnv>()
     if (!r.ok) return r.response;
     const now = Date.now();
     if (eventPhase(r.event, now) === 'ended') return bad(c, '活動已經結束');
-    await c.env.DB.prepare('UPDATE events SET end_at = ?, start_at = MIN(start_at, ?), version = version + 1 WHERE id = ?').bind(now, now, r.event.id).run();
+    // 還沒開始就結束時保留原訂的開始時間，按錯再延長才會回到尚未開始或演練中，不會變成正式報到
+    await c.env.DB.prepare('UPDATE events SET end_at = ?, version = version + 1 WHERE id = ?').bind(now, r.event.id).run();
     await audit(c, 'event_close', eventLabel(r.event), r.event.id);
     return c.json({ endAt: now });
   })

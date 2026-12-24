@@ -101,13 +101,13 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
               onChange={e => setDraft({ ...draft, start: e.target.value })} helperText={ended ? undefined : START_HINT}
               slotProps={{ inputLabel: { shrink: true } }} />
             <TextField label="結束時間" type="datetime-local" fullWidth disabled={ended && !extendable} value={draft.end}
-              onChange={e => setDraft({ ...draft, end: e.target.value })} error={endPast || (!ended && endAt <= startAt)}
+              onChange={e => setDraft({ ...draft, end: e.target.value })} error={endPast || (!endKept && endAt <= startAt)}
               slotProps={{ inputLabel: { shrink: true } }} />
           </Stack>
           {ended && (
             <Typography variant="body2" color="text.secondary">
               {extendable
-                ? `活動已結束，開始時間不能再修改。需要延長的話，請在 ${fmtHM(event.endAt + STAFF_GRACE_MS)} 前把結束時間改到現在之後，再按「儲存設定」。`
+                ? `活動已結束，開始時間不能再修改。需要延長的話，請在 ${fmtHM(event.endAt + STAFF_GRACE_MS)} 前把結束時間改到${event.startAt > now ? '開始時間' : '現在'}之後，再按「儲存設定」。`
                 : `活動已結束超過 ${STAFF_GRACE_HOURS} 小時，開始與結束時間不能再修改。`}
             </Typography>
           )}
@@ -179,7 +179,9 @@ function RehearsalCard({ event, reload }: EventTabProps) {
           <Typography variant="body2" color="text.secondary">
             {editable
               ? '開啟後，報到人員可以在開始時間前用正式設備與名單試掃。演練紀錄與正式紀錄分開，不計入報表與匯出；開始時間一到自動失效。'
-              : '活動已開始，演練模式已失效，之後的掃描都是正式紀錄。'}
+              : phase === 'ended'
+                ? '活動已結束，不能切換演練模式。'
+                : '活動已開始，演練模式已失效，之後的掃描都是正式紀錄。'}
           </Typography>
         </Box>
         <FormControlLabel

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuditLog } from '../src/shared/audit';
 import type { CheckinContext, CheckinPerson, ScanResponse } from '../src/shared/checkin';
-import type { EventDetail, Scope } from '../src/shared/event';
+import { eventPhase, type EventDetail, type Scope } from '../src/shared/event';
 import { scopeCount, type EventListItem, type MembersResult, type PromoteResult, type ScopeOptions } from '../src/shared/events-admin';
 import type { EventRoster } from '../src/shared/reports';
 import { call, makeEnv, seedEmployees, seedEvent, seedScan, seedStaff, seedUser } from './helpers/d1';
@@ -823,12 +823,14 @@ describe('POST /api/events/:id/close', () => {
     expect(await detail(s, ev.id)).toEqual(closed);
   });
 
-  it('尚未開始就結束時，開始時間不會晚於結束時間', async () => {
+  it('尚未開始就結束時馬上變成已結束，開始時間保留原訂的時間', async () => {
     const s = await setup();
-    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt: Date.now() + DAY, endAt: Date.now() + DAY + HOUR });
+    const startAt = Date.now() + DAY;
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt, endAt: startAt + HOUR });
     expect((await call(s.env, 'POST', `/api/events/${ev.id}/close`, { cookie: s.owner.cookie })).status).toBe(200);
     const d = await detail(s, ev.id);
-    expect(d.startAt).toBeLessThanOrEqual(d.endAt);
+    expect(d.startAt).toBe(startAt);
+    expect(eventPhase(d, Date.now())).toBe('ended');
   });
 
   it('已結束回 400，其他承辦人的活動回 404', async () => {
