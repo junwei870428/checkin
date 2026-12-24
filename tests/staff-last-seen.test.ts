@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PassedSnapshot } from '../src/shared/checkin';
 import type { StaffAccount } from '../src/shared/events-admin';
+import { fmtAgo } from '../src/web/format';
 import { call, makeEnv, seedEmployees, seedEvent, seedScan, seedStaff, seedUser } from './helpers/d1';
 
 const SEC = 1000;
@@ -147,5 +148,19 @@ describe('不會記錄的回報', () => {
     expect(res.status).toBe(200);
     expect(res.json.items).toEqual([[s.checkin, '001023']]);
     expect(await s.lastSeen()).toBeNull();
+  });
+});
+
+describe('fmtAgo', () => {
+  it.each([
+    [-30 * SEC, '剛剛'],
+    [59 * SEC, '剛剛'],
+    [MIN, '1 分鐘前'],
+    [HOUR - 1, '59 分鐘前'],
+    [HOUR, '1 小時前'],
+    [24 * HOUR - 1, '23 小時前'],
+    [24 * HOUR, '1 天前'],
+  ])('相差 %d 毫秒顯示「%s」', (diff, text) => {
+    expect(fmtAgo(T0, T0 + diff)).toBe(text);
   });
 });
