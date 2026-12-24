@@ -12,4 +12,6 @@ export const audit = (c: Context<AppEnv>, action: AuditAction, target = '', even
 
 export const eventLabel = (ev: { name: string; code: string }) => `${ev.name}（${ev.code}）`;
 
+export const userLabel = (u: { name: string; username: string }) => `${u.name}（${u.username}）`;
+
 export const employeeLabel = (e: { name: string; empNo: string }) => `${e.name}（${e.empNo}）`;

@@ -16,6 +16,7 @@ import { Loading } from '../../components/Loading';
 import { useNotify } from '../../components/notify';
 import { useTick } from '../../components/useTick';
 import { fmtDate, fmtDT, fmtEventTime, fmtHM } from '../../format';
+import { ChangeOwnerButton } from './event/ChangeOwnerButton';
 import LogsTab from './event/LogsTab';
 import OverviewTab from './event/OverviewTab';
 import PrizesTab from './event/PrizesTab';
@@ -131,7 +132,10 @@ export default function EventDetailPage() {
           </Button>
         )}
       </Stack>
-      <Typography variant="body2" color="text.secondary">{fmtEventTime(event)}｜承辦人 {event.ownerName}</Typography>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+        <Typography variant="body2" color="text.secondary">{fmtEventTime(event)}｜承辦人 {event.ownerName}</Typography>
+        {me?.type === 'user' && me.role === 'admin' && <ChangeOwnerButton event={event} reload={reload} />}
+      </Stack>
       {pending > 0 && (
         <Alert severity="warning" sx={{ mt: 2 }} action={<Button component={Link} to={scanPath} color="inherit" size="small">前往掃描畫面</Button>}>
           這台裝置還有 {pending} 筆離線紀錄沒有上傳

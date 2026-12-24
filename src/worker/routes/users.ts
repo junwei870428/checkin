@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { USERNAME_HINT, USERNAME_PATTERN, type PasswordIssued, type UserAccount } from '../../shared/employees';
 import type { Role } from '../../shared/types';
-import { audit } from '../audit';
+import { audit, userLabel } from '../audit';
 import { requireAuth, requireUser } from '../auth';
 import { genPassword, hashSecret, newId, newSalt } from '../crypto';
 import { apiError, type AppEnv } from '../env';
@@ -25,8 +25,6 @@ const toAccount = (r: UserRow): UserAccount => ({
   disabled: r.disabled === 1,
   createdAt: r.created_at,
 });
-
-const userLabel = (r: UserRow) => `${r.name}（${r.username}）`;
 
 export const userRoutes = new Hono<AppEnv>()
   .get('/users', requireAuth, requireUser(['admin']), async c => {

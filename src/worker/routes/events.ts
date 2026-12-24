@@ -7,7 +7,7 @@ import {
   type CreateEventBody, type EventListItem, type MembersResult, type PromoteResult, type ScopeGroup, type ScopeOptions, type StationInput, type UpdateEventBody, type MembersPreview,
 } from '../../shared/events-admin';
 import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRecord, type EventRow } from '../access';
-import { audit, employeeLabel, eventLabel } from '../audit';
+import { audit, employeeLabel, eventLabel, userLabel } from '../audit';
 import { requireAuth, requireUser } from '../auth';
 import { notifyBoard } from '../boardHub';
 import { boardRevStmt, recalcStatements } from '../counts';
@@ -425,6 +425,25 @@ export const eventRoutes = new Hono<AppEnv>()
     const label = eventLabel({ name: u.name, code: ev.code });
     if (extended) await audit(c, 'event_extend', `${label}：結束時間從 ${taipeiDT(ev.endAt)} 延到 ${taipeiDT(u.endAt)}`, ev.id);
     else await audit(c, 'event_update', label, ev.id);
+    return c.json({ ok: true });
+  })
+
+  .put('/events/:id/owner', requireAuth, requireUser(['admin']), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const ev = r.event;
+    const ownerId = (await readJson(c))?.ownerId;
+    if (typeof ownerId !== 'string' || !ownerId) return bad(c, '請選擇新的承辦人');
+    const db = c.env.DB;
+    const user = (id: string) => db.prepare('SELECT name, username, disabled FROM users WHERE id = ?').bind(id);
+    const [prev, next] = (await db.batch<{ name: string; username: string; disabled: number }>([user(ev.ownerId), user(ownerId)])).map(x => x.results[0]);
+    if (!next) return apiError(c, 404, 'not_found', '找不到這個帳號');
+    if (next.disabled) return bad(c, `${userLabel(next)}已停用，請選擇其他人`);
+    if (ownerId === ev.ownerId) return bad(c, `${userLabel(next)}已經是這場活動的承辦人`);
+    // 比對原承辦人，兩位管理員同時更換時只有一位成功，操作紀錄的原承辦人才不會寫錯
+    const res = await db.prepare('UPDATE events SET owner_id = ? WHERE id = ? AND owner_id = ?').bind(ownerId, ev.id, ev.ownerId).run();
+    if (!res.meta.changes) return stale(c);
+    await audit(c, 'event_owner_change', `${eventLabel(ev)}：${userLabel(prev)} → ${userLabel(next)}`, ev.id);
     return c.json({ ok: true });
   })
 
