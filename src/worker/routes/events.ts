@@ -27,6 +27,10 @@ interface StationRow {
   passed_count: number;
 }
 
+const LIST_COLUMNS = `${EVENT_COLUMNS}, (SELECT u.name FROM users u WHERE u.id = events.owner_id) AS owner_name`;
+
+type ListRow = EventRow & { owner_name: string };
+
 const DEFAULT_STATIONS = [
   { name: '入場報到', kind: 'checkin', requireCheckin: 0 },
   { name: '領取禮品', kind: 'gift', requireCheckin: 1 },
@@ -261,8 +265,8 @@ export const eventRoutes = new Hono<AppEnv>()
     const a = c.get('auth');
     const db = c.env.DB;
     const rows = (a.t === 'u' && a.role === 'admin'
-      ? await db.prepare(`SELECT ${EVENT_COLUMNS} FROM events ORDER BY start_at DESC`).all<EventRow>()
-      : await db.prepare(`SELECT ${EVENT_COLUMNS} FROM events WHERE owner_id = ? ORDER BY start_at DESC`).bind(a.id).all<EventRow>()
+      ? await db.prepare(`SELECT ${LIST_COLUMNS} FROM events ORDER BY start_at DESC`).all<ListRow>()
+      : await db.prepare(`SELECT ${LIST_COLUMNS} FROM events WHERE owner_id = ? ORDER BY start_at DESC`).bind(a.id).all<ListRow>()
     ).results;
     if (!rows.length) return c.json([] satisfies EventListItem[]);
     const events = rows.map(toEventRecord);
@@ -282,6 +286,7 @@ export const eventRoutes = new Hono<AppEnv>()
       name: e.name,
       code: e.code,
       ownerId: e.ownerId,
+      ownerName: rows[i].owner_name,
       startAt: e.startAt,
       endAt: e.endAt,
       rehearsal: e.rehearsal,
@@ -325,7 +330,7 @@ export const eventRoutes = new Hono<AppEnv>()
     const ev = r.event;
     const sc = scopeSql(ev.scope, ev.id);
     const ad = adhocOnlySql(ev.scope, ev.id);
-    const [st, mc, ac, rs] = await c.env.DB.batch([
+    const [st, mc, ac, rs, ow] = await c.env.DB.batch([
       c.env.DB.prepare(
         `SELECT s.id, s.name, s.kind, s.require_checkin, ${giftModeSql('s')} AS gift_mode, s.gift_quantity, s.sort_order, s.passed_count,
                 (SELECT COUNT(*) FROM prizes p WHERE p.station_id = s.id) AS prize_count
@@ -334,9 +339,11 @@ export const eventRoutes = new Hono<AppEnv>()
       c.env.DB.prepare('SELECT COUNT(*) AS n FROM event_members WHERE event_id = ?').bind(ev.id),
       c.env.DB.prepare(`SELECT COUNT(*) AS n FROM employees e WHERE ${sc.sql} AND ${ad.sql}`).bind(...sc.binds, ...ad.binds),
       rehearsalScansStmt(c.env.DB, ev.id),
+      c.env.DB.prepare('SELECT name FROM users WHERE id = ?').bind(ev.ownerId),
     ]);
     const detail: EventDetail = {
       ...ev,
+      ownerName: (ow.results[0] as { name: string }).name,
       memberCount: (mc.results[0] as { n: number }).n,
       adhocCount: (ac.results[0] as { n: number }).n,
       stations: (st.results as StationRow[]).map(s => ({

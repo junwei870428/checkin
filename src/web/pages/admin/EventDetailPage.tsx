@@ -131,7 +131,7 @@ export default function EventDetailPage() {
           </Button>
         )}
       </Stack>
-      <Typography variant="body2" color="text.secondary">{fmtEventTime(event)}</Typography>
+      <Typography variant="body2" color="text.secondary">{fmtEventTime(event)}｜承辦人 {event.ownerName}</Typography>
       {pending > 0 && (
         <Alert severity="warning" sx={{ mt: 2 }} action={<Button component={Link} to={scanPath} color="inherit" size="small">前往掃描畫面</Button>}>
           這台裝置還有 {pending} 筆離線紀錄沒有上傳
