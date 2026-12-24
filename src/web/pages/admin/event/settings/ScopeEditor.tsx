@@ -1,11 +1,14 @@
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { Alert, Autocomplete, Box, Button, FormControl, InputLabel, MenuItem, Paper, Select, Stack, TextField, Typography } from '@mui/material';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EventDetail, Scope } from '../../../../../shared/event';
-import { scopeCount, type MembersResult, type ScopeGroup, type ScopeOptions } from '../../../../../shared/events-admin';
+import {
+  scopeCount, type MemberIssues, type MembersPreview, type MembersResult, type ReplaceMembersBody, type ScopeGroup, type ScopeOptions,
+} from '../../../../../shared/events-admin';
 import { api, ApiError } from '../../../../api';
 import { useNotify } from '../../../../components/notify';
 import { parseSheet } from '../../../../excel';
+import { MemberIssueAlerts, MembersPreviewDialog } from './MembersPreviewDialog';
 
 const TYPE_LABEL: Record<Scope['type'], string> = {
   all: '全公司在職員工',
@@ -27,9 +30,11 @@ function emptyScope(type: Scope['type']): Scope {
 
 const deptKey = (g: { plant: string; dept: string }) => `${g.plant}／${g.dept}`;
 
-interface ImportNote {
-  unknown: string[];
-  numeric: number;
+interface PendingImport {
+  fileName: string;
+  empNos: string[];
+  numericEmpNo: number;
+  preview: MembersPreview;
 }
 
 export function ScopeEditor({ event, scope, onChange, onMembersChanged }: {
@@ -41,14 +46,19 @@ export function ScopeEditor({ event, scope, onChange, onMembersChanged }: {
   const notify = useNotify();
   const [opts, setOpts] = useState<ScopeOptions | null>(null);
   const [importing, setImporting] = useState(false);
-  const [note, setNote] = useState<ImportNote | null>(null);
+  const [pending, setPending] = useState<PendingImport | null>(null);
+  const [note, setNote] = useState<MemberIssues & { numericEmpNo: number } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
+  const loadOpts = useCallback(() => {
     api.get<ScopeOptions>(`/scope-options?eventId=${encodeURIComponent(event.id)}`)
       .then(setOpts)
       .catch(e => notify(e instanceof ApiError ? e.message : '無法載入廠別與部門', 'error'));
   }, [event.id, notify]);
+
+  useEffect(() => {
+    loadOpts();
+  }, [loadOpts]);
 
   const groups = opts?.groups ?? [];
   const plantCounts = new Map<string, number>();
@@ -61,9 +71,10 @@ export function ScopeEditor({ event, scope, onChange, onMembersChanged }: {
   const deptOptions = [...groups, ...deptValue.filter(v => !groups.includes(v))]
     .sort((a, b) => a.plant.localeCompare(b.plant) || a.dept.localeCompare(b.dept));
 
-  const importList = async (file: File) => {
+  const membersUrl = `/events/${encodeURIComponent(event.id)}/members`;
+
+  const previewFile = async (file: File) => {
     setImporting(true);
-    setNote(null);
     try {
       const p = await parseSheet(file, ['empNo']);
       if (!p.ok) {
@@ -71,13 +82,33 @@ export function ScopeEditor({ event, scope, onChange, onMembersChanged }: {
         return;
       }
       const empNos = p.rows.map(r => r.empNo ?? '').filter(Boolean);
-      const r = await api.post<MembersResult>(`/events/${encodeURIComponent(event.id)}/members`, { empNos });
+      const preview = await api.post<MembersPreview>(`${membersUrl}/preview`, { empNos });
+      setPending({ fileName: file.name, empNos, numericEmpNo: p.numericEmpNo, preview });
+    } catch (e) {
+      notify(e instanceof ApiError ? e.message : '無法讀取這個檔案，請確認是 Excel 格式', 'error');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const replaceList = async ({ empNos, numericEmpNo, preview }: PendingImport) => {
+    setImporting(true);
+    try {
+      const body: ReplaceMembersBody = { empNos, snapshot: preview.snapshot };
+      const r = await api.post<MembersResult>(membersUrl, body);
+      setPending(null);
       setOpts(o => o && { ...o, listActive: r.active });
-      setNote({ unknown: r.unknown, numeric: p.numericEmpNo });
+      setNote({ unknown: r.unknown, inactive: r.inactive, numericEmpNo });
       notify(`已匯入 ${r.count} 人`, 'success');
       onMembersChanged();
     } catch (e) {
-      notify(e instanceof ApiError ? e.message : '無法讀取這個檔案，請確認是 Excel 格式', 'error');
+      notify(e instanceof ApiError ? e.message : '匯入失敗，請稍後再試', 'error');
+      if (e instanceof ApiError && e.code === 'stale') {
+        setPending(null);
+        setNote(null);
+        loadOpts();
+        onMembersChanged();
+      }
     } finally {
       setImporting(false);
     }
@@ -136,23 +167,16 @@ export function ScopeEditor({ event, scope, onChange, onMembersChanged }: {
           <Stack spacing={1.5}>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { sm: 'center' } }}>
               <Button variant="outlined" startIcon={<UploadFileIcon />} disabled={importing} onClick={() => fileRef.current?.click()}>
-                {importing ? '匯入中…' : '匯入名單'}
+                {importing ? '處理中…' : '匯入名單'}
               </Button>
               <Typography variant="body2" color="text.secondary">
-                目前名單 {event.memberCount} 人。Excel 只需要「工號」一欄，匯入後立即取代原本的名單。
+                目前名單 {event.memberCount} 人。Excel 只需要「工號」一欄，選檔後會先顯示新增與移除的人數，確認後才取代。
               </Typography>
               <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden
-                onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importList(f); }} />
+                onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void previewFile(f); }} />
             </Stack>
             {event.scope.type !== 'list' && <Alert severity="info">按「儲存設定」後，參加範圍才會改為匯入名單。</Alert>}
-            {note && note.unknown.length > 0 && (
-              <Alert severity="warning">
-                有 {note.unknown.length} 個工號不在員工資料裡：{note.unknown.slice(0, 20).join('、')}{note.unknown.length > 20 ? ' 等' : ''}
-              </Alert>
-            )}
-            {note && note.numeric > 0 && (
-              <Alert severity="warning">工號欄有 {note.numeric} 格是數字格式，前導零可能已遺失，請確認 Excel 工號欄設為文字格式。</Alert>
-            )}
+            {note && <MemberIssueAlerts {...note} />}
           </Stack>
         )}
 
@@ -161,6 +185,10 @@ export function ScopeEditor({ event, scope, onChange, onMembersChanged }: {
           {JSON.stringify(scope) === JSON.stringify(event.scope) && event.adhocCount > 0 && `，另外還有臨時加入的 ${event.adhocCount} 人`}
         </Typography>
       </Stack>
+      {pending && (
+        <MembersPreviewDialog fileName={pending.fileName} preview={pending.preview} numericEmpNo={pending.numericEmpNo} busy={importing}
+          onClose={() => setPending(null)} onConfirm={() => void replaceList(pending)} />
+      )}
     </Paper>
   );
 }
