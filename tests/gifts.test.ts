@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CheckinContext, ScanResponse } from '../src/shared/checkin';
+import type { CheckinContext, PrizeRef, ScanResponse } from '../src/shared/checkin';
 import type { EventDetail } from '../src/shared/event';
 import type { PrizeRow } from '../src/shared/events-admin';
 import type { EventRoster } from '../src/shared/reports';
@@ -336,6 +336,90 @@ describe('現場抽（扭蛋）', () => {
     expect(res.status).toBe(200);
     expect(res.json.promoted).toBe(0);
     expect(await env.DB.prepare("SELECT rehearsal FROM scans WHERE id = 'r1'").first('rehearsal')).toBe(1);
+  });
+});
+
+describe('現場抽：送出前先查編號是什麼獎項', () => {
+  async function lookupSetup(o: Parameters<typeof setup>[0] = {}) {
+    const s = await setup(o);
+    await s.putStations({ giftMode: 'draw' });
+    await s.putPrizes([{ no: 1, name: '頭獎 iPad', winner: null }, { no: 2, name: '禮券', winner: null }]);
+    const staff = await seedStaff(s.env, { eventId: s.ev.id, account: 'XMAS-02' });
+    const lookup = (no: number | string, stationId = s.gift, cookie: string | undefined = staff.cookie, base = '/api/checkin') =>
+      call<PrizeRef & Partial<ApiErrorBody>>(s.env, 'GET', `${base}/stations/${stationId}/prizes/${no}`, { cookie });
+    return { ...s, staff, lookup };
+  }
+
+  it('回傳這個編號的獎項名稱，只查不登記；活動中改名後查到新名稱', async () => {
+    const { lookup, getPrizes, putPrizes } = await lookupSetup();
+    const res = await lookup(2);
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({ no: 2, name: '禮券' });
+    expect((await getPrizes()).map(p => p.claimedAt)).toEqual([null, null]);
+    await putPrizes([{ no: 1, name: '頭獎 iPad', winner: null }, { no: 2, name: '禮券 500 元', winner: null }]);
+    expect((await lookup(2)).json).toEqual({ no: 2, name: '禮券 500 元' });
+  });
+
+  it('沒有這個編號時回 404 並說明', async () => {
+    const { lookup } = await lookupSetup();
+    const res = await lookup(9);
+    expect(res.status).toBe(404);
+    expect(res.json.error).toEqual({ code: 'no_such_prize', message: '沒有第 9 項，請確認扭蛋編號' });
+  });
+
+  it('已經發出的編號回 409 並說明是哪一項；撤銷後又查得到', async () => {
+    const { env, lookup, scan, gift, staff } = await lookupSetup();
+    const ok = await scan({ stationId: gift, code: WANG.empNo, prizeNo: 2 });
+    const taken = await lookup(2);
+    expect(taken.status).toBe(409);
+    expect(taken.json.error).toEqual({ code: 'prize_taken', message: '第 2 項「禮券」已經發出，請確認扭蛋編號；之前輸錯的紀錄請撤銷後重刷' });
+    expect((await lookup(1)).json).toEqual({ no: 1, name: '頭獎 iPad' });
+    await call(env, 'POST', '/api/checkin/void', { body: { scanId: ok.json.scan!.id }, cookie: staff.cookie });
+    expect((await lookup(2)).json).toEqual({ no: 2, name: '禮券' });
+  });
+
+  it('演練時發出的獎項只在演練中算已發出，正式開始後可以再發', async () => {
+    const start = Date.now() + 3600_000;
+    const { env, ev, lookup, scan, gift } = await lookupSetup({ startAt: start, endAt: start + 3600_000, rehearsal: true });
+    expect((await scan({ stationId: gift, code: WANG.empNo, prizeNo: 2 })).json).toMatchObject({ status: 'ok', rehearsal: true });
+    expect((await lookup(2)).json.error!.code).toBe('prize_taken');
+    await env.DB.prepare('UPDATE events SET start_at = ? WHERE id = ?').bind(Date.now() - 1000, ev.id).run();
+    expect((await lookup(2)).json).toEqual({ no: 2, name: '禮券' });
+    expect((await scan({ stationId: gift, code: LEE.empNo, prizeNo: 2 })).json).toMatchObject({ status: 'ok', rehearsal: false });
+    expect((await lookup(2)).json.error!.code).toBe('prize_taken');
+  });
+
+  it.each(['0', '10000', '1.5', 'abc'])('編號格式錯誤時回 400：%s', async no => {
+    const { lookup } = await lookupSetup();
+    const res = await lookup(no);
+    expect(res.status).toBe(400);
+    expect(res.json.error).toEqual({ code: 'bad_request', message: '獎項編號要是 1 到 9999 的整數' });
+  });
+
+  it('只能查自己活動的現場抽關卡：入場報到、事先指定得獎人的關卡、別場活動的關卡都回 404', async () => {
+    const { env, owner, checkin, lookup } = await lookupSetup();
+    const other = await seedEvent(env, { ownerId: owner.id, code: 'SPRING', stations: [{ name: '指定獎', kind: 'gift' }, { name: '扭蛋', kind: 'gift' }] });
+    const [preset, draw] = other.stationIds as [string, string];
+    for (const [id, prizeDraw] of [[preset, 0], [draw, 1]] as const) {
+      await env.DB.prepare("UPDATE stations SET gift_mode = 'prize', prize_draw = ? WHERE id = ?").bind(prizeDraw, id).run();
+      await env.DB.prepare("INSERT INTO prizes (station_id, event_id, no, name) VALUES (?, ?, 1, '腳踏車')").bind(id, other.id).run();
+    }
+    const otherStaff = (await seedStaff(env, { eventId: other.id, account: 'SPRING-01' })).cookie;
+    expect((await lookup(1, draw, otherStaff)).json).toEqual({ no: 1, name: '腳踏車' });
+    for (const res of [await lookup(1, checkin), await lookup(1, preset, otherStaff), await lookup(1, draw), await lookup(1, 'x')]) {
+      expect(res.status).toBe(404);
+      expect(res.json.error).toEqual({ code: 'not_found', message: '找不到這個關卡' });
+    }
+  });
+
+  it('後台帳號只能查自己的活動；沒登入回 401，報到帳號不能走後台網址', async () => {
+    const { env, ev, owner, gift, staff, lookup } = await lookupSetup();
+    const base = `/api/events/${ev.id}/checkin`;
+    expect((await lookup(1, gift, owner.cookie, base)).json).toEqual({ no: 1, name: '頭獎 iPad' });
+    expect((await lookup(1, gift, (await seedUser(env, { username: 'bob' })).cookie, base)).status).toBe(404);
+    expect((await lookup(1, gift, staff.cookie, base)).status).toBe(403);
+    expect((await lookup(1, gift, owner.cookie)).status).toBe(403);
+    expect((await lookup(1, gift, '')).status).toBe(401);
   });
 });
 

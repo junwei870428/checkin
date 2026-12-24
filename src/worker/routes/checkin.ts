@@ -16,6 +16,8 @@ const CLIENT_ID = /^[A-Za-z0-9-]{8,64}$/;
 const MAX_AHEAD_MS = 60_000;
 const MAX_BEHIND_MS = 86_400_000;
 const BAD_TIME = '掃描時間不正確，請確認裝置的日期與時間';
+const BAD_PRIZE_NO = `獎項編號要是 1 到 ${PRIZE_NO_MAX} 的整數`;
+const isPrizeNo = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 1 && (v as number) <= PRIZE_NO_MAX;
 
 const first = <T>(r: D1Result) => r.results[0] as T | undefined;
 
@@ -49,6 +51,9 @@ function countStmt(db: D1Database, stationId: string, rehearsal: boolean) {
     : db.prepare('SELECT passed_count AS n FROM stations WHERE id = ?').bind(stationId);
 }
 
+const claimedStmt = (db: D1Database, stationId: string, prizeNo: number) =>
+  db.prepare('SELECT rehearsal FROM scans WHERE station_id = ? AND prize_no = ? AND voided_at IS NULL').bind(stationId, prizeNo);
+
 interface ScanInput {
   stationId: string;
   code: string;
@@ -72,13 +77,11 @@ function parseScan(b: unknown, userAgent: string | undefined, now: number): { ok
   if (scannedAt !== undefined && (typeof scannedAt !== 'number' || !Number.isFinite(scannedAt) || scannedAt > now + MAX_AHEAD_MS)) {
     return { ok: false, message: BAD_TIME };
   }
-  if (prizeNo !== undefined && (!Number.isSafeInteger(prizeNo) || (prizeNo as number) < 1 || (prizeNo as number) > PRIZE_NO_MAX)) {
-    return { ok: false, message: `獎項編號要是 1 到 ${PRIZE_NO_MAX} 的整數` };
-  }
+  if (prizeNo !== undefined && !isPrizeNo(prizeNo)) return { ok: false, message: BAD_PRIZE_NO };
   const fromUA: Device = /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent ?? '') ? 'mobile' : 'desktop';
   return {
     ok: true,
-    value: { stationId, code: empNo, manual, device: device ?? fromUA, clientId: clientId ?? null, scannedAt: scannedAt === undefined ? null : Math.min(scannedAt, now), prizeNo: (prizeNo as number | undefined) ?? null },
+    value: { stationId, code: empNo, manual, device: device ?? fromUA, clientId: clientId ?? null, scannedAt: scannedAt === undefined ? null : Math.min(scannedAt, now), prizeNo: prizeNo ?? null },
   };
 }
 
@@ -174,6 +177,28 @@ const scanRoutes = new Hono<AppEnv>()
     };
     return c.json(body);
   })
+  // 現場抽：輸入扭蛋編號後先查是什麼獎項、發出去了沒，給報到人員核對。只查不寫，登記時 /scan 會再檢查一次
+  .get('/stations/:sid/prizes/:no', async c => {
+    const a = c.get('scanner');
+    const sid = c.req.param('sid');
+    const no = Number(c.req.param('no'));
+    if (!isPrizeNo(no)) return apiError(c, 400, 'bad_request', BAD_PRIZE_NO);
+    const db = c.env.DB;
+    const [evRes, stRes, prizeRes, claimedRes] = await db.batch([
+      eventStmt(db, a.eventId),
+      db.prepare(`SELECT 1 FROM stations s WHERE s.id = ? AND s.event_id = ? AND ${giftModeSql('s')} = 'draw'`).bind(sid, a.eventId),
+      db.prepare('SELECT no, name FROM prizes WHERE station_id = ? AND no = ?').bind(sid, no),
+      claimedStmt(db, sid, no),
+    ]);
+    if (!stRes.results.length) return apiError(c, 404, 'not_found', '找不到這個關卡');
+    const prize = first<PrizeRef>(prizeRes);
+    if (!prize) return apiError(c, 404, 'no_such_prize', `沒有第 ${no} 項，請確認扭蛋編號`);
+    const rehearsal = eventPhase(toEventRecord(first<EventRow>(evRes)!), Date.now()) === 'rehearsal' ? 1 : 0;
+    if ((claimedRes.results as Array<{ rehearsal: number }>).some(x => x.rehearsal === rehearsal)) {
+      return apiError(c, 409, 'prize_taken', `第 ${no} 項「${prize.name}」已經發出，請確認扭蛋編號；之前輸錯的紀錄請撤銷後重刷`);
+    }
+    return c.json(prize);
+  })
   .post('/scan', async c => {
     const a = c.get('scanner');
     const now = Date.now();
@@ -202,7 +227,7 @@ const scanRoutes = new Hono<AppEnv>()
         `SELECT no, name FROM prizes WHERE station_id = ?
             AND (no = ? OR no IN (SELECT prize_no FROM scans WHERE station_id = ? AND emp_no = ? AND voided_at IS NULL))`,
       ).bind(stationId, prizeNo ?? 0, stationId, code),
-      db.prepare('SELECT rehearsal FROM scans WHERE station_id = ? AND prize_no = ? AND voided_at IS NULL').bind(stationId, prizeNo ?? 0),
+      claimedStmt(db, stationId, prizeNo ?? 0),
       db.prepare('SELECT 1 FROM prizes WHERE event_id = ? AND winner = ?').bind(a.eventId, code),
     ]);
     const station = first<{ kind: StationKind; require_checkin: number; passed_count: number; gift_mode: GiftMode; gift_quantity: number | null }>(stRes);
