@@ -26,6 +26,7 @@ export const AUDIT_LABELS = {
   event_open_now: '提早開放報到',
   event_close: '結束活動',
   event_extend: '延長已結束的活動',
+  event_extend_retention: '延長資料保存',
   event_promote_rehearsal: '演練紀錄轉為正式',
   event_clear_rehearsal: '清除演練紀錄',
   event_delete: '刪除活動',

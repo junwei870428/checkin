@@ -563,6 +563,21 @@ export const eventRoutes = new Hono<AppEnv>()
     return c.json({ endAt: now });
   })
 
+  .post('/events/:id/extend-retention', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const ev = r.event;
+    const now = Date.now();
+    if (eventPhase(ev, now) !== 'ended') return bad(c, '活動還沒結束，結束後才能延長保存');
+    if (ev.retentionExtended) return bad(c, '這場活動已經延長過一次，不能再延長');
+    // 過了刪除時間，排程可能已經刪掉一部分紀錄，延長會留下不完整的資料
+    if (now >= deleteAt(ev)) return bad(c, '已經超過刪除時間，資料正在刪除，不能再延長');
+    const res = await c.env.DB.prepare('UPDATE events SET retention_extended = 1 WHERE id = ? AND retention_extended = 0').bind(ev.id).run();
+    if (!res.meta.changes) return stale(c);
+    await audit(c, 'event_extend_retention', eventLabel(ev), ev.id);
+    return c.json({ deleteAt: deleteAt({ ...ev, retentionExtended: true }) });
+  })
+
   .post('/events/:id/promote-rehearsal', requireAuth, requireUser(), async c => {
     const r = await loadEventFor(c, c.req.param('id'));
     if (!r.ok) return r.response;
