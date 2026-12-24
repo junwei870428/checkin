@@ -142,7 +142,7 @@ export const reportRoutes = new Hono<AppEnv>()
     const body: EventRoster = {
       stations: st.results as unknown as ReportStation[],
       people: (people.results as Array<Omit<RosterPerson, 'adhoc' | 'passes'> & { adhoc: number; passes: string | null }>)
-        .map(p => ({ ...p, adhoc: p.adhoc === 1 && !p.former, passes: p.passes ? JSON.parse(p.passes) : {} })),
+        .map(p => ({ ...p, adhoc: p.adhoc === 1, passes: p.passes ? JSON.parse(p.passes) : {} })),
       voids: voids.results as unknown as RosterVoid[],
     };
     return c.json(body);

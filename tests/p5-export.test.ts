@@ -15,7 +15,7 @@ const roster: EventRoster = {
     { empNo: '001023', name: '王小明', plant: '台中廠', dept: '資訊室', adhoc: false, former: null, passes: { a: { id: 's', at: AT, by: 'XMAS-02', byHolder: '李小華', byUser: false, manual: true, prize: null }, b: { id: 's', at: AT, by: 'XMAS-01', byHolder: '王大明', byUser: false, manual: false, prize: null } } },
     { empNo: '002', name: '李小華', plant: '台中廠', dept: '資訊室', adhoc: false, former: null, passes: { a: { id: 's', at: AT, by: 'XMAS-01', byHolder: '', byUser: false, manual: false, prize: null } } },
     { empNo: '004', name: '林美玲', plant: '高雄廠', dept: '資訊室', adhoc: true, former: null, passes: { a: { id: 's', at: AT, by: 'XMAS-01', byHolder: '', byUser: false, manual: false, prize: null } } },
-    { empNo: '005', name: '張志明', plant: '高雄廠', dept: '資訊室', adhoc: false, former: 'inactive', passes: { b: { id: 's', at: AT, by: 'XMAS-01', byHolder: '', byUser: false, manual: false, prize: null } } },
+    { empNo: '005', name: '張志明', plant: '高雄廠', dept: '資訊室', adhoc: true, former: 'inactive', passes: { b: { id: 's', at: AT, by: 'XMAS-01', byHolder: '', byUser: false, manual: false, prize: null } } },
     { empNo: '006', name: '周小芬', plant: '高雄廠', dept: '資訊室', adhoc: false, former: 'out_of_scope', passes: { a: { id: 's', at: AT, by: 'XMAS-01', byHolder: '', byUser: false, manual: false, prize: null } } },
   ],
   voids: [
@@ -57,7 +57,7 @@ describe('buildRosterWorkbook', () => {
       ['台中廠', '資訊室', '001023', '王小明', '已通過', '2026/12/24 18:30', 'XMAS-01', '王大明', '', '', ''],
       ['台中廠', '資訊室', '002', '李小華', '未通過', '', '', '', '', '', ''],
       ['高雄廠', '資訊室', '004', '林美玲', '未通過', '', '', '', '', '是', ''],
-      ['高雄廠', '資訊室', '005', '張志明', '已通過', '2026/12/24 18:30', 'XMAS-01', '', '', '', '已停用'],
+      ['高雄廠', '資訊室', '005', '張志明', '已通過', '2026/12/24 18:30', 'XMAS-01', '', '', '是', '已停用'],
       ['高雄廠', '資訊室', '006', '周小芬', '未通過', '', '', '', '', '', '不在目前名單'],
     ]);
     expect(ws.C3).toMatchObject({ t: 's', v: '001023' });

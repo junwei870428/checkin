@@ -254,7 +254,7 @@ export default function RosterTab({ event, reload }: EventTabProps) {
                   <TableCell>
                     {p.name}
                     {p.adhoc && (
-                      <Chip size="small" color="warning" variant="outlined" label="臨時加入" sx={{ ml: 1 }} onDelete={() => setRemoveTarget(p)} />
+                      <Chip size="small" color="warning" variant="outlined" label="臨時加入" sx={{ ml: 1 }} onDelete={p.former ? undefined : () => setRemoveTarget(p)} />
                     )}
                     {p.former && <Chip size="small" variant="outlined" label={ROSTER_FORMER_TEXT[p.former]} sx={{ ml: 1 }} />}
                   </TableCell>

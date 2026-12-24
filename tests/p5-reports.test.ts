@@ -243,14 +243,14 @@ describe('GET /api/events/:id/roster', () => {
 });
 
 describe('臨時加入的人員', () => {
-  it('名單標出只因為臨時加入才在範圍內的人，三支報表的人數都算進去；停用後改標示已停用', async () => {
+  it('名單標出只因為臨時加入才在範圍內的人，三支報表的人數都算進去；停用後仍標臨時加入，另外標示已停用', async () => {
     const { env, owner, ev } = await setup();
     await setScope(env, ev.id, { type: 'plants', plants: ['台中廠'] });
     await env.DB.prepare('INSERT INTO event_adhoc_members (event_id, emp_no) VALUES (?, ?), (?, ?), (?, ?)').bind(ev.id, '004', ev.id, '002', ev.id, '005').run();
     const cookie = owner.cookie;
     const r = (await call<EventRoster>(env, 'GET', `/api/events/${ev.id}/roster`, { cookie })).json;
     expect(r.people.map(p => [p.empNo, p.adhoc, p.former])).toEqual([
-      ['003', false, null], ['001', false, null], ['002', false, null], ['004', true, null], ['005', false, 'inactive'],
+      ['003', false, null], ['001', false, null], ['002', false, null], ['004', true, null], ['005', true, 'inactive'],
     ]);
     const s = (await call<EventSummary>(env, 'GET', `/api/events/${ev.id}/summary?total=1`, { cookie })).json;
     expect([s.total, s.stations.map(x => x.passed)]).toEqual([5, [4, 1]]);
