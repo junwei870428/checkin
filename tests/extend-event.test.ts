@@ -67,6 +67,23 @@ describe('活動結束後延長結束時間', () => {
     expect((await s.scan('001')).json).toMatchObject({ status: 'ok', rehearsal: false, passedCount: 1 });
   });
 
+  it('手機在延長前就收起來，過了原本的失效時間才拿出來用：不用重新登入；沒延長的話就是失效', async () => {
+    const endAt = Date.now() + 30 * MIN;
+    const s = await setup({ endAt });
+    const login = await call(s.env, 'POST', '/api/auth/staff-login', { body: { account: s.staff.account, pin: s.staff.pin } });
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const clock = vi.spyOn(Date, 'now');
+    const wakeAt = endAt + GRACE + HOUR;
+
+    clock.mockReturnValue(wakeAt);
+    expect((await s.scan('001', cookie)).status).toBe(401);
+
+    clock.mockReturnValue(endAt + MIN);
+    expect((await s.put({ endAt: endAt + 6 * HOUR })).status).toBe(200);
+    clock.mockReturnValue(wakeAt);
+    expect((await s.scan('001', cookie)).json).toMatchObject({ status: 'ok' });
+  });
+
   it('剛好滿 2 小時就不能延長，跟報到帳號失效是同一刻，失效的帳號不會復活', async () => {
     const endAt = Date.now() - HOUR;
     const s = await setup({ endAt });
@@ -100,6 +117,15 @@ describe('活動結束後延長結束時間', () => {
     expect(res.json.error.message).toBe(message);
     expect(await s.detail()).toEqual(s.before);
     expect(await s.logs()).toEqual([]);
+  });
+
+  it('選關卡頁只問活動時間：不會帶回任何報到紀錄', async () => {
+    const s = await setup({ endAt: Date.now() + HOUR });
+    expect((await s.scan('001')).json).toMatchObject({ status: 'ok' });
+    const all = await call<PassedSnapshot>(s.env, 'GET', '/api/checkin/passed', { cookie: s.staff.cookie });
+    expect(all.json.items).toHaveLength(1);
+    const res = await call<PassedSnapshot>(s.env, 'GET', `/api/checkin/passed?after=${Number.MAX_SAFE_INTEGER}`, { cookie: s.staff.cookie });
+    expect(res.json).toMatchObject({ event: { endAt: s.before.endAt }, items: [] });
   });
 
   it('只改名稱時結束時間不變，不算延長', async () => {

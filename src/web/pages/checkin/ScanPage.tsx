@@ -15,7 +15,7 @@ import { isPrizeMode, STAFF_GRACE_HOURS } from '../../../shared/event';
 import { api, ApiError } from '../../api';
 import { useAuth } from '../../auth';
 import { CameraPanel } from '../../components/checkin/CameraPanel';
-import { errorMessage, loadCheckinContext, updateCachedCount, useLoad } from '../../components/checkin/data';
+import { errorMessage, fetchCheckinContext, loadCheckinContext, updateCachedCount, useLoad } from '../../components/checkin/data';
 import { FailedList } from '../../components/checkin/FailedList';
 import { feedback, primeAudio } from '../../components/checkin/feedback';
 import { useKeepAlive } from '../../components/checkin/keepAlive';
@@ -114,7 +114,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     const summary = replaySummary(outcomes);
     notify(summary.message, summary.severity);
   }, [update, station, ctx.stations, phase, notify]);
-  const off = useOffline(session, ctx.event, onReplay);
+  const off = useOffline(session, ctx.event, onReplay, setPhase);
   const pendingHere = off.queue.filter(q => q.stationId === station.id).length;
 
   useEffect(() => {
@@ -128,7 +128,8 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
   }, []);
 
   const syncContext = useCallback(() => {
-    loadCheckinContext(session)
+    // 連不上時不用存檔的舊資料，不然剛延長的活動又會變回已結束
+    fetchCheckinContext(session)
       .then(c => {
         setPhase(c.phase);
         const s = c.stations.find(x => x.id === station.id);

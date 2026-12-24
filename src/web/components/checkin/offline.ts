@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CheckinPerson, PassedSnapshot, ScanRequest, ScanResponse } from '../../../shared/checkin';
+import { eventPhase, type EventPhase } from '../../../shared/event';
 import { api, ApiError } from '../../api';
 import type { OfflineData } from './offlineDecide';
 import { uploadQueue, type FailedItem, type OfflineStore, type QueueItem, type ReplayOutcome } from './offlineQueue';
@@ -33,7 +34,12 @@ function toPassed(items: Array<[string, string]>): Map<string, Set<string>> {
   return m;
 }
 
-export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot['event'], onReplay: (outcomes: ReplayOutcome[]) => void) {
+export function useOffline(
+  session: CheckinSession,
+  initialEvent: PassedSnapshot['event'],
+  onReplay: (outcomes: ReplayOutcome[]) => void,
+  setPhase: (phase: EventPhase) => void,
+) {
   const { apiBase, cacheKey } = session;
   const [online, setOnline] = useState(true);
   const [event, setEvent] = useState(initialEvent);
@@ -105,6 +111,7 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
     offsetRef.current = s.serverNow - Date.now();
     if (!full && s.rehearsal !== data.current.rehearsal) return refresh(true);
     setEvent(e => (e.startAt === s.event.startAt && e.endAt === s.event.endAt && e.rehearsal === s.event.rehearsal ? e : s.event));
+    setPhase(eventPhase(s.event, s.serverNow));
     if (full) passedItems.current = [];
     passedItems.current.push(...s.items);
     data.current.passed = toPassed(passedItems.current);
@@ -113,7 +120,7 @@ export function useOffline(session: CheckinSession, initialEvent: PassedSnapshot
     lastPoll.current = Date.now();
     savePassed();
     if (s.roster !== roster.current) await loadPeople(s.roster).catch(() => {});
-  }, [apiBase, savePassed, loadPeople]);
+  }, [apiBase, savePassed, loadPeople, setPhase]);
 
   const flush = useCallback(async () => {
     if (flushing.current || !storeRef.current.queue.length) return;

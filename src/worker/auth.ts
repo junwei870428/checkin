@@ -1,6 +1,6 @@
 import type { MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { STAFF_GRACE_MS } from '../shared/event';
+import { RETAIN_MS, STAFF_GRACE_MS } from '../shared/event';
 import type { BadgeEventChoice } from '../shared/types';
 import { b64urlDecode, b64urlEncode, hashSecret, hmacSha256, timingSafeEqual, verifySecret } from './crypto';
 import { apiError, type AppEnv, type Bindings } from './env';
@@ -126,10 +126,13 @@ export async function staffLogin(env: Bindings, account: string, pin: string, no
   return staffSession(row!, now);
 }
 
+const staffExpired = (endAt: number, now: number) => endAt + STAFF_GRACE_MS <= now;
+/** Cookie 留到活動資料刪除為止，能不能用由 staffExpired 每次照目前的結束時間判斷：活動延長後才喚醒的手機不用重新登入 */
+const staffCookieExp = (endAt: number) => endAt + RETAIN_MS;
+
 function staffSession(row: { id: string; session_ver: number; end_at: number }, now: number): LoginResult {
-  const exp = row.end_at + STAFF_GRACE_MS;
-  if (exp <= now) return { ok: false, code: 'ended', message: '活動已結束，報到帳號已失效' };
-  return { ok: true, payload: { t: 's', id: row.id, ver: row.session_ver, exp } };
+  if (staffExpired(row.end_at, now)) return { ok: false, code: 'ended', message: '活動已結束，報到帳號已失效' };
+  return { ok: true, payload: { t: 's', id: row.id, ver: row.session_ver, exp: staffCookieExp(row.end_at) } };
 }
 
 interface BadgeStaffRow {
@@ -204,8 +207,8 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
       'SELECT s.event_id, s.account, s.holder, s.disabled, s.session_ver, e.end_at FROM staff_accounts s JOIN events e ON e.id = s.event_id WHERE s.id = ?',
     ).bind(p.id).first<{ event_id: string; account: string; holder: string; disabled: number; session_ver: number; end_at: number }>();
     if (!s || s.disabled || s.session_ver !== p.ver) return unauth();
-    exp = s.end_at + STAFF_GRACE_MS;
-    if (exp <= now) return unauth('活動已結束，報到帳號已失效');
+    if (staffExpired(s.end_at, now)) return unauth('活動已結束，報到帳號已失效');
+    exp = staffCookieExp(s.end_at);
     c.set('auth', { t: 's', id: p.id, eventId: s.event_id, account: s.account, holder: s.holder });
   }
   await next();

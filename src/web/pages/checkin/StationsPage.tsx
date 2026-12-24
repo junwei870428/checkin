@@ -5,7 +5,7 @@ import RedeemIcon from '@mui/icons-material/Redeem';
 import { Alert, Box, Button, CardActionArea, Container, Paper, Stack, Typography } from '@mui/material';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth';
-import { loadCheckinContext, useLoad } from '../../components/checkin/data';
+import { loadCheckinContext, useEventPoll, useLoad } from '../../components/checkin/data';
 import { primeAudio } from '../../components/checkin/feedback';
 import { pendingCount } from '../../components/checkin/offlineStorage';
 import { PhaseAlert } from '../../components/checkin/PhaseAlert';
@@ -17,6 +17,7 @@ export default function StationsPage() {
   const { logout } = useAuth();
   const navigate = useNavigate();
   const { state, retry } = useLoad(() => loadCheckinContext(session));
+  const live = useEventPoll(session);
   const pending = pendingCount(session.cacheKey);
 
   const pick = (stationId: string) => {
@@ -36,7 +37,7 @@ export default function StationsPage() {
       )}
       {state.status === 'ready' && (
         <>
-          <PhaseAlert phase={state.data.phase} startAt={state.data.event.startAt} backend={!!session.backTo} />
+          <PhaseAlert phase={(live ?? state.data).phase} startAt={(live ?? state.data).event.startAt} backend={!!session.backTo} />
           {pending > 0 && (
             <Alert severity="warning" sx={{ mb: 2 }}>這台裝置還有 {pending} 筆離線紀錄沒有上傳，請選一個關卡進入掃描畫面，才會開始上傳</Alert>
           )}
