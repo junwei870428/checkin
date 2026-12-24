@@ -64,8 +64,8 @@ export default function BoardPage() {
       loading = false;
       if (stop) return;
       if (again) { again = false; void load(); return; }
-      // 有即時通知時只偶爾檢查（活動時間等設定變更、漏掉通知時補救），沒有就每 3 秒檢查
-      timer = setTimeout(load, live ? BOARD_LIVE_POLL_MS : BOARD_POLL_MS);
+      // 有即時通知時只偶爾檢查（活動時間等設定變更、漏掉通知時補救），沒有通知或剛讀取失敗時每 3 秒檢查
+      timer = setTimeout(load, live && !missed ? BOARD_LIVE_POLL_MS : BOARD_POLL_MS);
     };
 
     let ws: WebSocket | null = null;
