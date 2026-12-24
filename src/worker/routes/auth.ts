@@ -38,7 +38,7 @@ export const authRoutes = new Hono<AppEnv>()
     const b = await c.req.json().catch(() => null);
     const empNo = parseEmpNo(b?.empNo);
     if (!empNo) return apiError(c, 400, 'bad_request', '請掃描識別證上的 QR code');
-    const r = await badgeLogin(c.env, empNo, typeof b?.eventId === 'string' ? b.eventId : null, Date.now());
+    const r = await badgeLogin(c.env, empNo, typeof b?.eventId === 'string' ? b.eventId : null, c.req.header('CF-Connecting-IP') ?? '', Date.now());
     if (!r.ok) return apiError(c, LOGIN_STATUS[r.code], r.code, r.message);
     if ('choose' in r) return c.json<BadgeLoginResponse>({ choose: r.choose });
     const s = r.staff;

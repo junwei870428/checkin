@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuditLog } from '../src/shared/audit';
 import { RETAIN_MS, STAFF_GRACE_MS } from '../src/shared/event';
 import type { Me } from '../src/shared/types';
@@ -252,6 +252,97 @@ describe('POST /api/auth/badge-login', () => {
     await badge(env, { empNo: '11107017' });
     const logs = await call<AuditLog[]>(env, 'GET', '/api/audit-logs', { cookie: admin.cookie });
     expect(logs.json).toMatchObject([{ actor: '陳志明（XMAS-01）', action: 'badge_login', target: '聖誕晚會（XMAS）：XMAS-01 陳志明（11107017）' }]);
+  });
+});
+
+describe('識別證登入防亂試', () => {
+  const MINUTE = 60_000;
+  const EMP_NO = '11107017';
+  const HOME = '203.0.113.7';
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function setup() {
+    // 台灣時間 18:00
+    let now = Date.UTC(2027, 2, 6, 10, 0);
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const env = makeEnv();
+    const owner = await seedUser(env);
+    const ev = await seedEvent(env, { ownerId: owner.id, startAt: now - HOUR, endAt: now + 4 * HOUR });
+    const staff = await seedStaff(env, { eventId: ev.id, account: 'XMAS-01', empNo: EMP_NO });
+    const badge = (empNo: string, ip = HOME) => call(env, 'POST', '/api/auth/badge-login', { body: { empNo }, headers: { 'CF-Connecting-IP': ip } });
+    const guess = async (times: number, ip?: string) => {
+      const codes: string[] = [];
+      for (let i = 0; i < times; i++) codes.push((await badge(`9${i}`, ip)).json.error.code);
+      return codes;
+    };
+    return { env, owner, staff, badge, guess, wait: (ms: number) => { now += ms; } };
+  }
+
+  it('同一個來源失敗 10 次就擋 15 分鐘，這段時間正確的識別證也不能登入；其他來源與帳號加 PIN 碼不受影響，時間到就恢復', async () => {
+    const { env, staff, badge, guess, wait } = await setup();
+    expect(await guess(9)).toEqual(Array(9).fill('invalid'));
+    const tenth = await badge('99999999');
+    expect(tenth.status).toBe(401);
+    expect(tenth.json.error).toEqual({ code: 'locked', message: '嘗試次數過多，請於 18:15 後再試，或改用帳號與 PIN 碼登入' });
+
+    wait(15 * MINUTE - 1);
+    expect(await guess(3)).toEqual(['locked', 'locked', 'locked']);
+    const refused = await badge(EMP_NO);
+    expect(refused.status).toBe(401);
+    expect(refused.json.error).toEqual(tenth.json.error);
+    expect(refused.headers.get('set-cookie')).toBeNull();
+    expect((await badge(EMP_NO, '203.0.113.8')).status).toBe(200);
+    const pin = await call(env, 'POST', '/api/auth/staff-login', { body: { account: 'XMAS-01', pin: staff.pin }, headers: { 'CF-Connecting-IP': HOME } });
+    expect(pin.status).toBe(200);
+
+    wait(1);
+    expect((await badge(EMP_NO)).status).toBe(200);
+    expect(await guess(9)).toEqual(Array(9).fill('invalid'));
+  });
+
+  it('登入成功不會把失敗次數歸零：手上有一張能用的識別證也不能一直試別人的', async () => {
+    const { badge, guess } = await setup();
+    await guess(9);
+    expect((await badge(EMP_NO)).status).toBe(200);
+    expect(await guess(1)).toEqual(['locked']);
+  });
+
+  it('成功登入與要選活動的回應都不算失敗：會場很多支手機從同一個網路登入不會被擋', async () => {
+    const { env, owner, badge } = await setup();
+    const all = () => Promise.all(Array.from({ length: 20 }, () => badge(EMP_NO)));
+    expect((await all()).map(r => r.status)).toEqual(Array(20).fill(200));
+    const spring = await seedEvent(env, { ownerId: owner.id, code: 'SPRING' });
+    await seedStaff(env, { eventId: spring.id, account: 'SPRING-01', empNo: EMP_NO });
+    expect((await all()).map(r => r.json.choose?.length)).toEqual(Array(20).fill(2));
+  });
+
+  it('同時送出 20 個猜的工號：只有前 9 個得到答案，之後正確的識別證也被擋', async () => {
+    const { badge } = await setup();
+    const codes = (await Promise.all(Array.from({ length: 20 }, (_, i) => badge(`9${i}`)))).map(r => r.json.error.code);
+    expect(codes.filter(c => c === 'invalid')).toHaveLength(9);
+    expect(codes.filter(c => c === 'locked')).toHaveLength(11);
+    const res = await badge(EMP_NO);
+    expect(res.json.error.code).toBe('locked');
+    expect(res.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('偶爾掃錯不會累積一整天：第一次失敗過了 15 分鐘就重新算', async () => {
+    const { guess, wait } = await setup();
+    expect(await guess(9)).toEqual(Array(9).fill('invalid'));
+    wait(15 * MINUTE);
+    expect(await guess(9)).toEqual(Array(9).fill('invalid'));
+    expect(await guess(1)).toEqual(['locked']);
+  });
+
+  it('IPv6 同一個 /64 網段換位址也算同一個來源，不同網段分開算', async () => {
+    const { badge, guess } = await setup();
+    expect(await guess(5, '2001:db8:1::1')).toEqual(Array(5).fill('invalid'));
+    expect(await guess(5, '2001:db8:1:0:aaaa:bbbb:cccc:dddd')).toEqual([...Array(4).fill('invalid'), 'locked']);
+    expect((await badge(EMP_NO, '2001:db8:1::2')).json.error.code).toBe('locked');
+    expect((await badge(EMP_NO, '2001:db8:1:1::1')).status).toBe(200);
   });
 });
 

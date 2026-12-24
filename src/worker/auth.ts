@@ -8,6 +8,7 @@ import { apiError, type AppEnv, type Bindings } from './env';
 export const COOKIE_NAME = 'ck_session';
 export const MAX_FAILS = 5;
 export const LOCK_MS = 15 * 60_000;
+const BADGE_MAX_FAILS = 10;
 export const USER_SESSION_MS = 12 * 3600_000;
 
 export interface SessionPayload {
@@ -152,25 +153,50 @@ export type BadgeLoginResult =
   | { ok: true; payload: SessionPayload; staff: BadgeStaffRow }
   | { ok: true; choose: BadgeEventChoice[] };
 
-export async function badgeLogin(env: Bindings, empNo: string, eventId: string | null, now: number): Promise<BadgeLoginResult> {
-  const { results } = await env.DB.prepare(
-    `SELECT s.id, s.account, s.holder, s.session_ver, e.id AS event_id, e.name, e.code, e.start_at, e.end_at
-       FROM staff_accounts s JOIN events e ON e.id = s.event_id
-      WHERE s.emp_no = ? AND s.disabled = 0 AND e.badge_login = 1
-      ORDER BY e.start_at, e.id`,
-  ).bind(empNo).all<BadgeStaffRow>();
-  const open = results.flatMap(staff => {
-    const r = staffSession(staff, now);
-    return r.ok && (eventId === null || staff.event_id === eventId) ? [{ staff, payload: r.payload }] : [];
-  });
+/** 計算失敗次數的來源：IPv6 一個用戶通常拿到整段 /64，換位址也算同一個來源 */
+function badgeSource(ip: string): string {
+  if (!ip.includes(':')) return ip;
+  const [head, tail = []] = ip.split('::').map(s => s.split(':').filter(Boolean));
+  return [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail].slice(0, 4).join(':');
+}
+
+const BADGE_STAFF = `FROM staff_accounts s JOIN events e ON e.id = s.event_id
+      WHERE s.emp_no = ? AND s.disabled = 0 AND e.badge_login = 1 AND e.end_at > ? AND (? IS NULL OR e.id = ?)`;
+
+export async function badgeLogin(env: Bindings, empNo: string, eventId: string | null, ip: string, now: number): Promise<BadgeLoginResult> {
+  const source = badgeSource(ip);
+  const staffBinds = [empNo, now - STAFF_GRACE_MS, eventId, eventId];
+  // 找帳號和記失敗放在同一個交易，同時送出很多請求也會一個一個算，第 10 次失敗之後的都擋下來
+  const [, counter, staff] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO badge_login_fails (source, fails, expires_at)
+       SELECT ?, 1, ? WHERE NOT EXISTS (SELECT 1 ${BADGE_STAFF})
+       ON CONFLICT (source) DO UPDATE
+          SET fails = CASE WHEN expires_at <= ? THEN 1 ELSE fails + 1 END,
+              expires_at = CASE WHEN expires_at <= ? OR fails + 1 >= ${BADGE_MAX_FAILS} THEN excluded.expires_at ELSE expires_at END
+        WHERE expires_at <= ? OR fails < ${BADGE_MAX_FAILS}`,
+    ).bind(source, now + LOCK_MS, ...staffBinds, now, now, now),
+    env.DB.prepare(`SELECT expires_at FROM badge_login_fails WHERE source = ? AND fails >= ${BADGE_MAX_FAILS} AND expires_at > ?`).bind(source, now),
+    env.DB.prepare(
+      `SELECT s.id, s.account, s.holder, s.session_ver, e.id AS event_id, e.name, e.code, e.start_at, e.end_at
+       ${BADGE_STAFF}
+       ORDER BY e.start_at, e.id`,
+    ).bind(...staffBinds),
+  ]);
+  const [locked] = counter.results as Array<{ expires_at: number }>;
+  if (locked) {
+    return { ok: false, code: 'locked', message: `嘗試次數過多，請於 ${fmtTaipeiTime(locked.expires_at)} 後再試，或改用帳號與 PIN 碼登入` };
+  }
+  const open = staff.results as BadgeStaffRow[];
   if (open.length === 0) return { ok: false, code: 'invalid', message: '這個工號不能用識別證登入，請改用帳號與 PIN 碼登入' };
   if (open.length > 1) {
     return {
       ok: true,
-      choose: open.map(({ staff: s }) => ({ eventId: s.event_id, eventName: s.name, startAt: s.start_at, endAt: s.end_at, account: s.account })),
+      choose: open.map(s => ({ eventId: s.event_id, eventName: s.name, startAt: s.start_at, endAt: s.end_at, account: s.account })),
     };
   }
-  return { ok: true, ...open[0] };
+  const r = staffSession(open[0], now);
+  return r.ok ? { ...r, staff: open[0] } : r;
 }
 
 export async function issueCookie(c: Parameters<MiddlewareHandler<AppEnv>>[0], p: SessionPayload) {

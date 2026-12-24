@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { RETAIN_MS } from '../src/shared/event';
 import type { Bindings } from '../src/worker/env';
 import { runRetention } from '../src/worker/retention';
-import { makeEnv, seedEmployees, seedEvent, seedScan, seedStaff, seedUser } from './helpers/d1';
+import { call, makeEnv, seedEmployees, seedEvent, seedScan, seedStaff, seedUser } from './helpers/d1';
 
 const NOW = Date.now();
 
@@ -86,6 +86,23 @@ describe('runRetention', () => {
     await runRetention(env, NOW);
     expect(await rows(env, old.id)).toEqual(GONE);
     expect(await rows(env, recent.id)).toEqual({ scans: 10, staff_accounts: 1, event_members: 2, event_adhoc_members: 1, prizes: 1, stations: 2, board_images: 1, events: 1 });
+  });
+
+  it('清掉過期的識別證登入失敗次數，還在擋的來源繼續擋', async () => {
+    const env = makeEnv();
+    const guess = (ip: string) => call(env, 'POST', '/api/auth/badge-login', { body: { empNo: '99999999' }, headers: { 'CF-Connecting-IP': ip } });
+    const sources = async () => (await env.DB.prepare('SELECT source FROM badge_login_fails ORDER BY source').all<{ source: string }>()).results.map(r => r.source);
+    await guess('203.0.113.1');
+    await env.DB.prepare('UPDATE badge_login_fails SET expires_at = ?').bind(NOW).run();
+    for (let i = 0; i < 10; i++) await guess('203.0.113.2');
+    expect(await sources()).toEqual(['203.0.113.1', '203.0.113.2']);
+
+    await runRetention(env, NOW);
+    expect(await sources()).toEqual(['203.0.113.2']);
+    expect((await guess('203.0.113.2')).json.error.code).toBe('locked');
+
+    await runRetention(env, NOW + 3600_000);
+    expect(await sources()).toEqual([]);
   });
 
   it('每次最多 40 個查詢、每個語句最多刪 1,000 列，刪不完的下一次繼續', async () => {
