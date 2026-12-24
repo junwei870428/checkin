@@ -39,7 +39,7 @@ describe('報到端定期回報，後台帳號清單顯示最後連線', () => {
     await seedStaff(s.env, { eventId: s.ev.id, account: 'XMAS-02' });
     expect((await s.report(s.gift, 3)).status).toBe(200);
     expect((await s.list()).map(x => [x.account, x.lastSeen])).toEqual([
-      ['XMAS-01', { at: T0, station: '領取禮品', pending: 3 }],
+      ['XMAS-01', { agoMs: 0, station: '領取禮品', pending: 3 }],
       ['XMAS-02', null],
     ]);
   });
@@ -49,10 +49,10 @@ describe('報到端定期回報，後台帳號清單顯示最後連線', () => {
     await s.report(s.checkin, 0);
     vi.setSystemTime(T0 + MIN - 1);
     await s.report(s.gift, 2);
-    expect(await s.lastSeen()).toEqual({ at: T0, station: '入場報到', pending: 0 });
+    expect(await s.lastSeen()).toEqual({ agoMs: MIN - 1, station: '入場報到', pending: 0 });
     vi.setSystemTime(T0 + MIN);
     await s.report(s.gift, 2);
-    expect(await s.lastSeen()).toEqual({ at: T0 + MIN, station: '領取禮品', pending: 2 });
+    expect(await s.lastSeen()).toEqual({ agoMs: 0, station: '領取禮品', pending: 2 });
   });
 
   it('補送完馬上關掉手機，後台不會一直顯示還有紀錄沒上傳', async () => {
@@ -60,17 +60,17 @@ describe('報到端定期回報，後台帳號清單顯示最後連線', () => {
     await s.report(s.checkin, 3);
     vi.setSystemTime(T0 + 10 * SEC);
     await s.report(s.checkin, 0);
-    expect(await s.lastSeen()).toEqual({ at: T0 + 10 * SEC, station: '入場報到', pending: 0 });
+    expect(await s.lastSeen()).toEqual({ agoMs: 0, station: '入場報到', pending: 0 });
   });
 
   it('登入後還沒選關卡就看得到登入過，選了關卡馬上顯示是哪一關', async () => {
     const s = await setup();
     expect(await s.lastSeen()).toBeNull();
     await call(s.env, 'POST', '/api/auth/staff-login', { body: { account: 'XMAS-01', pin: '111111' } });
-    expect(await s.lastSeen()).toEqual({ at: T0, station: null, pending: 0 });
+    expect(await s.lastSeen()).toEqual({ agoMs: 0, station: null, pending: 0 });
     vi.setSystemTime(T0 + 5 * SEC);
     await s.report(s.checkin, 0);
-    expect(await s.lastSeen()).toEqual({ at: T0 + 5 * SEC, station: '入場報到', pending: 0 });
+    expect(await s.lastSeen()).toEqual({ agoMs: 0, station: '入場報到', pending: 0 });
   });
 
   it('掃識別證登入也算登入過，PIN 碼輸錯不算', async () => {
@@ -78,7 +78,7 @@ describe('報到端定期回報，後台帳號清單顯示最後連線', () => {
     await call(s.env, 'POST', '/api/auth/staff-login', { body: { account: 'XMAS-01', pin: '999999' } });
     expect(await s.lastSeen()).toBeNull();
     await call(s.env, 'POST', '/api/auth/badge-login', { body: { empNo: '001023' } });
-    expect(await s.lastSeen()).toEqual({ at: T0, station: null, pending: 0 });
+    expect(await s.lastSeen()).toEqual({ agoMs: 0, station: null, pending: 0 });
   });
 
   it('再次登入不會蓋掉上次回報的關卡與沒上傳的筆數', async () => {
@@ -86,7 +86,7 @@ describe('報到端定期回報，後台帳號清單顯示最後連線', () => {
     await s.report(s.checkin, 3);
     vi.setSystemTime(T0 + 10 * MIN);
     await call(s.env, 'POST', '/api/auth/staff-login', { body: { account: 'XMAS-01', pin: '111111' } });
-    expect(await s.lastSeen()).toEqual({ at: T0, station: '入場報到', pending: 3 });
+    expect(await s.lastSeen()).toEqual({ agoMs: 10 * MIN, station: '入場報到', pending: 3 });
   });
 
   it('停用、改使用人之後，回傳的帳號仍帶著最後連線', async () => {
@@ -94,7 +94,7 @@ describe('報到端定期回報，後台帳號清單顯示最後連線', () => {
     await s.report(s.checkin, 1);
     for (const body of [{ holder: '李小華' }, { action: 'disable' }]) {
       const res = await call<StaffAccount>(s.env, 'PATCH', `/api/staff/${s.staff.id}`, { cookie: s.owner.cookie, body });
-      expect(res.json.lastSeen).toEqual({ at: T0, station: '入場報到', pending: 1 });
+      expect(res.json.lastSeen).toEqual({ agoMs: 0, station: '入場報到', pending: 1 });
     }
   });
 
@@ -104,7 +104,7 @@ describe('報到端定期回報，後台帳號清單顯示最後連線', () => {
     await s.env.DB.prepare("UPDATE stations SET name = '領紅包' WHERE id = ?").bind(s.gift).run();
     expect((await s.lastSeen())!.station).toBe('領紅包');
     await s.env.DB.prepare('DELETE FROM stations WHERE id = ?').bind(s.gift).run();
-    expect(await s.lastSeen()).toEqual({ at: T0, station: null, pending: 0 });
+    expect(await s.lastSeen()).toEqual({ agoMs: 0, station: null, pending: 0 });
   });
 });
 
@@ -160,7 +160,7 @@ describe('fmtAgo', () => {
     [HOUR, '1 小時前'],
     [24 * HOUR - 1, '23 小時前'],
     [24 * HOUR, '1 天前'],
-  ])('相差 %d 毫秒顯示「%s」', (diff, text) => {
-    expect(fmtAgo(T0, T0 + diff)).toBe(text);
+  ])('相差 %d 毫秒顯示「%s」', (ms, text) => {
+    expect(fmtAgo(ms)).toBe(text);
   });
 });

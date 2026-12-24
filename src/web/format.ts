@@ -25,8 +25,8 @@ export function fmtDateTime(t: number): string {
   return `${fmtDate(t)} ${fmtHM(t)}`;
 }
 
-export function fmtAgo(t: number, now: number): string {
-  const min = Math.floor((now - t) / 60_000);
+export function fmtAgo(ms: number): string {
+  const min = Math.floor(ms / 60_000);
   if (min < 1) return '剛剛';
   if (min < 60) return `${min} 分鐘前`;
   const hours = Math.floor(min / 60);

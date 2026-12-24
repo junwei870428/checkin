@@ -166,7 +166,7 @@ export default function StaffTab({ event, reload }: EventTabProps) {
                         : ended ? <Chip size="small" variant="outlined" label="只能上傳離線紀錄" />
                         : <Chip size="small" color="success" label="可使用" />}
                     </TableCell>
-                    <TableCell sx={{ whiteSpace: 'nowrap' }}><LastSeen seen={s.lastSeen} now={now} /></TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}><LastSeen seen={s.lastSeen} /></TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                       {!expired && locked && <Button size="small" disabled={busy} onClick={() => patch(s, 'unlock')}>解鎖</Button>}
                       {!ended && <Button size="small" disabled={busy} onClick={() => setRenameTarget(s)}>更換使用人</Button>}
@@ -200,11 +200,11 @@ export default function StaffTab({ event, reload }: EventTabProps) {
   );
 }
 
-function LastSeen({ seen, now }: { seen: StaffLastSeen | null; now: number }) {
+function LastSeen({ seen }: { seen: StaffLastSeen | null }) {
   if (!seen) return <Box sx={{ color: 'text.secondary' }}>尚未登入</Box>;
   return (
     <>
-      <Box sx={{ color: now - seen.at > STALE_MS ? 'warning.dark' : 'success.main' }}>{fmtAgo(seen.at, now)}・{seen.station ?? '尚未選關卡'}</Box>
+      <Box sx={{ color: seen.agoMs > STALE_MS ? 'warning.dark' : 'success.main' }}>{fmtAgo(seen.agoMs)}・{seen.station ?? '尚未選關卡'}</Box>
       {seen.pending > 0 && <Chip size="small" color="error" label={`還有 ${seen.pending} 筆沒上傳`} sx={{ mt: 0.5, fontWeight: 700 }} />}
     </>
   );

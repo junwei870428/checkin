@@ -24,7 +24,7 @@ const STAFF_COLUMNS = `id, account, holder, emp_no, disabled, lock_until, last_s
 
 const toStaffAccount = (r: StaffRow): StaffAccount => ({
   id: r.id, account: r.account, holder: r.holder, empNo: r.emp_no, disabled: r.disabled === 1, lockUntil: r.lock_until,
-  lastSeen: r.last_seen_at === null ? null : { at: r.last_seen_at, station: r.last_seen_station, pending: r.last_seen_pending },
+  lastSeen: r.last_seen_at === null ? null : { agoMs: Date.now() - r.last_seen_at, station: r.last_seen_station, pending: r.last_seen_pending },
 });
 
 interface Holder {
