@@ -114,7 +114,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
     const summary = replaySummary(outcomes);
     notify(summary.message, summary.severity);
   }, [update, station, ctx.stations, phase, notify]);
-  const off = useOffline(session, ctx.event, onReplay, setPhase);
+  const off = useOffline(session, station.id, ctx.event, onReplay, setPhase);
   const pendingHere = off.queue.filter(q => q.stationId === station.id).length;
 
   useEffect(() => {

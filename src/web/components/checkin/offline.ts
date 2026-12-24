@@ -36,6 +36,7 @@ function toPassed(items: Array<[string, string]>): Map<string, Set<string>> {
 
 export function useOffline(
   session: CheckinSession,
+  stationId: string,
   initialEvent: PassedSnapshot['event'],
   onReplay: (outcomes: ReplayOutcome[]) => void,
   setPhase: (phase: EventPhase) => void,
@@ -107,7 +108,9 @@ export function useOffline(
   }, [savePassed]);
 
   const refresh = useCallback(async (full = false) => {
-    const s = await api.get<PassedSnapshot>(`${apiBase}/passed?after=${full ? 0 : cursor.current}`);
+    // 順便回報這台裝置在哪個關卡、還有幾筆沒上傳，後台的「報到人員帳號」會顯示
+    const pending = storeRef.current.queue.length + storeRef.current.failed.length;
+    const s = await api.get<PassedSnapshot>(`${apiBase}/passed?after=${full ? 0 : cursor.current}&station=${encodeURIComponent(stationId)}&pending=${pending}`);
     offsetRef.current = s.serverNow - Date.now();
     if (!full && s.rehearsal !== data.current.rehearsal) return refresh(true);
     setEvent(e => (e.startAt === s.event.startAt && e.endAt === s.event.endAt && e.rehearsal === s.event.rehearsal ? e : s.event));
@@ -120,7 +123,7 @@ export function useOffline(
     lastPoll.current = Date.now();
     savePassed();
     if (s.roster !== roster.current) await loadPeople(s.roster).catch(() => {});
-  }, [apiBase, savePassed, loadPeople, setPhase]);
+  }, [apiBase, stationId, savePassed, loadPeople, setPhase]);
 
   const flush = useCallback(async () => {
     if (flushing.current || !storeRef.current.queue.length) return;
@@ -157,9 +160,11 @@ export function useOffline(
 
   useEffect(() => {
     const tick = () => {
-      if (storeRef.current.queue.length) void flush();
-      else if (!onlineRef.current) refresh().then(() => setOn(true)).catch(() => {});
-      else if (Date.now() - lastPoll.current >= POLL_MS) refresh().catch(e => { if (isNetworkError(e)) setOn(false); });
+      const queued = storeRef.current.queue.length > 0;
+      if (queued) void flush();
+      if (!onlineRef.current) {
+        if (!queued) refresh().then(() => setOn(true)).catch(() => {});
+      } else if (Date.now() - lastPoll.current >= POLL_MS) refresh().catch(e => { if (isNetworkError(e)) setOn(false); });
     };
     const t = setInterval(tick, PROBE_MS);
     window.addEventListener('online', tick);
