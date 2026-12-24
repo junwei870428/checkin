@@ -158,7 +158,7 @@ export function BoardView({ data, offline = false, preview = false, imageUrl, re
         </Box>
 
         {t.ticker && <Ticker text={t.ticker} />}
-        <Reveal mode={t.reveal} claims={claims} demo={revealDemo} />
+        <Reveal mode={t.reveal} claims={claims} showDept={t.showDept} demo={revealDemo} />
       </Screen>
     </Pal.Provider>
   );
@@ -213,7 +213,7 @@ const zoom = keyframes`0% { transform: scale(.6); opacity: 0 } 70% { transform: 
 const CONFETTI = Array.from({ length: 48 }, (_, i) => ({ left: (i * 37) % 100, delay: (i % 12) * 0.25, dur: 3 + (i % 5) * 0.6, size: 10 + (i % 4) * 4 }));
 
 /** 有人新得獎時全螢幕顯示；同時多人得獎就依序播。mode 是 none 時不打斷 */
-function Reveal({ mode, claims, demo }: { mode: BoardReveal; claims: Claim[]; demo: number }) {
+function Reveal({ mode, claims, showDept, demo }: { mode: BoardReveal; claims: Claim[]; showDept: boolean; demo: number }) {
   const seen = useRef<Set<string> | null>(null);
   const [queue, setQueue] = useState<Claim[]>([]);
   const ids = claims.map(c => `${c.key}:${c.at}`).join(',');
@@ -240,10 +240,10 @@ function Reveal({ mode, claims, demo }: { mode: BoardReveal; claims: Claim[]; de
     return () => clearTimeout(t);
   }, [cur]);
   if (!cur || mode === 'none') return null;
-  return <RevealCard key={`${cur.key}:${cur.at}:${demo}`} claim={cur} roll={roll} names={claims.map(c => c.winnerName ?? '').filter(Boolean)} />;
+  return <RevealCard key={`${cur.key}:${cur.at}:${demo}`} claim={cur} roll={roll} showDept={showDept} names={claims.map(c => c.winnerName ?? '').filter(Boolean)} />;
 }
 
-function RevealCard({ claim, roll, names }: { claim: Claim; roll: boolean; names: string[] }) {
+function RevealCard({ claim, roll, showDept, names }: { claim: Claim; roll: boolean; showDept: boolean; names: string[] }) {
   const pal = usePal();
   const [rolling, setRolling] = useState(roll);
   const [n, setN] = useState(0);
@@ -279,7 +279,7 @@ function RevealCard({ claim, roll, names }: { claim: Claim; roll: boolean; names
       }}>
         {rolling ? pool[n % pool.length] : claim.winnerName ?? ''}
       </Typography>
-      {!rolling && claim.winnerDept && <Typography sx={{ fontSize: 'min(64px, 7cqh)', fontWeight: 700, color: pal.heroSub }}>{claim.winnerDept}</Typography>}
+      {!rolling && showDept && claim.winnerDept && <Typography sx={{ fontSize: 'min(64px, 7cqh)', fontWeight: 700, color: pal.heroSub }}>{claim.winnerDept}</Typography>}
     </Box>
   );
 }

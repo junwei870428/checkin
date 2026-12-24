@@ -5,6 +5,7 @@ export interface BoardPrize {
   no: number;
   name: string;
   winnerName: string | null;
+  /** 看板設定不顯示部門時一律是 null */
   winnerDept: string | null;
   at: number | null;
 }

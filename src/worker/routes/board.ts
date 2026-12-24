@@ -123,7 +123,7 @@ export const boardRoutes = new Hono<AppEnv>()
     return ns.get(ns.idFromName(id)).fetch(c.req.raw);
   })
 
-  // 公開的唯讀資料：只有獎項、得獎人姓名、部門與看板外觀，不含工號
+  // 公開的唯讀資料：只有獎項、得獎人姓名、部門（設定要顯示才送）與看板外觀，不含工號
   .get('/board/:token', async c => {
     const token = c.req.param('token');
     if (!BOARD_TOKEN.test(token)) return apiError(c, 404, 'not_found', NOT_FOUND);
@@ -149,13 +149,13 @@ export const boardRoutes = new Hono<AppEnv>()
     ).bind(rehearsal ? 1 : 0, ev.id).all<{
       stationId: string; stationName: string; no: number; name: string; winnerName: string | null; winnerDept: string | null; at: number | null;
     }>();
+    const theme = withImages(storedBoardTheme(row.board_theme), await imageIds(db, ev.id));
     const stations: BoardStation[] = [];
     for (const x of results) {
       let st = stations.at(-1);
       if (st?.id !== x.stationId) stations.push((st = { id: x.stationId, name: x.stationName, prizes: [] }));
-      st.prizes.push({ no: x.no, name: x.name, winnerName: x.winnerName, winnerDept: x.winnerDept, at: x.at });
+      st.prizes.push({ no: x.no, name: x.name, winnerName: x.winnerName, winnerDept: theme.showDept ? x.winnerDept : null, at: x.at });
     }
-    const theme = withImages(storedBoardTheme(row.board_theme), await imageIds(db, ev.id));
     const body: BoardData = { event: { name: ev.name }, rehearsal, stations, theme };
     return c.json(body);
   });

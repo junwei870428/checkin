@@ -56,6 +56,16 @@ describe('得獎看板', () => {
     expect(JSON.stringify(res.json)).not.toContain(WANG.empNo);
   });
 
+  it('關閉「顯示得獎人部門」時，公開的看板資料完全不含部門', async () => {
+    const { env, ev, owner, scan, link, board } = await setup();
+    await scan(WANG.empNo, 2);
+    const token = await link();
+    await call(env, 'PUT', `/api/events/${ev.id}/board/theme`, { cookie: owner.cookie, body: { ...DEFAULT_BOARD_THEME, showDept: false } });
+    const res = await board(token);
+    expect(res.json.stations[0].prizes[1]).toEqual({ no: 2, name: '二獎 氣炸鍋', winnerName: WANG.name, winnerDept: null, at: expect.any(Number) });
+    expect(JSON.stringify(res.json)).not.toContain(WANG.dept);
+  });
+
   it('撤銷的紀錄不顯示；演練期間只顯示演練紀錄並標示演練', async () => {
     const { env, ev, gift, scan, link, board } = await setup({ startAt: Date.now() + 3600_000, rehearsal: true });
     await scan(LEE.empNo, 1);
