@@ -4,7 +4,7 @@ import { canExtend, eventPhase, RETAIN_MS, STAFF_GRACE_HOURS, type EventDetail, 
 import { giftModeColumns, giftModeSql } from '../scan';
 import {
   CODE_RE, END_IN_PAST, EXTEND_IN_PAST, GIFT_QUANTITY_MAX, MAX_MEMBERS, MAX_STATIONS, NAME_MAX, STATION_NAME_MAX,
-  type CreateEventBody, type EventListItem, type MembersResult, type PromoteResult, type ScopeGroup, type ScopeOptions, type StationInput, type UpdateEventBody,
+  type CreateEventBody, type EventListItem, type MembersResult, type PromoteResult, type ScopeGroup, type ScopeOptions, type StationInput, type UpdateEventBody, type MembersPreview,
 } from '../../shared/events-admin';
 import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRecord, type EventRow } from '../access';
 import { audit, employeeLabel, eventLabel } from '../audit';
@@ -159,6 +159,31 @@ function parseEmpNos(v: unknown): string[] | string {
   }
   if (out.size > MAX_MEMBERS) return `名單最多 ${MAX_MEMBERS} 人`;
   return [...out];
+}
+
+const MEMBERS_IN_ORDER = '(SELECT emp_no FROM event_members WHERE event_id = ? ORDER BY emp_no)';
+
+async function previewMembers(db: D1Database, eventId: string, empNos: string[]): Promise<MembersPreview> {
+  const list = JSON.stringify(empNos);
+  const [diff, issues] = await db.batch([
+    db.prepare(
+      `SELECT COUNT(*) AS current, COALESCE(SUM(emp_no IN (SELECT value FROM json_each(?))), 0) AS same, json_group_array(emp_no) AS snapshot FROM ${MEMBERS_IN_ORDER}`,
+    ).bind(list, eventId),
+    db.prepare(
+      'SELECT j.value AS emp_no, e.active FROM json_each(?) j LEFT JOIN employees e ON e.emp_no = j.value WHERE e.active IS NOT 1 ORDER BY j.value',
+    ).bind(list),
+  ]);
+  const { current, same, snapshot } = diff.results[0] as { current: number; same: number; snapshot: string };
+  const rows = issues.results as Array<{ emp_no: string; active: number | null }>;
+  return {
+    total: empNos.length,
+    added: empNos.length - same,
+    removed: current - same,
+    same,
+    snapshot,
+    unknown: rows.filter(x => x.active === null).map(x => x.emp_no),
+    inactive: rows.filter(x => x.active !== null).map(x => x.emp_no),
+  };
 }
 
 interface CurrentStation {
@@ -399,27 +424,45 @@ export const eventRoutes = new Hono<AppEnv>()
     return c.json({ ok: true });
   })
 
+  .post('/events/:id/members/preview', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const empNos = parseEmpNos((await readJson(c))?.empNos);
+    if (typeof empNos === 'string') return bad(c, empNos);
+    return c.json(await previewMembers(c.env.DB, r.event.id, empNos));
+  })
+
   .post('/events/:id/members', requireAuth, requireUser(), async c => {
     const r = await loadEventFor(c, c.req.param('id'));
     if (!r.ok) return r.response;
     const ev = r.event;
-    const empNos = parseEmpNos((await readJson(c))?.empNos);
+    const b = await readJson(c);
+    const empNos = parseEmpNos(b?.empNos);
     if (typeof empNos === 'string') return bad(c, empNos);
     const db = c.env.DB;
-    const res = await db.batch([
-      db.prepare('DELETE FROM event_members WHERE event_id = ?').bind(ev.id),
-      db.prepare('INSERT INTO event_members (event_id, emp_no) SELECT ?, value FROM json_each(?)').bind(ev.id, JSON.stringify(empNos)),
-      ...(ev.scope.type === 'list' ? recalcStatements(db, ev.id, ev.scope) : []),
-      db.prepare(
-        'SELECT m.emp_no FROM event_members m WHERE m.event_id = ? AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.emp_no = m.emp_no) ORDER BY m.emp_no',
-      ).bind(ev.id),
-      listActiveStmt(db, ev.id),
-    ]);
-    const unknown = res.at(-2)!.results as Array<{ emp_no: string }>;
+    const p = await previewMembers(db, ev.id, empNos);
+    // 名單已經跟檔案相同時不比對：上一次確認其實有寫入、只是回應沒送到，再按一次要算成功
+    const checkSnapshot = typeof b.snapshot === 'string' && (p.added > 0 || p.removed > 0);
+    try {
+      await db.batch([
+        // 名單跟預覽時不同，version 會變成 NULL 而讓整批失敗；相同時 version 不變
+        ...(checkSnapshot ? [
+          db.prepare(`UPDATE events SET version = CASE WHEN (SELECT json_group_array(emp_no) FROM ${MEMBERS_IN_ORDER}) = ? THEN version END WHERE id = ?`)
+            .bind(ev.id, b.snapshot, ev.id),
+        ] : []),
+        db.prepare('DELETE FROM event_members WHERE event_id = ?').bind(ev.id),
+        db.prepare('INSERT INTO event_members (event_id, emp_no) SELECT ?, value FROM json_each(?)').bind(ev.id, JSON.stringify(empNos)),
+        ...(ev.scope.type === 'list' ? recalcStatements(db, ev.id, ev.scope) : []),
+      ]);
+    } catch (e) {
+      if (isStale(e)) return apiError(c, 409, 'stale', '參加名單在預覽之後被改過，這次沒有取代。請重新選檔確認');
+      throw e;
+    }
     const out: MembersResult = {
-      count: empNos.length,
-      unknown: unknown.map(x => x.emp_no),
-      active: (res.at(-1)!.results[0] as { n: number }).n,
+      count: p.total,
+      unknown: p.unknown,
+      inactive: p.inactive,
+      active: p.total - p.unknown.length - p.inactive.length,
     };
     await audit(c, 'event_members', `${eventLabel(ev)}：${empNos.length} 人`, ev.id);
     return c.json(out);
