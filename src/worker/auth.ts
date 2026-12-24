@@ -136,6 +136,10 @@ function staffSession(row: { id: string; session_ver: number; end_at: number }, 
   return { ok: true, payload: { t: 's', id: row.id, ver: row.session_ver, exp: staffCookieExp(row.end_at) } };
 }
 
+/** 後台用來分辨哪個帳號登入過；之後的連線狀況由掃描頁定期回報 */
+export const markFirstLogin = (db: D1Database, staffId: string, now: number) =>
+  db.prepare('UPDATE staff_accounts SET last_seen_at = ? WHERE id = ? AND last_seen_at IS NULL').bind(now, staffId).run();
+
 interface BadgeStaffRow {
   id: string;
   account: string;

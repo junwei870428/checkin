@@ -18,6 +18,7 @@ const MAX_BEHIND_MS = 86_400_000;
 const BAD_TIME = '掃描時間不正確，請確認裝置的日期與時間';
 const BAD_PRIZE_NO = `獎項編號要是 1 到 ${PRIZE_NO_MAX} 的整數`;
 const isPrizeNo = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 1 && (v as number) <= PRIZE_NO_MAX;
+const SEEN_EVERY_MS = 60_000;
 
 const first = <T>(r: D1Result) => r.results[0] as T | undefined;
 
@@ -93,6 +94,16 @@ function toResponse(d: Exclude<ScanDecision, { kind: 'insert' }>, passedCount: n
     : { ...base, status: 'error', reason: d.reason, employee: null, previous: null };
 }
 
+/**
+ * 記下報到帳號最後連線的時間、關卡與沒上傳的筆數，每個帳號最多每分鐘寫一次。
+ * 沒上傳的筆數變少時不用等：補送完常會馬上關掉手機，晚一步後台就會一直顯示還有紀錄沒上傳。
+ */
+const seenStmt = (db: D1Database, staffId: string, stationId: string, pending: number, now: number) =>
+  db.prepare(
+    `UPDATE staff_accounts SET last_seen_at = ?, last_seen_station_id = ?, last_seen_pending = ?
+      WHERE id = ? AND (last_seen_station_id IS NULL OR last_seen_at <= ? OR last_seen_pending > ?)`,
+  ).bind(now, stationId, pending, staffId, now - SEEN_EVERY_MS, pending);
+
 const scanRoutes = new Hono<AppEnv>()
   .get('/context', async c => {
     const a = c.get('scanner');
@@ -159,6 +170,13 @@ const scanRoutes = new Hono<AppEnv>()
     const now = Date.now();
     const rehearsal = eventPhase(ev, now) === 'rehearsal' ? 1 : 0;
     const stations = (stRes.results as Array<{ id: string }>).map(s => s.id);
+    const auth = c.get('auth');
+    const station = stations.find(id => id === c.req.query('station'));
+    const pending = c.req.query('pending') ?? '';
+    if (auth.t === 's' && station && /^\d{1,6}$/.test(pending)) {
+      // 回報寫不進去（例如當天的寫入額度用完）時，報到端照樣要拿得到離線資料
+      c.executionCtx.waitUntil(seenStmt(db, auth.id, station, Number(pending), now).run().catch(e => console.error('staff seen', e)));
+    }
     const res = stations.length
       ? await db.batch(stations.map(id =>
         db.prepare(
