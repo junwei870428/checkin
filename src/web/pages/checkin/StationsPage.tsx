@@ -37,7 +37,12 @@ export default function StationsPage() {
       )}
       {state.status === 'ready' && (
         <>
-          <PhaseAlert phase={(live ?? state.data).phase} startAt={(live ?? state.data).event.startAt} backend={!!session.backTo} />
+          <PhaseAlert
+            phase={(live ?? state.data).phase}
+            event={(live ?? state.data).event}
+            now={() => Date.now() + (live?.clockOffset ?? 0)}
+            backend={!!session.backTo}
+          />
           {pending > 0 && (
             <Alert severity="warning" sx={{ mb: 2 }}>這台裝置還有 {pending} 筆離線紀錄沒有上傳，請選一個關卡進入掃描畫面，才會開始上傳</Alert>
           )}

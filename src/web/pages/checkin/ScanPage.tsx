@@ -297,7 +297,7 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
       </AppBar>
 
       <Container maxWidth="sm" sx={{ py: 2 }}>
-        <PhaseAlert phase={phase} startAt={event.startAt} backend={!!session.backTo} />
+        <PhaseAlert phase={phase} event={event} now={off.now} backend={!!session.backTo} />
         {retrying && <Alert severity="info" sx={{ mb: 2 }}>連線較慢，重新送出中…</Alert>}
         {(!off.online || off.queue.length > 0) && (
           <Alert severity={off.online ? 'info' : 'warning'} sx={{ mb: 2 }}>

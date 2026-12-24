@@ -4,7 +4,7 @@ import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import { Alert, Button, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { eventPhase, isPrizeMode, STAFF_GRACE_MS, type EventDetail } from '../../../shared/event';
+import { canExtend, endingSoon, eventPhase, isPrizeMode, STAFF_GRACE_MS, type EventDetail } from '../../../shared/event';
 import { api, ApiError } from '../../api';
 import { useAuth } from '../../auth';
 import { pendingCount } from '../../components/checkin/offlineStorage';
@@ -14,7 +14,8 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EventStatusChip } from '../../components/EventStatusChip';
 import { Loading } from '../../components/Loading';
 import { useNotify } from '../../components/notify';
-import { fmtDate, fmtDT } from '../../format';
+import { useTick } from '../../components/useTick';
+import { fmtDate, fmtDT, fmtHM } from '../../format';
 import LogsTab from './event/LogsTab';
 import OverviewTab from './event/OverviewTab';
 import PrizesTab from './event/PrizesTab';
@@ -47,6 +48,7 @@ export default function EventDetailPage() {
   const { me } = useAuth();
   const [openAsk, setOpenAsk] = useState(false);
   const [busy, setBusy] = useState(false);
+  useTick();
 
   const reload = useCallback(() => {
     api.get<EventDetail>(`/events/${encodeURIComponent(id)}`)
@@ -87,6 +89,12 @@ export default function EventDetailPage() {
   const ended = phase === 'ended';
   const scanPath = `/admin/events/${encodeURIComponent(event.id)}/checkin/stations`;
   const pending = me?.type === 'user' ? pendingCount(userCacheKey(me.id, id)) : 0;
+  const endNotice = endingSoon(event, now)
+    ? `活動將在 ${fmtHM(event.endAt)} 結束，需要延長請到「活動設定」修改結束時間`
+    : canExtend(event, now)
+      ? `可在 ${fmtHM(event.endAt + STAFF_GRACE_MS)} 前延長結束時間，延長後報到手機約一分鐘內會自動恢復，不用重新登入`
+      : '';
+  const openTab = (v: string) => { setParams({ tab: v }, { replace: true }); reload(); };
   return (
     <>
       {back}
@@ -117,6 +125,15 @@ export default function EventDetailPage() {
       {phase === 'rehearsal' && event.startAt - now <= DAY_MS && (
         <Alert severity="warning" sx={{ mt: 2 }}>{rehearsalWarning(event.startAt, '請按「提早開放報到」')}</Alert>
       )}
+      {endNotice && (
+        <Alert
+          severity="warning"
+          sx={{ mt: 2 }}
+          action={tab.value === 'settings' ? undefined : <Button color="inherit" size="small" onClick={() => openTab('settings')}>前往活動設定</Button>}
+        >
+          {endNotice}
+        </Alert>
+      )}
       {ended && (
         <Alert severity="warning" sx={{ mt: 2 }}>
           活動已結束，報到人員不能再刷新的紀錄，{fmtDT(event.endAt + STAFF_GRACE_MS)} 前還可以登入上傳離線紀錄。漏刷的人請按「補登／上傳離線紀錄」補登，紀錄的時間是補登當下的時間。資料將於 {fmtDate(event.deleteAt)} 自動刪除，需要的話請先匯出報表。
@@ -125,7 +142,7 @@ export default function EventDetailPage() {
       {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
       <Tabs
         value={tab.value}
-        onChange={(_, v: string) => { setParams({ tab: v }, { replace: true }); reload(); }}
+        onChange={(_, v: string) => openTab(v)}
         variant="scrollable"
         sx={{ mt: 2, mb: 3, borderBottom: 1, borderColor: 'divider' }}
       >

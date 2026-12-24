@@ -71,11 +71,11 @@ const EVENT_POLL_MS = 30_000;
 
 /** 選關卡頁定期問活動時間，承辦人延長或提早結束時不用重新整理。after 給最大值，不會帶回任何報到紀錄 */
 export function useEventPoll({ apiBase }: CheckinSession) {
-  const [live, setLive] = useState<{ event: PassedSnapshot['event']; phase: EventPhase } | null>(null);
+  const [live, setLive] = useState<{ event: PassedSnapshot['event']; phase: EventPhase; clockOffset: number } | null>(null);
   useEffect(() => {
     const t = setInterval(() => {
       api.get<PassedSnapshot>(`${apiBase}/passed?after=${Number.MAX_SAFE_INTEGER}`, { timeoutMs: CONTEXT_TIMEOUT_MS }).then(
-        s => setLive({ event: s.event, phase: eventPhase(s.event, s.serverNow) }),
+        s => setLive({ event: s.event, phase: eventPhase(s.event, s.serverNow), clockOffset: s.serverNow - Date.now() }),
         () => {},
       );
     }, EVENT_POLL_MS);
