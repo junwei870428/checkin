@@ -10,13 +10,19 @@ export function fmtTime(t: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+export const fmtHM = (t: number) => fmtTime(t).slice(0, 5);
+
+/** 還沒開始就按「立即結束活動」時，結束時間會早於原訂的開始時間 */
+export const fmtEventTime = ({ startAt, endAt }: { startAt: number; endAt: number }) =>
+  endAt < startAt ? `原訂 ${fmtDT(startAt)} 開始，${fmtDT(endAt)} 提早結束` : `${fmtDT(startAt)} 到 ${fmtDT(endAt)}`;
+
 export function fmtDate(t: number): string {
   const d = new Date(t);
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
 
 export function fmtDateTime(t: number): string {
-  return `${fmtDate(t)} ${fmtTime(t).slice(0, 5)}`;
+  return `${fmtDate(t)} ${fmtHM(t)}`;
 }
 
 export function toLocalInput(t: number): string {

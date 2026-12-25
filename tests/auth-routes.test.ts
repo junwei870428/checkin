@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AuditLog } from '../src/shared/audit';
-import { STAFF_GRACE_MS } from '../src/shared/event';
+import { RETAIN_MS, STAFF_GRACE_MS } from '../src/shared/event';
 import type { Me } from '../src/shared/types';
 import { LOCK_MS, USER_SESSION_MS, verifySession } from '../src/worker/auth';
 import type { Bindings } from '../src/worker/env';
@@ -90,12 +90,12 @@ describe('POST /api/auth/staff-login', () => {
     return { env, login };
   }
 
-  it('登入的有效期限是活動結束後加上寬限時間，不會在活動中途過期', async () => {
+  it('Cookie 留到活動資料刪除為止，不會在活動中途過期', async () => {
     const endAt = Date.now() + 72 * HOUR;
     const { env, login } = await setup(endAt);
     const res = await login();
     expect(res.status).toBe(200);
-    expect((await session(env, res.headers.get('set-cookie')!)).exp).toBe(endAt + STAFF_GRACE_MS);
+    expect((await session(env, res.headers.get('set-cookie')!)).exp).toBe(endAt + RETAIN_MS);
   });
 
   it('活動結束後的寬限時間內還可以登入，用來上傳離線紀錄', async () => {
@@ -103,9 +103,7 @@ describe('POST /api/auth/staff-login', () => {
     const { env, login } = await setup(endAt);
     const res = await login();
     expect(res.status).toBe(200);
-    const setCookie = res.headers.get('set-cookie')!;
-    expect((await session(env, setCookie)).exp).toBe(endAt + STAFF_GRACE_MS);
-    expect((await call(env, 'GET', '/api/me', { cookie: setCookie.split(';')[0] })).status).toBe(200);
+    expect((await call(env, 'GET', '/api/me', { cookie: res.headers.get('set-cookie')!.split(';')[0] })).status).toBe(200);
   });
 
   it('超過寬限時間後不能登入', async () => {
@@ -404,18 +402,18 @@ describe('登入期限自動延長', () => {
     expect(await session(env, cookies[0])).toMatchObject({ t: 'u', id: u.id, ver: 1 });
   });
 
-  it('報到人員的登入期限跟著活動結束時間：承辦人延長活動後重發 Cookie，沒有變動時不重發', async () => {
+  it('報到人員的 Cookie 期限跟著活動結束時間：承辦人延長活動後重發 Cookie，沒有變動時不重發', async () => {
     const env = makeEnv();
     const owner = await seedUser(env);
     const endAt = Date.now() + HOUR;
     const ev = await seedEvent(env, { ownerId: owner.id, endAt });
     const staff = await seedStaff(env, { eventId: ev.id, account: 'XMAS-01' });
-    const cookie = await cookieFor(env, { t: 's', id: staff.id, exp: endAt + STAFF_GRACE_MS });
+    const cookie = await cookieFor(env, { t: 's', id: staff.id, exp: endAt + RETAIN_MS });
     expect((await call(env, 'GET', '/api/me', { cookie })).headers.get('set-cookie')).toBeNull();
 
     await env.DB.prepare('UPDATE events SET end_at = ? WHERE id = ?').bind(endAt + 5 * HOUR, ev.id).run();
     const res = await call(env, 'GET', '/api/me', { cookie });
     expect(res.status).toBe(200);
-    expect(await session(env, res.headers.get('set-cookie')!)).toMatchObject({ t: 's', id: staff.id, ver: 0, exp: endAt + 5 * HOUR + STAFF_GRACE_MS });
+    expect(await session(env, res.headers.get('set-cookie')!)).toMatchObject({ t: 's', id: staff.id, ver: 0, exp: endAt + 5 * HOUR + RETAIN_MS });
   });
 });

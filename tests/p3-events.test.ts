@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuditLog } from '../src/shared/audit';
 import type { CheckinContext, CheckinPerson, ScanResponse } from '../src/shared/checkin';
-import type { EventDetail, Scope } from '../src/shared/event';
+import { eventPhase, type EventDetail, type Scope } from '../src/shared/event';
 import { scopeCount, type EventListItem, type MembersResult, type PromoteResult, type ScopeOptions } from '../src/shared/events-admin';
 import type { EventRoster } from '../src/shared/reports';
 import { call, makeEnv, seedEmployees, seedEvent, seedScan, seedStaff, seedUser } from './helpers/d1';
@@ -222,13 +222,13 @@ describe('PUT /api/events/:id', () => {
     expect((await detail(s, ev.id)).stations).toHaveLength(2);
   });
 
-  it('活動已結束：不能改時間，名稱與關卡名稱仍可改', async () => {
+  it('活動已結束超過 2 小時：不能改時間，名稱與關卡名稱仍可改', async () => {
     const s = await setup();
     const now = Date.now();
-    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt: now - 3 * HOUR, endAt: now - HOUR });
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt: now - 5 * HOUR, endAt: now - 3 * HOUR });
     const moved = await call(s.env, 'PUT', `/api/events/${ev.id}`, { cookie: s.owner.cookie, body: await putBody(s, ev.id, { endAt: now + HOUR }) });
     expect(moved.status).toBe(400);
-    expect(moved.json.error.message).toBe('活動已結束，開始與結束時間不能再修改');
+    expect(moved.json.error.message).toBe('活動已結束超過 2 小時，開始與結束時間不能再修改');
     const renamed = await call(s.env, 'PUT', `/api/events/${ev.id}`, {
       cookie: s.owner.cookie,
       body: await putBody(s, ev.id, {
@@ -239,7 +239,7 @@ describe('PUT /api/events/:id', () => {
     expect(renamed.status).toBe(200);
     const d = await detail(s, ev.id);
     expect(d.name).toBe('已結束的活動');
-    expect(d.endAt).toBe(now - HOUR);
+    expect(d.endAt).toBe(now - 3 * HOUR);
     expect(d.stations.map(x => x.name)).toEqual(['進場', '禮品']);
   });
 
@@ -823,12 +823,14 @@ describe('POST /api/events/:id/close', () => {
     expect(await detail(s, ev.id)).toEqual(closed);
   });
 
-  it('尚未開始就結束時，開始時間不會晚於結束時間', async () => {
+  it('尚未開始就結束時馬上變成已結束，開始時間保留原訂的時間', async () => {
     const s = await setup();
-    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt: Date.now() + DAY, endAt: Date.now() + DAY + HOUR });
+    const startAt = Date.now() + DAY;
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, startAt, endAt: startAt + HOUR });
     expect((await call(s.env, 'POST', `/api/events/${ev.id}/close`, { cookie: s.owner.cookie })).status).toBe(200);
     const d = await detail(s, ev.id);
-    expect(d.startAt).toBeLessThanOrEqual(d.endAt);
+    expect(d.startAt).toBe(startAt);
+    expect(eventPhase(d, Date.now())).toBe('ended');
   });
 
   it('已結束回 400，其他承辦人的活動回 404', async () => {

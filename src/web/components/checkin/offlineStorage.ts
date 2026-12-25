@@ -1,4 +1,7 @@
-export const offlineKey = (cacheKey: string, name: 'queue' | 'failed' | 'people' | 'passed') => `ck.off.${cacheKey}.${name}`;
+import type { CheckinContext, PassedSnapshot } from '../../../shared/checkin';
+import type { EventPhase } from '../../../shared/event';
+
+export const offlineKey = (cacheKey: string, name: 'queue' | 'failed' | 'people' | 'passed' | 'ctx') => `ck.off.${cacheKey}.${name}`;
 
 export function readStored<T>(key: string): T | null {
   try {
@@ -15,6 +18,13 @@ export function writeStored(key: string, v: unknown) {
     else localStorage.setItem(key, JSON.stringify(v));
   } catch {
   }
+}
+
+/** 活動時間變了就一併換掉存檔，之後斷線再進掃描頁才不會用到延長前的舊時間 */
+export function updateStoredEvent(cacheKey: string, event: PassedSnapshot['event'], phase: EventPhase) {
+  const key = offlineKey(cacheKey, 'ctx');
+  const c = readStored<CheckinContext>(key);
+  if (c) writeStored(key, { ...c, event: { ...c.event, ...event }, phase });
 }
 
 const storedLength = (key: string) => readStored<unknown[]>(key)?.length ?? 0;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { eventPhase } from '../src/shared/event';
+import { endingSoon, eventPhase } from '../src/shared/event';
 
 const START = 1_764_000_000_000;
 const END = START + 3 * 3600_000;
@@ -24,5 +24,20 @@ describe('eventPhase', () => {
 
   it('立即結束後結束時間早於開始時間，仍是已結束', () => {
     expect(eventPhase({ startAt: START, endAt: START - 60_000, rehearsal: true }, START - 1)).toBe('ended');
+  });
+});
+
+describe('endingSoon', () => {
+  it('結束前 15 分鐘開始提醒，結束時間一到就不再提醒', () => {
+    expect(endingSoon(ev(false), END - 15 * 60_000 - 1)).toBe(false);
+    expect(endingSoon(ev(false), END - 15 * 60_000)).toBe(true);
+    expect(endingSoon(ev(false), END - 1)).toBe(true);
+    expect(endingSoon(ev(false), END)).toBe(false);
+  });
+
+  it('活動還沒開始就不提醒，即使整場不到 15 分鐘', () => {
+    const short = { startAt: START, endAt: START + 10 * 60_000, rehearsal: true };
+    expect(endingSoon(short, START - 1)).toBe(false);
+    expect(endingSoon(short, START)).toBe(true);
   });
 });

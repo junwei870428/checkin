@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import type { CheckinContext } from '../../../shared/checkin';
+import type { CheckinContext, PassedSnapshot } from '../../../shared/checkin';
+import { eventPhase, type EventPhase } from '../../../shared/event';
 import { api, ApiError } from '../../api';
+import { offlineKey, updateStoredEvent } from './offlineStorage';
 import type { CheckinSession } from './session';
 
-const ctxKey = (cacheKey: string) => `ck.off.${cacheKey}.ctx`;
+const ctxKey = (cacheKey: string) => offlineKey(cacheKey, 'ctx');
 function stored<T>(key: string): T | null {
   try {
     const v = localStorage.getItem(key);
@@ -59,6 +61,30 @@ export function updateCachedCount(cacheKey: string, stationId: string, passedCou
 /** 網路卡住時不會自己失敗，等太久就放棄，改用這台裝置存的資料或顯示重試 */
 const CONTEXT_TIMEOUT_MS = 10_000;
 
-export const loadCheckinContext = ({ apiBase, cacheKey }: CheckinSession) =>
+export const fetchCheckinContext = ({ apiBase, cacheKey }: CheckinSession) =>
   api.get<CheckinContext>(`${apiBase}/context`, { timeoutMs: CONTEXT_TIMEOUT_MS })
-    .then(c => { store(ctxKey(cacheKey), c); return c; }, offlineFallback<CheckinContext>(ctxKey(cacheKey)));
+    .then(c => { store(ctxKey(cacheKey), c); return c; });
+
+export const loadCheckinContext = (session: CheckinSession) =>
+  fetchCheckinContext(session).catch(offlineFallback<CheckinContext>(ctxKey(session.cacheKey)));
+
+const EVENT_POLL_MS = 30_000;
+
+/** 選關卡頁定期問活動時間，承辦人延長或提早結束時不用重新整理。after 給最大值，不會帶回任何報到紀錄 */
+export function useEventPoll({ apiBase, cacheKey }: CheckinSession) {
+  const [live, setLive] = useState<{ event: PassedSnapshot['event']; phase: EventPhase; clockOffset: number } | null>(null);
+  useEffect(() => {
+    const t = setInterval(() => {
+      api.get<PassedSnapshot>(`${apiBase}/passed?after=${Number.MAX_SAFE_INTEGER}`, { timeoutMs: CONTEXT_TIMEOUT_MS }).then(
+        s => {
+          const phase = eventPhase(s.event, s.serverNow);
+          setLive({ event: s.event, phase, clockOffset: s.serverNow - Date.now() });
+          updateStoredEvent(cacheKey, s.event, phase);
+        },
+        () => {},
+      );
+    }, EVENT_POLL_MS);
+    return () => clearInterval(t);
+  }, [apiBase, cacheKey]);
+  return live;
+}

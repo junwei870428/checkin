@@ -16,6 +16,13 @@ export function eventPhase(e: { startAt: number; endAt: number; rehearsal: boole
   return 'live';
 }
 
+/** 結束後的寬限期內還能把結束時間往後延；報到帳號也在同一刻失效，所以失效的帳號不會因為延長而復活 */
+export const canExtend = (e: { endAt: number }, now: number) => now >= e.endAt && now < e.endAt + STAFF_GRACE_MS;
+
+const ENDING_SOON_MS = 15 * 60_000;
+export const endingSoon = (e: { startAt: number; endAt: number; rehearsal: boolean }, now: number) =>
+  eventPhase(e, now) === 'live' && e.endAt - now <= ENDING_SOON_MS;
+
 export type StationKind = 'checkin' | 'gift';
 
 /** souvenir：紀念品；prize：獎項，事先指定得獎人；draw：獎項，現場抽（扭蛋），刷卡時輸入抽到的編號 */

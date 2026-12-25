@@ -1,12 +1,12 @@
 import SaveIcon from '@mui/icons-material/Save';
 import { Alert, Box, Button, FormControlLabel, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useRef, useState } from 'react';
-import { eventPhase, type EventDetail, type Scope } from '../../../../shared/event';
-import { END_IN_PAST, NAME_MAX, START_HINT, type UpdateEventBody } from '../../../../shared/events-admin';
+import { canExtend, eventPhase, STAFF_GRACE_HOURS, STAFF_GRACE_MS, type EventDetail, type Scope } from '../../../../shared/event';
+import { END_IN_PAST, EXTEND_IN_PAST, NAME_MAX, START_HINT, type UpdateEventBody } from '../../../../shared/events-admin';
 import { api, ApiError } from '../../../api';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { useNotify } from '../../../components/notify';
-import { fromLocalInput, toLocalInput } from '../../../format';
+import { fmtHM, fromLocalInput, toLocalInput } from '../../../format';
 import type { EventTabProps } from '../EventDetailPage';
 import { AdvancedActions } from './settings/AdvancedActions';
 import { ScopeEditor } from './settings/ScopeEditor';
@@ -50,12 +50,15 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
     reload();
   };
 
-  const phase = eventPhase(event, Date.now());
-  const ended = phase === 'ended';
+  const now = Date.now();
+  const ended = eventPhase(event, now) === 'ended';
+  const extendable = canExtend(event, now);
+  // 輸入框只到分鐘：結束後沒改過時間就送回原值，不然少掉的秒數會被當成修改
+  const endKept = ended && draft.end === toLocalInput(event.endAt);
   const startAt = ended ? event.startAt : fromLocalInput(draft.start);
-  const endAt = ended ? event.endAt : fromLocalInput(draft.end);
+  const endAt = endKept ? event.endAt : fromLocalInput(draft.end);
   const scopeEmpty = (draft.scope.type === 'plants' && !draft.scope.plants.length) || (draft.scope.type === 'depts' && !draft.scope.depts.length);
-  const endPast = !ended && endAt <= Date.now();
+  const endPast = !endKept && endAt <= now;
   const valid = !!draft.name.trim() && endAt > startAt && !endPast && !scopeEmpty && draft.stations.every(s => s.name.trim() && parseQuantity(s.giftQuantity) !== undefined);
   const clearsAdhoc = draft.scope.type !== event.scope.type && event.adhocCount > 0;
 
@@ -97,11 +100,17 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
             <TextField label="開始時間" type="datetime-local" fullWidth disabled={ended} value={draft.start}
               onChange={e => setDraft({ ...draft, start: e.target.value })} helperText={ended ? undefined : START_HINT}
               slotProps={{ inputLabel: { shrink: true } }} />
-            <TextField label="結束時間" type="datetime-local" fullWidth disabled={ended} value={draft.end}
-              onChange={e => setDraft({ ...draft, end: e.target.value })} error={endPast || (!ended && endAt <= startAt)}
+            <TextField label="結束時間" type="datetime-local" fullWidth disabled={ended && !extendable} value={draft.end}
+              onChange={e => setDraft({ ...draft, end: e.target.value })} error={endPast || (!endKept && endAt <= startAt)}
               slotProps={{ inputLabel: { shrink: true } }} />
           </Stack>
-          {ended && <Typography variant="body2" color="text.secondary">活動已結束，開始與結束時間不能再修改。</Typography>}
+          {ended && (
+            <Typography variant="body2" color="text.secondary">
+              {extendable
+                ? `活動已結束，開始時間不能再修改。需要延長的話，請在 ${fmtHM(event.endAt + STAFF_GRACE_MS)} 前把結束時間改到${event.startAt > now ? '開始時間' : '現在'}之後，再按「儲存設定」。`
+                : `活動已結束超過 ${STAFF_GRACE_HOURS} 小時，開始與結束時間不能再修改。`}
+            </Typography>
+          )}
           <Typography variant="body2" color="text.secondary">帳號代碼：{event.code}（建立後不能修改）</Typography>
         </Stack>
       </Paper>
@@ -118,7 +127,7 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
             {error}
           </Alert>
         )}
-        {endPast && <Alert severity="warning">{END_IN_PAST}</Alert>}
+        {endPast && <Alert severity="warning">{ended ? EXTEND_IN_PAST : END_IN_PAST}</Alert>}
         <Stack direction="row" spacing={1.5}>
           <Button variant="contained" size="large" startIcon={<SaveIcon />} disabled={!valid || busy} onClick={() => (clearsAdhoc ? setAskClear(true) : void save())}>
             儲存設定
@@ -170,7 +179,9 @@ function RehearsalCard({ event, reload }: EventTabProps) {
           <Typography variant="body2" color="text.secondary">
             {editable
               ? '開啟後，報到人員可以在開始時間前用正式設備與名單試掃。演練紀錄與正式紀錄分開，不計入報表與匯出；開始時間一到自動失效。'
-              : '活動已開始，演練模式已失效，之後的掃描都是正式紀錄。'}
+              : phase === 'ended'
+                ? '活動已結束，不能切換演練模式。'
+                : '活動已開始，演練模式已失效，之後的掃描都是正式紀錄。'}
           </Typography>
         </Box>
         <FormControlLabel

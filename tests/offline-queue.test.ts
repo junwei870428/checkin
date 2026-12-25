@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ScanResponse } from '../src/shared/checkin';
+import type { CheckinContext, ScanResponse } from '../src/shared/checkin';
 import { ApiError } from '../src/web/apiError';
-import { clearOfflineCache, offlineKey, pendingCount, queuedOnDevice } from '../src/web/components/checkin/offlineStorage';
+import { decideOffline } from '../src/web/components/checkin/offlineDecide';
+import { clearOfflineCache, offlineKey, pendingCount, queuedOnDevice, readStored, updateStoredEvent } from '../src/web/components/checkin/offlineStorage';
 import {
   classifyUploadError, judgeUpload, replaySummary, settleUpload, uploadQueue,
   type FailedItem, type OfflineStore, type QueueItem, type ReplayOutcome, type StoredResponse, type UploadResult,
@@ -216,6 +217,33 @@ describe('這台裝置上留著的離線資料', () => {
     });
     clearOfflineCache();
     expect(Object.keys(data).sort()).toEqual(['ck.off.s1.failed', 'ck.off.s1.queue', 'other.setting']);
+  });
+
+  it('查到活動延長後存檔換成新的時間：之後斷線再進掃描頁，照樣能離線登記', () => {
+    const now = 1_800_000_000_000;
+    const ctx: CheckinContext = {
+      event: { id: 'ev1', name: '春酒', startAt: now - 3600_000, endAt: now - 60_000, rehearsal: false },
+      phase: 'ended',
+      stations: [{ id: 'ck', name: '入場報到', kind: 'checkin', requireCheckin: false, giftMode: 'souvenir', giftQuantity: null, prizeCount: 0, passedCount: 5 }],
+      scopeTotal: 40,
+    };
+    const people = { people: new Map([[WANG.empNo, WANG]]), passed: new Map(), rehearsal: false };
+    const scanOffline = () => {
+      const c = readStored<CheckinContext>('ck.off.s1.ctx')!;
+      return decideOffline(c.event, c.stations[0]!, WANG.empNo, people, now);
+    };
+    fakeStorage({ 'ck.off.s1.ctx': ctx });
+    expect(scanOffline()).toMatchObject({ kind: 'error', reason: 'ended' });
+
+    updateStoredEvent('s1', { startAt: ctx.event.startAt, endAt: now + 3600_000, rehearsal: false }, 'live');
+    expect(scanOffline()).toMatchObject({ kind: 'queue', employee: WANG });
+    expect(readStored('ck.off.s1.ctx')).toEqual({ ...ctx, event: { ...ctx.event, endAt: now + 3600_000 }, phase: 'live' });
+  });
+
+  it('登出後才回來的查詢結果不會再存進這台裝置', () => {
+    const data = fakeStorage({});
+    updateStoredEvent('s1', { startAt: 1, endAt: 2, rehearsal: false }, 'ended');
+    expect(Object.keys(data)).toEqual([]);
   });
 
   it('pendingCount 是這個帳號待上傳加上上傳失敗的筆數，沒有資料時是 0', () => {

@@ -10,7 +10,7 @@ import { api, ApiError } from '../../api';
 import { EventStatusChip } from '../../components/EventStatusChip';
 import { Loading } from '../../components/Loading';
 import { useNotify } from '../../components/notify';
-import { fmtDate, fmtDT, fromLocalInput, toLocalInput } from '../../format';
+import { fmtDate, fmtEventTime, fromLocalInput, toLocalInput } from '../../format';
 
 export default function EventsPage() {
   const [events, setEvents] = useState<EventListItem[] | null>(null);
@@ -54,7 +54,7 @@ function EventCard({ event: e }: { event: EventListItem }) {
               <Typography variant="h6" sx={{ fontWeight: 700 }}>{e.name}</Typography>
               <EventStatusChip event={e} />
             </Stack>
-            <Typography variant="body2" color="text.secondary">{fmtDT(e.startAt)} 到 {fmtDT(e.endAt)}｜帳號代碼 {e.code}</Typography>
+            <Typography variant="body2" color="text.secondary">{fmtEventTime(e)}｜帳號代碼 {e.code}</Typography>
             {eventPhase(e, Date.now()) === 'ended' && (
               <Typography variant="body2" color="warning.main" sx={{ mt: 0.5 }}>資料將於 {fmtDate(e.deleteAt)} 自動刪除</Typography>
             )}
