@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { parseEmpNo, PASSWORD_MAX, PASSWORD_MIN } from '../../shared/employees';
 import type { BadgeLoginResponse, Me } from '../../shared/types';
 import { audit, employeeLabel, eventLabel, writeAudit } from '../audit';
-import { adminLogin, badgeLogin, checkCredential, clearCookie, issueCookie, requireAuth, requireUser, staffLogin, USER_SESSION_MS } from '../auth';
+import { adminLogin, badgeLogin, checkCredential, clearCookie, issueCookie, markFirstLogin, requireAuth, requireUser, staffLogin, USER_SESSION_MS } from '../auth';
 import { hashSecret, newSalt } from '../crypto';
 import { apiError, type AppEnv } from '../env';
 
@@ -29,8 +29,10 @@ export const authRoutes = new Hono<AppEnv>()
     const account = str(b?.account, 32);
     const pin = str(b?.pin, 6);
     if (!account || !pin || !/^\d{6}$/.test(pin)) return apiError(c, 400, 'bad_request', '請輸入報到帳號與 6 位數 PIN 碼');
-    const r = await staffLogin(c.env, account, pin, Date.now());
+    const now = Date.now();
+    const r = await staffLogin(c.env, account, pin, now);
     if (!r.ok) return apiError(c, LOGIN_STATUS[r.code], r.code, r.message);
+    await markFirstLogin(c.env.DB, r.payload.id, now);
     await issueCookie(c, r.payload);
     return c.json({ ok: true });
   })
@@ -38,11 +40,13 @@ export const authRoutes = new Hono<AppEnv>()
     const b = await c.req.json().catch(() => null);
     const empNo = parseEmpNo(b?.empNo);
     if (!empNo) return apiError(c, 400, 'bad_request', '請掃描識別證上的 QR code');
-    const r = await badgeLogin(c.env, empNo, typeof b?.eventId === 'string' ? b.eventId : null, c.req.header('CF-Connecting-IP') ?? '', Date.now());
+    const now = Date.now();
+    const r = await badgeLogin(c.env, empNo, typeof b?.eventId === 'string' ? b.eventId : null, c.req.header('CF-Connecting-IP') ?? '', now);
     if (!r.ok) return apiError(c, LOGIN_STATUS[r.code], r.code, r.message);
     if ('choose' in r) return c.json<BadgeLoginResponse>({ choose: r.choose });
     const s = r.staff;
     await writeAudit(c.env.DB, s.id, 'badge_login', `${eventLabel(s)}：${s.account} ${employeeLabel({ name: s.holder, empNo })}`, s.event_id);
+    await markFirstLogin(c.env.DB, s.id, now);
     await issueCookie(c, r.payload);
     return c.json<BadgeLoginResponse>({ ok: true });
   })

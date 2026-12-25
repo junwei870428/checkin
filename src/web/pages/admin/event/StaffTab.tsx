@@ -1,5 +1,6 @@
 import GroupAddIcon from '@mui/icons-material/GroupAdd';
 import PrintIcon from '@mui/icons-material/Print';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import {
   Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, GlobalStyles, Paper, Stack, Switch, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
@@ -8,14 +9,17 @@ import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { encode } from 'uqr';
 import { eventPhase, STAFF_GRACE_HOURS, STAFF_GRACE_MS, type EventDetail } from '../../../../shared/event';
-import { HOLDER_MAX, parseHolder, STAFF_BATCH_MAX, type StaffAccount, type StaffAction, type StaffSecret } from '../../../../shared/events-admin';
+import { HOLDER_MAX, parseHolder, STAFF_BATCH_MAX, type StaffAccount, type StaffAction, type StaffLastSeen, type StaffSecret } from '../../../../shared/events-admin';
 import { api, ApiError } from '../../../api';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { Loading } from '../../../components/Loading';
 import { useNotify } from '../../../components/notify';
-import { fmtDT, fmtTime } from '../../../format';
+import { fmtAgo, fmtDT, fmtTime } from '../../../format';
 import { staffLoginUrl } from '../../../staffQr';
 import type { EventTabProps } from '../EventDetailPage';
+
+const REFRESH_MS = 60_000;
+const STALE_MS = 5 * 60_000;
 
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : '操作失敗，請稍後再試');
 const badgeHint = (event: EventDetail) => (event.badgeLogin ? '填工號的人可以直接掃自己的識別證登入。' : '');
@@ -23,6 +27,7 @@ const badgeHint = (event: EventDetail) => (event.badgeLogin ? '填工號的人�
 export default function StaffTab({ event, reload }: EventTabProps) {
   const notify = useNotify();
   const [list, setList] = useState<StaffAccount[] | null>(null);
+  const [updatedAt, setUpdatedAt] = useState(0);
   const [names, setNames] = useState('');
   const [renameTarget, setRenameTarget] = useState<StaffAccount | null>(null);
   const [busy, setBusy] = useState(false);
@@ -32,9 +37,18 @@ export default function StaffTab({ event, reload }: EventTabProps) {
   const base = `/events/${encodeURIComponent(event.id)}/staff`;
 
   const load = useCallback(() => {
-    api.get<StaffAccount[]>(base).then(setList).catch(e => notify(errMsg(e), 'error'));
+    api.get<StaffAccount[]>(base).then(l => { setList(l); setUpdatedAt(Date.now()); }).catch(e => notify(errMsg(e), 'error'));
   }, [base, notify]);
-  useEffect(load, [load]);
+  useEffect(() => {
+    load();
+    const refresh = () => { if (document.visibilityState === 'visible') load(); };
+    const t = setInterval(refresh, REFRESH_MS);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [load]);
 
   const holders = names.split('\n').map(s => s.trim()).filter(Boolean);
   const tooLong = holders.find(h => h.length > HOLDER_MAX);
@@ -123,11 +137,17 @@ export default function StaffTab({ event, reload }: EventTabProps) {
         {ended && <Box sx={{ color: 'text.secondary', typography: 'body2' }}>活動已結束，不能再產生帳號。</Box>}
       </Stack>
 
+      {list && (
+        <Stack direction="row" spacing={1} sx={{ mb: 1, alignItems: 'center', justifyContent: 'flex-end' }}>
+          <Typography variant="body2" color="text.secondary">最後更新 {fmtTime(updatedAt)}</Typography>
+          <Button size="small" startIcon={<RefreshIcon />} onClick={load}>重新整理</Button>
+        </Stack>
+      )}
       {!list ? <Loading /> : (
         <TableContainer component={Paper} variant="outlined">
           <Table size="small">
             <TableHead>
-              <TableRow><TableCell>帳號</TableCell><TableCell>使用人</TableCell><TableCell>狀態</TableCell><TableCell align="right">操作</TableCell></TableRow>
+              <TableRow><TableCell>帳號</TableCell><TableCell>使用人</TableCell><TableCell>狀態</TableCell><TableCell>最後連線</TableCell><TableCell align="right">操作</TableCell></TableRow>
             </TableHead>
             <TableBody>
               {list.map(s => {
@@ -146,6 +166,7 @@ export default function StaffTab({ event, reload }: EventTabProps) {
                         : ended ? <Chip size="small" variant="outlined" label="只能上傳離線紀錄" />
                         : <Chip size="small" color="success" label="可使用" />}
                     </TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}><LastSeen seen={s.lastSeen} /></TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                       {!expired && locked && <Button size="small" disabled={busy} onClick={() => patch(s, 'unlock')}>解鎖</Button>}
                       {!ended && <Button size="small" disabled={busy} onClick={() => setRenameTarget(s)}>更換使用人</Button>}
@@ -160,18 +181,31 @@ export default function StaffTab({ event, reload }: EventTabProps) {
                 );
               })}
               {list.length === 0 && (
-                <TableRow><TableCell colSpan={4}>還沒有報到人員帳號。輸入使用人工號或姓名後按「產生帳號」。</TableCell></TableRow>
+                <TableRow><TableCell colSpan={5}>還沒有報到人員帳號。輸入使用人工號或姓名後按「產生帳號」。</TableCell></TableRow>
               )}
             </TableBody>
           </Table>
         </TableContainer>
       )}
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+        報到人員開著掃描畫面時會自動回報，這張表每分鐘更新，切到其他分頁時暫停。手機沒有網路時無法回報，所以超過 5 分鐘沒連線（橘色）的手機裡可能還有沒上傳的紀錄，請找使用人確認。
+      </Typography>
 
       <ConfirmDialog open={!!resetTarget} title={`重設 ${resetTarget?.account ?? ''} 的 PIN 碼？`} confirmText="重設 PIN"
         body="舊的 PIN 碼會失效，正在使用這個帳號的裝置會被登出，需要用新的 PIN 碼重新登入。"
         onClose={() => setResetTarget(null)} onConfirm={() => { if (resetTarget) void resetPin(resetTarget); }} />
       {renameTarget && <RenameDialog event={event} target={renameTarget} busy={busy} onClose={() => setRenameTarget(null)} onSave={h => rename(renameTarget, h)} />}
       {batch && <BatchDialog batch={batch} event={event} list={list ?? []} onClose={() => setBatch(null)} />}
+    </>
+  );
+}
+
+function LastSeen({ seen }: { seen: StaffLastSeen | null }) {
+  if (!seen) return <Box sx={{ color: 'text.secondary' }}>尚未登入</Box>;
+  return (
+    <>
+      <Box sx={{ color: seen.agoMs > STALE_MS ? 'warning.dark' : 'success.main' }}>{fmtAgo(seen.agoMs)}・{seen.station ?? '尚未選關卡'}</Box>
+      {seen.pending > 0 && <Chip size="small" color="error" label={`還有 ${seen.pending} 筆沒上傳`} sx={{ mt: 0.5, fontWeight: 700 }} />}
     </>
   );
 }

@@ -25,6 +25,14 @@ export function fmtDateTime(t: number): string {
   return `${fmtDate(t)} ${fmtHM(t)}`;
 }
 
+export function fmtAgo(ms: number): string {
+  const min = Math.floor(ms / 60_000);
+  if (min < 1) return '剛剛';
+  if (min < 60) return `${min} 分鐘前`;
+  const hours = Math.floor(min / 60);
+  return hours < 24 ? `${hours} 小時前` : `${Math.floor(hours / 24)} 天前`;
+}
+
 export function toLocalInput(t: number): string {
   const d = new Date(t);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;

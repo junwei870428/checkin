@@ -122,7 +122,7 @@ describe('GET /api/events/:id/staff', () => {
     await seedStaff(s.env, { eventId: s.ev.id, account: 'XMAS-02', disabled: true });
     const res = await call<StaffAccount[]>(s.env, 'GET', `/api/events/${s.ev.id}/staff`, { cookie: s.owner.cookie });
     expect(res.status).toBe(200);
-    expect(res.json[0]).toEqual({ id: a.id, account: 'XMAS-01', holder: '', empNo: null, disabled: false, lockUntil: 0 });
+    expect(res.json[0]).toEqual({ id: a.id, account: 'XMAS-01', holder: '', empNo: null, disabled: false, lockUntil: 0, lastSeen: null });
     expect(res.json[1].disabled).toBe(true);
   });
 
@@ -182,7 +182,7 @@ describe('PATCH /api/staff/:id', () => {
     const a = await seedStaff(s.env, { eventId: s.ev.id, account: 'XMAS-01', pin: '111111' });
     const off = await call<StaffAccount>(s.env, 'PATCH', `/api/staff/${a.id}`, { cookie: s.owner.cookie, body: { action: 'disable' } });
     expect(off.status).toBe(200);
-    expect(off.json).toEqual({ id: a.id, account: 'XMAS-01', holder: '', empNo: null, disabled: true, lockUntil: 0 });
+    expect(off.json).toEqual({ id: a.id, account: 'XMAS-01', holder: '', empNo: null, disabled: true, lockUntil: 0, lastSeen: null });
     expect((await call(s.env, 'GET', '/api/me', { cookie: a.cookie })).status).toBe(401);
     expect((await login(s, 'XMAS-01', '111111')).json.error.code).toBe('disabled');
 

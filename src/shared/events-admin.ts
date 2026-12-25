@@ -133,6 +133,17 @@ export interface StaffAccount {
   empNo: string | null;
   disabled: boolean;
   lockUntil: number;
+  /** 從來沒登入過是 null */
+  lastSeen: StaffLastSeen | null;
+}
+
+export interface StaffLastSeen {
+  /** 距離最後連線多久。由伺服器計算，承辦人電腦的時間不準也不會誤判斷線 */
+  agoMs: number;
+  /** 登入後還沒選關卡時是 null */
+  station: string | null;
+  /** 那台裝置還沒上傳的離線紀錄，包含上傳失敗還沒處理的 */
+  pending: number;
 }
 
 export interface StaffSecret {
