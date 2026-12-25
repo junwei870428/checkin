@@ -10,7 +10,7 @@ import {
 } from '@mui/material';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import type { CheckinContext, CheckinPerson, CheckinStation, Device, ScanRequest, ScanResponse, VoidRequest, VoidResponse } from '../../../shared/checkin';
+import type { CheckinContext, CheckinPerson, CheckinStation, Device, PrizeRef, ScanRequest, ScanResponse, VoidRequest, VoidResponse } from '../../../shared/checkin';
 import { isPrizeMode, STAFF_GRACE_HOURS } from '../../../shared/event';
 import { api, ApiError } from '../../api';
 import { useAuth } from '../../auth';
@@ -357,6 +357,10 @@ function ScanScreen({ ctx, station, session }: { ctx: CheckinContext; station: C
           code={drawFor.code}
           checked={drawFor.checked}
           retrying={retrying}
+          findPrize={no => retryOnNetwork(
+            () => api.get<PrizeRef>(`${session.apiBase}/stations/${encodeURIComponent(station.id)}/prizes/${no}`, { timeoutMs: GIFT_ATTEMPT_MS }),
+            GIFT_TRIES,
+          )}
           onCancel={() => openDraw(null)}
           onSubmit={no => { openDraw(null); void submit(drawFor.code, drawFor.manual, no); }}
         />
@@ -383,14 +387,31 @@ const SCANNER_MS_PER_CHAR = 35;
 /** QR 感應器刷到識別證會自動送出 Enter：確認用的步驟不吃 Enter 與空白鍵，按鈕也不自動取得焦點，只能由工作人員看完自己點 */
 const clickOnly = (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') e.preventDefault(); };
 
-/** 現場抽領獎：同一個畫面核對領獎人並輸入扭蛋編號 → 大字確認後才送出 */
-function DrawDialog({ person, code, checked, retrying, onCancel, onSubmit }: { person: CheckinPerson | null; code: string; checked: boolean; retrying: boolean; onCancel: () => void; onSubmit: (no: number) => void }) {
-  const [step, setStep] = useState<'input' | 'review'>('input');
+/** 手機鍵盤打開時視窗變矮，下方的訊息會被切掉：出現時捲到看得見。放在元件外，重繪時才不會跟著再捲一次 */
+const scrollToShow = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' });
+
+/** 現場抽領獎：同一個畫面核對領獎人並輸入扭蛋編號 → 查到獎項、大字確認後才送出 */
+function DrawDialog({ person, code, checked, retrying, findPrize, onCancel, onSubmit }: { person: CheckinPerson | null; code: string; checked: boolean; retrying: boolean; findPrize: (no: number) => Promise<PrizeRef>; onCancel: () => void; onSubmit: (no: number) => void }) {
+  /** 輸入的編號查到的獎項，有值就是在確認步驟 */
+  const [prize, setPrize] = useState<PrizeRef | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const [value, setValue] = useState('');
   const [scanned, setScanned] = useState(false);
   const typing = useRef<number[]>([]);
   const no = /^\d{1,4}$/.test(value.trim()) ? Number(value.trim()) : 0;
   const ok = no >= 1 && no <= PRIZE_NO_MAX;
+  const next = async () => {
+    setProblem(null);
+    setFinding(true);
+    try {
+      setPrize(await findPrize(no));
+    } catch (e) {
+      setProblem(errorMessage(e));
+    } finally {
+      setFinding(false);
+    }
+  };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Enter') {
       if (e.key.length === 1) typing.current.push(e.timeStamp);
@@ -399,6 +420,7 @@ function DrawDialog({ person, code, checked, retrying, onCancel, onSubmit }: { p
     e.preventDefault();
     const t = typing.current;
     typing.current = [];
+    if (finding) return;
     // 掃描槍在視窗開著時刷到下一張識別證：清掉，不當成扭蛋編號
     const fast = t.length >= 3 && (t[t.length - 1] - t[0]) / (t.length - 1) < SCANNER_MS_PER_CHAR;
     if (fast || value.trim().length > 4) {
@@ -406,12 +428,12 @@ function DrawDialog({ person, code, checked, retrying, onCancel, onSubmit }: { p
       setScanned(true);
       return;
     }
-    if (ok) setStep('review');
+    if (ok) void next();
   };
   const eligibility = checked
     ? <Typography sx={{ mt: 1, fontWeight: 700, color: 'success.main' }}>可以領獎</Typography>
     : <Typography sx={{ mt: 1, fontWeight: 700, color: 'warning.dark' }}>{retrying ? '連線較慢，重新確認中…' : '正在確認能不能領獎…'}</Typography>;
-  if (step === 'review') {
+  if (prize) {
     return (
       <Dialog open fullWidth maxWidth="xs" onClose={onCancel} onKeyDown={clickOnly}>
         <DialogTitle sx={{ fontWeight: 700 }}>確認登記</DialogTitle>
@@ -419,13 +441,14 @@ function DrawDialog({ person, code, checked, retrying, onCancel, onSubmit }: { p
           <Typography sx={{ fontSize: 28, fontWeight: 700 }}>{person ? person.name : `工號 ${code}`}</Typography>
           {person && <Typography color="text.secondary">工號 {code}</Typography>}
           <Typography sx={{ mt: 2 }}>抽到</Typography>
-          <Typography sx={{ fontSize: 72, fontWeight: 900, lineHeight: 1.1, color: 'primary.main' }}>第 {no} 項</Typography>
-          <Typography color="text.secondary" sx={{ mt: 1 }}>請核對扭蛋上的編號，沒錯再按確認登記</Typography>
+          <Typography sx={{ fontSize: 72, fontWeight: 900, lineHeight: 1.1, color: 'primary.main' }}>第 {prize.no} 項</Typography>
+          <Typography sx={{ fontSize: 36, fontWeight: 800, lineHeight: 1.2, mt: 1, overflowWrap: 'anywhere' }}>{prize.name}</Typography>
+          <Typography color="text.secondary" sx={{ mt: 1 }}>請核對扭蛋上的編號與獎項，沒錯再按確認登記</Typography>
           {!checked && eligibility}
         </DialogContent>
         <DialogActions>
-          <Button size="large" onClick={() => setStep('input')}>修改編號</Button>
-          <Button size="large" variant="contained" disabled={!checked} onClick={() => onSubmit(no)}>確認登記</Button>
+          <Button size="large" onClick={() => setPrize(null)}>修改編號</Button>
+          <Button size="large" variant="contained" disabled={!checked} onClick={() => onSubmit(prize.no)}>確認登記</Button>
         </DialogActions>
       </Dialog>
     );
@@ -454,7 +477,12 @@ function DrawDialog({ person, code, checked, retrying, onCancel, onSubmit }: { p
             autoFocus
             label="扭蛋上的編號"
             value={value}
-            onChange={e => { setValue(e.target.value); setScanned(false); }}
+            onChange={e => {
+              if (finding) return;
+              setValue(e.target.value);
+              setScanned(false);
+              setProblem(null);
+            }}
             onKeyDown={onKeyDown}
             error={scanned || (value.trim() !== '' && !ok)}
             helperText={scanned ? '剛才讀到的是識別證，請手動輸入扭蛋上的編號' : value.trim() !== '' && !ok ? `請輸入 1 到 ${PRIZE_NO_MAX} 的數字` : ' '}
@@ -462,10 +490,11 @@ function DrawDialog({ person, code, checked, retrying, onCancel, onSubmit }: { p
             sx={{ flex: 1 }}
           />
         </Stack>
+        {problem && <Alert ref={scrollToShow} severity="error" sx={{ mt: 1, fontSize: 18 }}>{problem}</Alert>}
       </DialogContent>
       <DialogActions>
         <Button size="large" onClick={onCancel}>取消</Button>
-        <Button size="large" variant="contained" disabled={!ok} onClick={() => setStep('review')}>下一步</Button>
+        <Button size="large" variant="contained" disabled={!ok || finding} onClick={() => void next()}>{finding ? '查詢獎項中…' : '下一步'}</Button>
       </DialogActions>
     </Dialog>
   );
