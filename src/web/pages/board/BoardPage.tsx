@@ -1,22 +1,22 @@
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
-import { Box, Button, Chip, Typography } from '@mui/material';
+import { Box, Button, Typography } from '@mui/material';
 import { keyframes } from '@mui/material/styles';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
 import { BOARD_LIVE_POLL_MS, BOARD_POLL_MS, DEFAULT_BOARD_THEME, type BoardData, type BoardStation } from '../../../shared/board';
-import { BOARD_LAYOUTS, ZONE_AREAS, type BoardLayoutId, type BoardReveal, type BoardZone } from '../../../shared/board-layout';
+import { GRID_COLS, GRID_ROWS, type BoardBlock, type BoardReveal, type BoardWidget } from '../../../shared/board-layout';
 import { prizeLines } from '../../../shared/checkin';
 import { Widget, type WidgetData } from './BoardWidgets';
-import { f, Pal, palette, Stacked, usePal, useStacked } from './palette';
+import { Pal, palette, Stacked, usePal, useStacked } from './palette';
 import { nextQueue, trackWinners, type Claim, type Winner, type WinnerLog } from './winners';
 
 // 電視用的得獎看板：不用登入；伺服器有新的得獎紀錄會馬上通知，通知連不上時每 3 秒檢查一次，資料有變才重新下載
-// 版型、元件與外觀由承辦人在「得獎看板 → 外觀設定」調整；文字色會依底色自動換成看得清楚的顏色，全部純色不用漸層
+// 每一塊放在哪、放什麼元件與外觀由承辦人在「得獎看板 → 外觀與版面」拖拉調整；文字色會依底色自動換成看得清楚的顏色，全部純色不用漸層
 
 // 所有尺寸都照 1920×1080 排，再整張等比縮放到實際螢幕，所以每台電視跟後台預覽都長一樣
 const DESIGN_W = 1920;
 const DESIGN_H = 1080;
-/** 螢幕比這個窄（手機）就不縮放，改成各區塊直向排列、可以捲動 */
+/** 螢幕比這個窄（手機）就不縮放，改成每一塊直向排列、可以捲動 */
 const STACK_BELOW = 900;
 
 const ROLL_MS = 2500;
@@ -118,7 +118,7 @@ export default function BoardPage() {
   const pal = palette(DEFAULT_BOARD_THEME);
   return (
     <Pal.Provider value={pal}>
-      <Screen bunting>
+      <Screen>
         {error
           ? <Typography sx={{ fontSize: 40, fontWeight: 900, color: pal.title, m: 'auto', textAlign: 'center', px: 4 }}>{error}</Typography>
           : <Typography sx={{ fontSize: 32, fontWeight: 700, m: 'auto', opacity: 0.7 }}>載入中…</Typography>}
@@ -137,84 +137,82 @@ export function BoardView({ data, offline = false, catchUp = false, preview = fa
 }) {
   const t = data.theme;
   const pal = palette(t);
-  const { s } = pal;
   const all: Claim[] = data.stations.flatMap(st => st.prizes.map(p => ({ ...p, stationName: st.name, draw: st.draw, key: `${st.id}:${p.no}` })));
   const [seen, setSeen] = useState<WinnerLog | null>(null);
   const log = trackWinners(seen, all, catchUp);
   useEffect(() => setSeen(log), [data.stations]);
   const { winners } = log;
-  const d: WidgetData = { winners, all, latest: winners[0] ?? null, multi: data.stations.length > 1, showDept: t.showDept, stations: data.stations, imageUrl };
+  const d: WidgetData = {
+    winners, all, latest: winners[0] ?? null, multi: data.stations.length > 1, showDept: t.showDept, stations: data.stations, imageUrl,
+    title: t.title || data.event.name, subtitle: t.subtitle, logo: t.logo,
+  };
 
   return (
     <Pal.Provider value={pal}>
-      <Screen bunting={t.bunting} preview={preview} cover={<Reveal mode={t.reveal} log={log} stations={data.stations} showDept={t.showDept} demo={revealDemo} />}>
-        <Header>
-          {t.logo && <Box component="img" src={t.logo} alt="" sx={{ height: f(64, s), maxWidth: 280, objectFit: 'contain', flexShrink: 0 }} />}
-          <Title title={t.title || data.event.name} subtitle={t.subtitle} />
-          {data.rehearsal && <Chip label="演練" sx={{ bgcolor: pal.pill, color: pal.pillText, fontWeight: 900, fontSize: 22, height: 44, px: 1 }} />}
-          {offline && <Chip label="連線中斷，重試中" sx={{ bgcolor: pal.primary, color: pal.heroText, fontWeight: 700, fontSize: 18, height: 40 }} />}
-          <Typography sx={{ fontSize: f(24, s), fontWeight: 700, whiteSpace: 'nowrap' }}>
-            已抽出 <Box component="span" sx={{ color: pal.title }}>{winners.length}</Box> / {all.length} 項
-          </Typography>
-          {!preview && <FullscreenButton />}
-        </Header>
-        <Zones layout={t.layout} zones={t.zones} d={d} />
-        {t.ticker && <Ticker text={t.ticker} />}
+      <Screen preview={preview} cover={<Reveal mode={t.reveal} log={log} stations={data.stations} showDept={t.showDept} demo={revealDemo} />}>
+        <Status rehearsal={data.rehearsal} offline={offline} fullscreen={!preview} />
+        {t.blocks.map((b, i) => <Block key={i} b={b} d={d} />)}
       </Screen>
     </Pal.Provider>
   );
 }
 
-function Header({ children }: { children: ReactNode }) {
-  const stacked = useStacked();
-  return <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: stacked ? 'wrap' : 'nowrap', gap: 2, px: stacked ? 2 : 4, py: 2 }}>{children}</Box>;
-}
-
-function Title({ title, subtitle }: { title: string; subtitle: string }) {
+/** 演練、斷線與全螢幕按鈕固定在畫面最上方中間，不管怎麼排版都看得到 */
+function Status({ rehearsal, offline, fullscreen }: { rehearsal: boolean; offline: boolean; fullscreen: boolean }) {
   const pal = usePal();
   const stacked = useStacked();
-  return (
-    <Box sx={{ flex: stacked ? '1 1 100%' : 1, minWidth: 0 }}>
-      <Typography noWrap={!stacked} sx={{ fontSize: f(38, pal.s), fontWeight: 900, color: pal.title, lineHeight: 1.25 }}>{title}</Typography>
-      {subtitle && <Typography sx={{ fontSize: f(22, pal.s), fontWeight: 700, color: pal.ink, opacity: 0.85, lineHeight: 1.4 }}>{subtitle}</Typography>}
-    </Box>
-  );
-}
-
-function Zones({ layout, zones, d }: { layout: BoardLayoutId; zones: BoardZone[]; d: WidgetData }) {
-  const stacked = useStacked();
-  const lay = BOARD_LAYOUTS[layout];
+  const chip = { height: 44, px: 2.5, display: 'grid', placeItems: 'center', borderRadius: 999, fontWeight: 900, fontSize: 20, whiteSpace: 'nowrap' } as const;
   return (
     <Box sx={{
-      minHeight: 0, display: 'grid', gap: 3, pb: 3,
-      ...(stacked
-        ? { flex: '0 0 auto', px: 2, gridTemplateColumns: '1fr' }
-        : { flex: '1 1 0', px: 4, gridTemplateColumns: lay.cols, gridTemplateRows: lay.rows, gridTemplateAreas: lay.areas }),
+      display: 'flex', justifyContent: 'center', gap: 1.5, flexShrink: 0,
+      ...(stacked ? { py: 1 } : { position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', zIndex: 5 }),
+      '&:empty': { display: 'none' },
     }}>
-      {zones.map((z, i) => <Zone key={i} area={ZONE_AREAS[i]!} zone={z} d={d} />)}
+      {rehearsal && <Box sx={{ ...chip, bgcolor: pal.pill, color: pal.pillText }}>演練</Box>}
+      {offline && <Box sx={{ ...chip, bgcolor: pal.primary, color: pal.heroText }}>連線中斷，重試中</Box>}
+      {fullscreen && <FullscreenButton />}
     </Box>
   );
 }
 
-/** 一個區塊：多個元件時每隔 zone.seconds 秒換下一個 */
-function Zone({ area, zone, d }: { area: string; zone: BoardZone; d: WidgetData }) {
+/** 貼齊格子邊、不留間距的元件 */
+const BLEED: BoardWidget['type'][] = ['bunting', 'ticker'];
+/** 手機直向排列時的高度，沒列出的是螢幕高度的七成 */
+const STACK_HEIGHT: Partial<Record<BoardWidget['type'], number>> = { bunting: 40, ticker: 56, title: 104, count: 56 };
+/** 兩塊之間、跟螢幕邊緣的距離 */
+const GAP = 24;
+
+/** 一塊：多個元件時每隔 seconds 秒換下一個 */
+function Block({ b, d }: { b: BoardBlock; d: WidgetData }) {
   const stacked = useStacked();
   const [i, setI] = useState(0);
-  // 沒有圖片的圖片輪播跳過
-  const widgets = zone.widgets.filter(w => w.type !== 'images' || w.ids.length > 0);
+  // 沒有圖片的圖片輪播、沒有文字的跑馬燈跳過
+  const widgets = b.widgets.filter(w => !(w.type === 'images' && w.ids.length === 0) && !(w.type === 'ticker' && !w.text));
   const n = widgets.length;
   useEffect(() => {
     setI(0);
     if (n < 2) return;
-    const t = setInterval(() => setI(x => (x + 1) % n), zone.seconds * 1000);
+    const t = setInterval(() => setI(x => (x + 1) % n), b.seconds * 1000);
     return () => clearInterval(t);
-  }, [n, zone.seconds]);
+  }, [n, b.seconds]);
   const w = widgets[i % Math.max(n, 1)];
+  if (!w) return null;
+  const pct = (v: number, of: number) => `${(v / of) * 100}%`;
+  const half = GAP / 2;
   return (
-    <Box sx={{ ...(stacked ? { height: '70vh' } : { gridArea: area }), minHeight: 0, minWidth: 0, containerType: 'size', position: 'relative', overflow: 'hidden' }}>
-      {w && <Box key={i} sx={{ position: 'absolute', inset: 0 }}><Widget w={w} d={d} hold={n > 1 ? zone.seconds : null} /></Box>}
+    <Box sx={stacked
+      ? { position: 'relative', flexShrink: 0, height: b.widgets.some(x => !STACK_HEIGHT[x.type]) ? '70vh' : Math.max(...b.widgets.map(x => STACK_HEIGHT[x.type]!)) }
+      : { position: 'absolute', left: pct(b.x, GRID_COLS), top: pct(b.y, GRID_ROWS), width: pct(b.w, GRID_COLS), height: pct(b.h, GRID_ROWS) }}>
+      <Box key={i} sx={{
+        position: 'absolute', containerType: 'size', overflow: 'hidden',
+        ...(BLEED.includes(w.type) ? { inset: 0 } : stacked ? { inset: '8px 16px' } : {
+          left: b.x === 0 ? GAP : half, right: b.x + b.w === GRID_COLS ? GAP : half, top: b.y === 0 ? GAP : half, bottom: b.y + b.h === GRID_ROWS ? GAP : half,
+        }),
+      }}>
+        <Widget w={w} d={d} hold={n > 1 ? b.seconds : null} />
+      </Box>
       {n > 1 && (
-        <Box aria-hidden sx={{ position: 'absolute', right: 16, bottom: 10, display: 'flex', gap: 0.75 }}>
+        <Box aria-hidden sx={{ position: 'absolute', right: 30, bottom: 24, display: 'flex', gap: 0.75 }}>
           {widgets.map((_, k) => <Dot key={k} on={k === i % n} />)}
         </Box>
       )}
@@ -225,20 +223,6 @@ function Zone({ area, zone, d }: { area: string; zone: BoardZone; d: WidgetData 
 function Dot({ on }: { on: boolean }) {
   const pal = usePal();
   return <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: pal.accent, opacity: on ? 1 : 0.3 }} />;
-}
-
-/** 底部跑馬燈：文字從右往左跑，長度越長跑越久，速度固定 */
-function Ticker({ text }: { text: string }) {
-  const pal = usePal();
-  const run = keyframes`from { transform: translateX(0) } to { transform: translateX(-100%) }`;
-  return (
-    <Box sx={{ flexShrink: 0, bgcolor: pal.primary, color: pal.heroText, overflow: 'hidden', whiteSpace: 'nowrap', py: 1.25 }}>
-      <Box component="span" sx={{
-        display: 'inline-block', pl: '100%', fontSize: f(30, pal.s), fontWeight: 900,
-        animation: `${run} ${Math.max(12, text.length * 0.45 + 10)}s linear infinite`,
-      }}>{text}</Box>
-    </Box>
-  );
 }
 
 const fall = keyframes`from { transform: translateY(-10cqh) rotate(0deg) } to { transform: translateY(110cqh) rotate(720deg) }`;
@@ -311,7 +295,7 @@ function RevealCard({ claim, roll, showDept, names }: { claim: Winner; roll: boo
 }
 
 /** 整個畫面。cover 蓋在最上面（全螢幕恭喜），跟著畫面一起縮放 */
-function Screen({ children, cover, bunting, preview = false }: { children: ReactNode; cover?: ReactNode; bunting: boolean; preview?: boolean }) {
+function Screen({ children, cover, preview = false }: { children: ReactNode; cover?: ReactNode; preview?: boolean }) {
   const pal = usePal();
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
@@ -333,9 +317,8 @@ function Screen({ children, cover, bunting, preview = false }: { children: React
         <Stacked.Provider value={stacked}>
           <Box sx={stacked
             ? { height: '100%', overflowX: 'hidden', overflowY: 'auto', display: 'flex', flexDirection: 'column' }
-            : { width: size.w / k, height: size.h / k, display: 'flex', flexDirection: 'column' }}
+            : { width: size.w / k, height: size.h / k, position: 'relative', display: 'flex' }}
             style={stacked ? undefined : { transform: `scale(${k})`, transformOrigin: 'top left' }}>
-            {bunting && <Bunting />}
             {children}
             {!stacked && cover}
           </Box>
@@ -344,13 +327,6 @@ function Screen({ children, cover, bunting, preview = false }: { children: React
       )}
     </Box>
   );
-}
-
-/** 頂端一整排倒三角彩旗，四個顏色輪流 */
-function Bunting() {
-  const { flags } = usePal();
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="40">${flags.map((c, i) => `<path d="M${i * 60 + 2} 0h56l-28 40z" fill="${c}"/>`).join('')}</svg>`;
-  return <Box aria-hidden sx={{ flexShrink: 0, height: 40, backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(svg)}")`, backgroundRepeat: 'repeat-x' }} />;
 }
 
 function FullscreenButton() {

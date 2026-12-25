@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_BOARD_THEME, presetTheme, type BoardData, type BoardLink, type BoardTheme } from '../src/shared/board';
+import type { GridRect } from '../src/shared/board-layout';
 import type { EventDetail } from '../src/shared/event';
 import type { Bindings } from '../src/worker/env';
 import { call, makeEnv, seedEmployees, seedEvent, seedStaff, seedUser } from './helpers/d1';
@@ -258,27 +259,33 @@ describe('得獎看板', () => {
     const put = (env: ReturnType<typeof makeEnv>, id: string, cookie: string | undefined, body: unknown) =>
       call<BoardTheme>(env, 'PUT', `/api/events/${id}/board/theme`, { cookie, body });
     const message = (r: { json: unknown }) => (r.json as { error: { message: string } }).error.message;
+    const block = (widget: unknown, at: Partial<GridRect> = {}) => ({ x: 0, y: 0, w: 4, h: 4, ...at, widgets: [widget], seconds: 15 });
 
     it('承辦人可以存外觀設定，看板與連結查詢都帶出新設定，並記錄操作', async () => {
       const { env, ev, owner, link, board } = await setup();
       const at = Date.now() + 3600_000;
       const theme: BoardTheme = {
         ...presetTheme('redgold'), title: '  年終感恩餐會 ', subtitle: '謝謝大家', bg: '#abcdef', scale: 'large', showDept: false, logo: LOGO,
-        layout: 'mainSide', ticker: ' 感謝贊助 ', reveal: 'roll',
-        zones: [
-          { widgets: [{ type: 'hero' }, { type: 'notice', title: ' 頭獎 ', text: '20:30 開抽' }], seconds: 20 },
-          { widgets: [{ type: 'list' }, { type: 'stats' }, { type: 'clock' }], seconds: 10 },
-          { widgets: [{ type: 'countdown', label: '頭獎倒數', at, done: '開抽！' }, { type: 'qr', url: ' https://example.com/photos ', caption: '活動相簿' }], seconds: 15 },
+        reveal: 'roll',
+        blocks: [
+          { x: 0, y: 17, w: 24, h: 1, widgets: [{ type: 'ticker', text: ' 感謝贊助 ' }], seconds: 15 },
+          { x: 0, y: 0, w: 24, h: 2, widgets: [{ type: 'title', align: 'center' }], seconds: 15 },
+          { x: 14, y: 2, w: 10, h: 8, widgets: [{ type: 'list' }, { type: 'stats' }, { type: 'clock' }], seconds: 10 },
+          { x: 0, y: 2, w: 14, h: 15, widgets: [{ type: 'hero' }, { type: 'notice', title: ' 頭獎 ', text: '20:30 開抽' }], seconds: 20 },
+          { x: 14, y: 10, w: 10, h: 7, widgets: [{ type: 'countdown', label: '頭獎倒數', at, done: '開抽！' }, { type: 'qr', url: ' https://example.com/photos ', caption: '活動相簿' }], seconds: 15 },
         ],
       };
       const res = await put(env, ev.id, owner.cookie, theme);
       expect(res.status).toBe(200);
       const saved: BoardTheme = {
-        ...theme, title: '年終感恩餐會', bg: '#ABCDEF', ticker: '感謝贊助',
-        zones: [
-          { widgets: [{ type: 'hero' }, { type: 'notice', title: '頭獎', text: '20:30 開抽' }], seconds: 20 },
-          theme.zones[1]!,
-          { widgets: [{ type: 'countdown', label: '頭獎倒數', at, done: '開抽！' }, { type: 'qr', url: 'https://example.com/photos', caption: '活動相簿' }], seconds: 15 },
+        ...theme, title: '年終感恩餐會', bg: '#ABCDEF',
+        // 存檔後固定由上到下、由左到右
+        blocks: [
+          { x: 0, y: 0, w: 24, h: 2, widgets: [{ type: 'title', align: 'center' }], seconds: 15 },
+          { x: 0, y: 2, w: 14, h: 15, widgets: [{ type: 'hero' }, { type: 'notice', title: '頭獎', text: '20:30 開抽' }], seconds: 20 },
+          theme.blocks[2]!,
+          { x: 14, y: 10, w: 10, h: 7, widgets: [{ type: 'countdown', label: '頭獎倒數', at, done: '開抽！' }, { type: 'qr', url: 'https://example.com/photos', caption: '活動相簿' }], seconds: 15 },
+          { x: 0, y: 17, w: 24, h: 1, widgets: [{ type: 'ticker', text: '感謝贊助' }], seconds: 15 },
         ],
       };
       expect(res.json).toEqual(saved);
@@ -295,20 +302,27 @@ describe('得獎看板', () => {
         [{ subtitle: '字'.repeat(61) }, '副標題最多 60 個字'],
         [{ bg: 'red' }, '顏色格式不對'],
         [{ primary: '#12345' }, '顏色格式不對'],
-        [{ layout: 'grid' }, '請選擇版型'],
-        [{ layout: 'single' }, '區塊數量跟版型不符'],
-        [{ zones: [{ widgets: [], seconds: 15 }, { widgets: [{ type: 'list' }], seconds: 15 }] }, '「左」區至少要放一個元件'],
-        [{ zones: [{ widgets: Array(7).fill({ type: 'hero' }), seconds: 15 }, { widgets: [{ type: 'list' }], seconds: 15 }] }, '「左」區最多放 6 個元件'],
-        [{ zones: [{ widgets: [{ type: 'hero' }], seconds: 4 }, { widgets: [{ type: 'list' }], seconds: 15 }] }, '「左」區的輪播秒數要在 5～300 秒之間'],
-        [{ zones: [{ widgets: [{ type: 'hero' }], seconds: 15 }, { widgets: [{ type: 'video' }], seconds: 15 }] }, '「右」區有不認得的元件'],
-        [{ zones: [{ widgets: [{ type: 'notice', title: ' ', text: '' }], seconds: 15 }, { widgets: [{ type: 'list' }], seconds: 15 }] }, '「左」區的文字公告請填標題或內容'],
-        [{ zones: [{ widgets: [{ type: 'countdown', label: '', at: 0, done: '' }], seconds: 15 }, { widgets: [{ type: 'list' }], seconds: 15 }] }, '「左」區的倒數計時請設定目標時間'],
-        [{ zones: [{ widgets: [{ type: 'qr', url: 'javascript:alert(1)', caption: '' }], seconds: 15 }, { widgets: [{ type: 'list' }], seconds: 15 }] }, '「左」區的 QR Code 請填 http:// 或 https:// 開頭的網址'],
-        [{ zones: [{ widgets: [{ type: 'images', ids: ['../x'], seconds: 8 }], seconds: 15 }, { widgets: [{ type: 'list' }], seconds: 15 }] }, '「左」區的圖片輪播格式不對'],
-        [{ ticker: '字'.repeat(201) }, '跑馬燈最多 200 個字'],
+        [{ blocks: null }, '看板版面格式不對'],
+        [{ blocks: Array.from({ length: 21 }, (_, i) => block({ type: 'clock' }, { x: i, w: 1 })) }, '看板最多放 20 塊'],
+        [{ blocks: [block({ type: 'clock' }, { x: 20, w: 5 })] }, '有一塊超出畫面'],
+        [{ blocks: [block({ type: 'clock' }, { y: 17, h: 2 })] }, '有一塊超出畫面'],
+        [{ blocks: [block({ type: 'clock' }, { x: 1.5 })] }, '有一塊超出畫面'],
+        [{ blocks: [block({ type: 'clock' }, { w: 0 })] }, '有一塊超出畫面'],
+        [{ blocks: [block({ type: 'clock' }), block({ type: 'hero' }, { x: 3, y: 3 })] }, '有兩塊重疊了'],
+        [{ blocks: [{ ...block({ type: 'clock' }), widgets: [] }] }, '每一塊至少要放一個元件'],
+        [{ blocks: [{ ...block({ type: 'clock' }), widgets: Array(7).fill({ type: 'hero' }) }] }, '一塊最多放 6 個元件'],
+        [{ blocks: [{ ...block({ type: 'clock' }), seconds: 4 }] }, '輪流顯示的秒數要在 5～300 秒之間'],
+        [{ blocks: [block({ type: 'video' })] }, '有不認得的元件'],
+        [{ blocks: [block({ type: 'notice', title: ' ', text: '' })] }, '文字公告請填標題或內容'],
+        [{ blocks: [block({ type: 'countdown', label: '', at: 0, done: '' })] }, '倒數計時請設定目標時間'],
+        [{ blocks: [block({ type: 'qr', url: 'javascript:alert(1)', caption: '' })] }, 'QR Code 請填 http:// 或 https:// 開頭的網址'],
+        [{ blocks: [block({ type: 'images', ids: ['../x'], seconds: 8 })] }, '圖片輪播格式不對'],
+        [{ blocks: [block({ type: 'ticker', text: '字'.repeat(201) })] }, '跑馬燈最多 200 個字'],
+        [{ blocks: [block({ type: 'ticker', text: ' ' })] }, '跑馬燈請填文字'],
+        [{ v: 3 }, '看板外觀設定格式不對'],
         [{ reveal: 'boom' }, '請選擇得獎揭曉效果'],
         [{ scale: 'huge' }, '請選擇字體大小'],
-        [{ bunting: 'yes' }, '看板外觀設定格式不對'],
+        [{ showDept: 'yes' }, '看板外觀設定格式不對'],
         [{ logo: 'data:text/html;base64,PGgxPg==' }, 'Logo 只能是 PNG、JPG、WebP 或 SVG 圖片'],
         [{ logo: 'https://example.com/a.png' }, 'Logo 只能是 PNG、JPG、WebP 或 SVG 圖片'],
         [{ logo: `data:image/png;base64,${'A'.repeat(280_000)}` }, 'Logo 檔案太大，請小於 200KB'],
@@ -328,18 +342,16 @@ describe('得獎看板', () => {
       expect((await put(env, ev.id, undefined, DEFAULT_BOARD_THEME)).status).toBe(401);
     });
 
-    it('#31 存的舊版面設定會自動換成新的版型', async () => {
-      const { env, ev, link, board } = await setup();
+    it('舊格式的設定讀出來就是格子，標題、顏色都保留；還開著的舊後台存檔也收得下', async () => {
+      const { env, ev, owner, link, board } = await setup();
       const token = await link();
-      const old = (layout: string) => JSON.stringify({ ...DEFAULT_BOARD_THEME, layout, zones: undefined, ticker: undefined, reveal: undefined });
-      await env.DB.prepare('UPDATE events SET board_theme = ? WHERE id = ?').bind(old('both'), ev.id).run();
-      expect((await board(token)).json.theme).toEqual(DEFAULT_BOARD_THEME);
-      await env.DB.prepare('UPDATE events SET board_theme = ? WHERE id = ?').bind(old('list'), ev.id).run();
-      const t = (await board(token)).json.theme;
-      expect([t.layout, t.zones]).toEqual(['single', [{ widgets: [{ type: 'list' }], seconds: 15 }]]);
-      await env.DB.prepare('UPDATE events SET board_theme = ? WHERE id = ?').bind(old('hero'), ev.id).run();
-      const h = (await board(token)).json.theme;
-      expect([h.layout, h.zones]).toEqual(['single', [{ widgets: [{ type: 'hero' }], seconds: 15 }]]);
+      const { v, blocks, ...rest } = { ...DEFAULT_BOARD_THEME, title: '尾牙', bg: '#123456' };
+      const old = { ...rest, bunting: true, layout: 'split23', zones: [{ widgets: [{ type: 'hero' }], seconds: 15 }, { widgets: [{ type: 'list' }], seconds: 15 }], ticker: '' };
+      await env.DB.prepare('UPDATE events SET board_theme = ? WHERE id = ?').bind(JSON.stringify(old), ev.id).run();
+      expect((await board(token)).json.theme).toEqual({ v, blocks, ...rest });
+      const res = await put(env, ev.id, owner.cookie, { ...old, title: '春酒' });
+      expect(res.status).toBe(200);
+      expect(JSON.parse((await env.DB.prepare('SELECT board_theme FROM events WHERE id = ?').bind(ev.id).first<string>('board_theme'))!)).toEqual({ v, blocks, ...rest, title: '春酒' });
     });
 
     it('資料庫裡的設定壞掉時看板用預設外觀', async () => {
@@ -364,7 +376,7 @@ describe('得獎看板', () => {
       expect(a).toMatch(/^[A-Za-z0-9_-]{16}$/);
       expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json.images).toEqual([a, b]);
 
-      const theme: BoardTheme = { ...DEFAULT_BOARD_THEME, zones: [{ widgets: [{ type: 'hero' }], seconds: 15 }, { widgets: [{ type: 'list' }, { type: 'images', ids: [a, b], seconds: 8 }], seconds: 15 }] };
+      const theme: BoardTheme = { ...DEFAULT_BOARD_THEME, blocks: [{ x: 0, y: 0, w: 24, h: 18, widgets: [{ type: 'list' }, { type: 'images', ids: [a, b], seconds: 8 }], seconds: 15 }] };
       expect((await call(env, 'PUT', `/api/events/${ev.id}/board/theme`, { cookie: owner.cookie, body: theme })).status).toBe(200);
 
       const img = await call(env, 'GET', `/api/board/${token}/images/${a}`);
@@ -374,15 +386,15 @@ describe('得獎看板', () => {
       expect((await call(env, 'GET', `/api/events/${ev.id}/board/images/${b}`, { cookie: owner.cookie })).headers.get('Content-Type')).toBe('image/webp');
 
       const first = await board(token);
-      expect(first.json.theme.zones[1]!.widgets[1]).toEqual({ type: 'images', ids: [a, b], seconds: 8 });
+      expect(first.json.theme.blocks[0]!.widgets[1]).toEqual({ type: 'images', ids: [a, b], seconds: 8 });
       expect((await call(env, 'DELETE', `/api/events/${ev.id}/board/images/${a}`, { cookie: owner.cookie })).status).toBe(200);
       const after = await board(token, first.headers.get('ETag'));
       expect(after.status).toBe(200);
-      expect(after.json.theme.zones[1]!.widgets[1]).toEqual({ type: 'images', ids: [b], seconds: 8 });
+      expect(after.json.theme.blocks[0]!.widgets[1]).toEqual({ type: 'images', ids: [b], seconds: 8 });
       expect((await call(env, 'GET', `/api/board/${token}/images/${a}`)).status).toBe(404);
 
       await call(env, 'DELETE', `/api/events/${ev.id}/board/images/${b}`, { cookie: owner.cookie });
-      expect((await board(token)).json.theme.zones[1]!.widgets).toEqual([{ type: 'list' }, { type: 'images', ids: [], seconds: 8 }]);
+      expect((await board(token)).json.theme.blocks[0]!.widgets).toEqual([{ type: 'list' }, { type: 'images', ids: [], seconds: 8 }]);
       expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action IN ('board_image_add', 'board_image_delete')").first('n')).toBe(4);
     });
 
@@ -415,11 +427,11 @@ describe('得獎看板', () => {
     it('區塊只放圖片輪播、圖片被刪光後，讀回來的設定仍然可以照常儲存', async () => {
       const { env, ev, owner } = await setup();
       const id = (await upload(env, ev.id, owner.cookie, PNG)).json.id;
-      const theme: BoardTheme = { ...DEFAULT_BOARD_THEME, zones: [{ widgets: [{ type: 'images', ids: [id], seconds: 8 }], seconds: 15 }, { widgets: [{ type: 'list' }], seconds: 15 }] };
+      const theme: BoardTheme = { ...DEFAULT_BOARD_THEME, blocks: [{ x: 0, y: 0, w: 12, h: 8, widgets: [{ type: 'images', ids: [id], seconds: 8 }], seconds: 15 }] };
       expect((await call(env, 'PUT', `/api/events/${ev.id}/board/theme`, { cookie: owner.cookie, body: theme })).status).toBe(200);
       await call(env, 'DELETE', `/api/events/${ev.id}/board/images/${id}`, { cookie: owner.cookie });
       const back = (await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json.theme;
-      expect(back.zones[0]).toEqual({ widgets: [{ type: 'images', ids: [], seconds: 8 }], seconds: 15 });
+      expect(back.blocks).toEqual([{ x: 0, y: 0, w: 12, h: 8, widgets: [{ type: 'images', ids: [], seconds: 8 }], seconds: 15 }]);
       const res = await call(env, 'PUT', `/api/events/${ev.id}/board/theme`, { cookie: owner.cookie, body: { ...back, title: '改標題' } });
       expect(res.status).toBe(200);
     });

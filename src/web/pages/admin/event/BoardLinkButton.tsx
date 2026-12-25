@@ -4,7 +4,7 @@ import PaletteIcon from '@mui/icons-material/Palette';
 import TvIcon from '@mui/icons-material/Tv';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
 import { useState } from 'react';
-import { DEFAULT_BOARD_THEME, type BoardLink, type BoardTheme } from '../../../../shared/board';
+import { type BoardLink, type BoardTheme } from '../../../../shared/board';
 import { api, ApiError } from '../../../api';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { useNotify } from '../../../components/notify';
@@ -67,8 +67,10 @@ export function BoardLinkButton({ eventId, eventName }: { eventId: string; event
           <Button onClick={() => setOpen(false)}>關閉</Button>
         </DialogActions>
       </Dialog>
-      <BoardThemeDialog open={styling} eventId={eventId} eventName={eventName} theme={theme ?? DEFAULT_BOARD_THEME} images={images} setImages={setImages}
-        onClose={() => setStyling(false)} onSaved={setTheme} />
+      {styling && theme && (
+        <BoardThemeDialog eventId={eventId} eventName={eventName} theme={theme} images={images} setImages={setImages}
+          onClose={() => setStyling(false)} onSaved={setTheme} />
+      )}
       <ConfirmDialog
         open={ask}
         title="重新產生看板連結"

@@ -1,4 +1,4 @@
-import { defaultZones, parseBoardLayout, upgradeLegacyLayout, type BoardLayoutId, type BoardReveal, type BoardWidget, type BoardZone } from './board-layout';
+import { defaultBlocks, parseBlocks, upgradeLayout, type BoardBlock, type BoardReveal, type BoardWidget } from './board-layout';
 
 /** 得獎看板上的一個獎項；winnerName 是 null 表示還沒抽出 */
 export interface BoardPrize {
@@ -51,6 +51,8 @@ export type BoardPreset = keyof typeof BOARD_PRESETS;
 export type BoardScale = 'normal' | 'large';
 
 export interface BoardTheme {
+  /** 版面格式的版本；2 是格子 */
+  v: 2;
   preset: BoardPreset;
   /** 空白時用活動名稱 */
   title: string;
@@ -60,13 +62,8 @@ export interface BoardTheme {
   primary: string;
   /** 清單卡片的框線與編號色 */
   accent: string;
-  bunting: boolean;
   showDept: boolean;
-  layout: BoardLayoutId;
-  /** 依版型的區塊順序，每區放的元件 */
-  zones: BoardZone[];
-  /** 底部跑馬燈文字；空白表示不顯示 */
-  ticker: string;
+  blocks: BoardBlock[];
   reveal: BoardReveal;
   scale: BoardScale;
   /** data URL；null 表示不放 Logo */
@@ -75,7 +72,7 @@ export interface BoardTheme {
 
 export const presetTheme = (preset: BoardPreset): BoardTheme => {
   const p = BOARD_PRESETS[preset];
-  return { preset, title: '', subtitle: '', bg: p.bg, primary: p.primary, accent: p.accent, bunting: preset !== 'simple', showDept: true, layout: 'split23', zones: defaultZones('split23'), ticker: '', reveal: 'none', scale: 'normal', logo: null };
+  return { v: 2, preset, title: '', subtitle: '', bg: p.bg, primary: p.primary, accent: p.accent, showDept: true, blocks: defaultBlocks(preset !== 'simple'), reveal: 'none', scale: 'normal', logo: null };
 };
 export const DEFAULT_BOARD_THEME = presetTheme('xmas');
 
@@ -86,19 +83,21 @@ export const BOARD_LOGO_MAX_BYTES = 200 * 1024;
 const LOGO = /^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
-/** 檢查使用者送來的外觀設定，不合法時回傳錯誤訊息 */
-export function parseBoardTheme(v: unknown): { ok: true; theme: BoardTheme } | { ok: false; message: string } {
+/** 檢查外觀設定，不合法時回傳錯誤訊息；舊格式先換成格子再檢查 */
+export function parseBoardTheme(v: unknown): { ok: true; theme: BoardTheme } | { ok: false; message: string; block?: number } {
   if (!v || typeof v !== 'object') return { ok: false, message: '看板外觀設定格式不對' };
-  const t = v as Record<string, unknown>;
+  const t = upgradeLayout(v as Record<string, unknown>);
+  if (t.v !== 2) return { ok: false, message: '看板外觀設定格式不對' };
   if (typeof t.preset !== 'string' || !Object.hasOwn(BOARD_PRESETS, t.preset)) return { ok: false, message: '請選擇主題' };
   if (typeof t.title !== 'string' || t.title.trim().length > BOARD_TITLE_MAX) return { ok: false, message: `看板標題最多 ${BOARD_TITLE_MAX} 個字` };
   if (typeof t.subtitle !== 'string' || t.subtitle.trim().length > BOARD_SUBTITLE_MAX) return { ok: false, message: `副標題最多 ${BOARD_SUBTITLE_MAX} 個字` };
   for (const k of ['bg', 'primary', 'accent'] as const) {
     if (typeof t[k] !== 'string' || !HEX.test(t[k])) return { ok: false, message: '顏色格式不對' };
   }
-  if (typeof t.bunting !== 'boolean' || typeof t.showDept !== 'boolean') return { ok: false, message: '看板外觀設定格式不對' };
-  const lay = parseBoardLayout(t);
-  if (!lay.ok) return lay;
+  if (typeof t.showDept !== 'boolean') return { ok: false, message: '看板外觀設定格式不對' };
+  const blocks = parseBlocks(t.blocks);
+  if (!blocks.ok) return blocks;
+  if (!['none', 'fullscreen', 'roll'].includes(t.reveal as string)) return { ok: false, message: '請選擇得獎揭曉效果' };
   if (!['normal', 'large'].includes(t.scale as string)) return { ok: false, message: '請選擇字體大小' };
   if (t.logo !== null && (typeof t.logo !== 'string' || !LOGO.test(t.logo))) return { ok: false, message: 'Logo 只能是 PNG、JPG、WebP 或 SVG 圖片' };
   if (typeof t.logo === 'string' && Math.floor((t.logo.length - t.logo.indexOf(',') - 1) * 3 / 4) > BOARD_LOGO_MAX_BYTES) {
@@ -107,9 +106,9 @@ export function parseBoardTheme(v: unknown): { ok: true; theme: BoardTheme } | {
   return {
     ok: true,
     theme: {
-      preset: t.preset as BoardPreset, title: t.title.trim(), subtitle: t.subtitle.trim(),
+      v: 2, preset: t.preset as BoardPreset, title: t.title.trim(), subtitle: t.subtitle.trim(),
       bg: (t.bg as string).toUpperCase(), primary: (t.primary as string).toUpperCase(), accent: (t.accent as string).toUpperCase(),
-      bunting: t.bunting, showDept: t.showDept, ...lay.value, scale: t.scale as BoardScale, logo: t.logo as string | null,
+      showDept: t.showDept, blocks: blocks.value, reveal: t.reveal as BoardReveal, scale: t.scale as BoardScale, logo: t.logo as string | null,
     },
   };
 }
@@ -118,8 +117,7 @@ export function parseBoardTheme(v: unknown): { ok: true; theme: BoardTheme } | {
 export function storedBoardTheme(json: string | null): BoardTheme {
   if (!json) return DEFAULT_BOARD_THEME;
   try {
-    const v: unknown = JSON.parse(json);
-    const r = parseBoardTheme(v && typeof v === 'object' ? upgradeLegacyLayout(v as Record<string, unknown>) : v);
+    const r = parseBoardTheme(JSON.parse(json));
     return r.ok ? r.theme : DEFAULT_BOARD_THEME;
   } catch {
     return DEFAULT_BOARD_THEME;
@@ -142,9 +140,9 @@ export const readable = (fg: string, bg: string, min = 4.5, dark = '#2A1A14') =>
 export function withImages(t: BoardTheme, exists: Set<string>): BoardTheme {
   return {
     ...t,
-    zones: t.zones.map(z => ({
-      ...z,
-      widgets: z.widgets.map((w): BoardWidget => (w.type === 'images' ? { ...w, ids: w.ids.filter(id => exists.has(id)) } : w)),
+    blocks: t.blocks.map(b => ({
+      ...b,
+      widgets: b.widgets.map((w): BoardWidget => (w.type === 'images' ? { ...w, ids: w.ids.filter(id => exists.has(id)) } : w)),
     })),
   };
 }
