@@ -70,9 +70,29 @@ export interface UpdateEventBody {
   version: number;
 }
 
-export interface MembersResult {
-  count: number;
+/** 名單裡目前不能報到的工號 */
+export interface MemberIssues {
   unknown: string[];
+  inactive: string[];
+}
+
+export interface MembersPreview extends MemberIssues {
+  total: number;
+  added: number;
+  removed: number;
+  same: number;
+  /** 預覽當下的名單內容，確認取代時原樣帶回 */
+  snapshot: string;
+}
+
+export interface ReplaceMembersBody {
+  empNos: string[];
+  /** 預覽回傳的 snapshot，寫入當下的名單跟它不同就不取代 */
+  snapshot?: string;
+}
+
+export interface MembersResult extends MemberIssues {
+  count: number;
   active: number;
 }
 

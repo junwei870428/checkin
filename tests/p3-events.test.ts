@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuditLog } from '../src/shared/audit';
 import type { CheckinContext, CheckinPerson, ScanResponse } from '../src/shared/checkin';
 import { eventPhase, type EventDetail, type Scope } from '../src/shared/event';
-import { scopeCount, type EventListItem, type MembersResult, type PromoteResult, type ScopeOptions } from '../src/shared/events-admin';
+import { scopeCount, type EventListItem, type MembersResult, type PromoteResult, type ScopeOptions, type MembersPreview } from '../src/shared/events-admin';
 import type { EventRoster } from '../src/shared/reports';
 import { call, makeEnv, seedEmployees, seedEvent, seedScan, seedStaff, seedUser } from './helpers/d1';
 
@@ -370,7 +370,7 @@ describe('PUT /api/events/:id', () => {
 });
 
 describe('POST /api/events/:id/members', () => {
-  it('取代名單、去除重複，回傳不在員工資料中的工號並重新計算人數', async () => {
+  it('取代名單、去除重複，回傳不在員工資料中與已停用的工號並重新計算人數', async () => {
     const s = await setup();
     const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: { type: 'list' }, members: ['001', '002', '003'] });
     for (const empNo of ['001', '002']) await seedScan(s.env, { eventId: ev.id, stationId: ev.stationIds[0], empNo });
@@ -381,7 +381,7 @@ describe('POST /api/events/:id/members', () => {
       body: { empNos: ['002', ' 004 ', '002', '999', '', '888'] },
     });
     expect(res.status).toBe(200);
-    expect(res.json).toEqual({ count: 4, unknown: ['888', '999'], active: 1 });
+    expect(res.json).toEqual({ count: 4, unknown: ['888', '999'], inactive: ['004'], active: 1 });
     expect((await detail(s, ev.id)).memberCount).toBe(4);
     expect(await passed(s, ev.id)).toEqual([1, 0]);
   });
@@ -404,6 +404,114 @@ describe('POST /api/events/:id/members', () => {
     const res = await call(s.env, 'POST', `/api/events/${ev.id}/members`, { cookie: s.other.cookie, body: { empNos: [] } });
     expect(res.status).toBe(404);
     expect((await detail(s, ev.id)).memberCount).toBe(1);
+  });
+});
+
+describe('POST /api/events/:id/members/preview', () => {
+  const LIST: Scope = { type: 'list' };
+  const preview = (s: Setup, id: string, empNos: unknown, cookie = s.owner.cookie) =>
+    call<MembersPreview>(s.env, 'POST', `/api/events/${id}/members/preview`, { cookie, body: { empNos } });
+  const replace = (s: Setup, id: string, body: unknown) =>
+    call(s.env, 'POST', `/api/events/${id}/members`, { cookie: s.owner.cookie, body });
+  const members = async (s: Setup, id: string) =>
+    (await s.env.DB.prepare('SELECT emp_no FROM event_members WHERE event_id = ? ORDER BY emp_no').bind(id).raw()).flat();
+
+  it('去除重複後算出新增、移除、不變人數與兩種有問題的工號，不寫入也不留操作紀錄', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: LIST, members: ['001', '002', '003'] });
+    await seedEvent(s.env, { ownerId: s.owner.id, scope: LIST, members: ['004', '005'] });
+    await seedScan(s.env, { eventId: ev.id, stationId: ev.stationIds[0], empNo: '001' });
+
+    const res = await preview(s, ev.id, ['002', ' 004 ', '002', '999', '', '888']);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ total: 4, added: 3, removed: 2, same: 1, unknown: ['888', '999'], inactive: ['004'] });
+    expect(await members(s, ev.id)).toEqual(['001', '002', '003']);
+    expect(await passed(s, ev.id)).toEqual([1, 0]);
+    expect(await auditLogs(s)).toEqual([]);
+  });
+
+  it('第一次匯入時全部算新增；檔案沒有工號時全部算移除', async () => {
+    const s = await setup();
+    const first = await seedEvent(s.env, { ownerId: s.owner.id });
+    expect((await preview(s, first.id, ['001', '002'])).json).toMatchObject({ total: 2, added: 2, removed: 0, same: 0, unknown: [], inactive: [] });
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: LIST, members: ['001', '002'] });
+    expect((await preview(s, ev.id, [])).json).toMatchObject({ total: 0, added: 0, removed: 2, same: 0, unknown: [], inactive: [] });
+  });
+
+  it('有問題的工號超過 50 個時全部回傳，讓畫面顯示總數', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: LIST });
+    const empNos = Array.from({ length: 60 }, (_, i) => `X${String(i).padStart(2, '0')}`);
+    expect((await preview(s, ev.id, empNos)).json.unknown).toEqual(empNos);
+  });
+
+  it.each([
+    ['原本有名單', ['001', '002']],
+    ['第一次匯入', []],
+  ])('預覽之後名單沒變，確認時就取代，連按兩次也都成功（%s）', async (_, before) => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: LIST, members: before });
+    const empNos = ['002', '003', '005'];
+    const { snapshot } = (await preview(s, ev.id, empNos)).json;
+    const { version } = await detail(s, ev.id);
+    for (let i = 0; i < 2; i++) {
+      expect(await replace(s, ev.id, { empNos, snapshot })).toMatchObject({ status: 200, json: { count: 3, active: 3 } });
+      expect(await members(s, ev.id)).toEqual(empNos);
+    }
+    expect((await detail(s, ev.id)).version).toBe(version);
+  });
+
+  it.each([
+    ['人數不同', ['001', '003', '005']],
+    ['人數相同但換了人', ['001', '003']],
+  ])('預覽之後名單被別人改過，確認時回 409，保留別人匯入的名單（%s）', async (_, theirs) => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: LIST, members: ['001', '002'] });
+    const empNos = ['001', '005'];
+    const { snapshot } = (await preview(s, ev.id, empNos)).json;
+    expect((await replace(s, ev.id, { empNos: theirs })).status).toBe(200);
+
+    const res = await replace(s, ev.id, { empNos, snapshot });
+    expect(res.status).toBe(409);
+    expect(res.json.error.code).toBe('stale');
+    expect(await members(s, ev.id)).toEqual(theirs);
+    expect(await auditLogs(s)).toHaveLength(1);
+  });
+
+  it('兩個人看過同一份名單後同時確認，只有一個人會成功', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: LIST, members: ['001', '002'] });
+    const files = [['001', '003'], ['001', '005']];
+    const { snapshot } = (await preview(s, ev.id, files[0])).json;
+    const status = (await Promise.all(files.map(empNos => replace(s, ev.id, { empNos, snapshot })))).map(r => r.status);
+    expect([...status].sort()).toEqual([200, 409]);
+    expect(await members(s, ev.id)).toEqual(files[status.indexOf(200)]);
+  });
+
+  it.each([
+    ['不是陣列', '001'],
+    ['工號不是字串', [1]],
+    ['超過上限', Array.from({ length: 5001 }, (_, i) => String(i))],
+  ])('%s回 400', async (_, empNos) => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: LIST, members: ['001'] });
+    expect((await preview(s, ev.id, empNos)).status).toBe(400);
+  });
+
+  it('其他承辦人的活動與不存在的活動回 404，系統管理員可以預覽', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: LIST, members: ['001'] });
+    expect((await preview(s, ev.id, ['001'], s.other.cookie)).status).toBe(404);
+    expect((await preview(s, 'no-such-event', ['001'])).status).toBe(404);
+    expect((await preview(s, ev.id, ['001'], s.admin.cookie)).json).toMatchObject({ total: 1, same: 1 });
+  });
+
+  it('未登入回 401，報到人員回 403', async () => {
+    const s = await setup();
+    const ev = await seedEvent(s.env, { ownerId: s.owner.id, scope: LIST });
+    const staff = await seedStaff(s.env, { eventId: ev.id, account: `${ev.code}-01` });
+    expect((await call(s.env, 'POST', `/api/events/${ev.id}/members/preview`, { body: { empNos: [] } })).status).toBe(401);
+    expect((await preview(s, ev.id, ['001'], staff.cookie)).status).toBe(403);
   });
 });
 
@@ -561,7 +669,7 @@ describe('臨時加入人員', () => {
     expect(await people(s, ev.id)).toEqual(['001', '002']);
 
     const res = await call<MembersResult>(s.env, 'POST', `/api/events/${ev.id}/members`, { cookie: s.owner.cookie, body: { empNos: ['003', '002'] } });
-    expect(res.json).toEqual({ count: 2, unknown: [], active: 2 });
+    expect(res.json).toEqual({ count: 2, unknown: [], inactive: [], active: 2 });
     expect(await people(s, ev.id)).toEqual(['002', '003']);
     expect(await roster(s, ev.id)).toEqual([['002', false], ['003', false]]);
     expect(await detail(s, ev.id)).toMatchObject({ memberCount: 2, adhocCount: 0 });
