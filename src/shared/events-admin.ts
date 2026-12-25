@@ -56,6 +56,8 @@ export interface PrizeRow extends PrizeInput {
 
 export interface PutPrizesBody {
   prizes: PrizeInput[];
+  /** 畫面載入時的清單（依編號排序，現場抽的關卡 winner 給 null）。跟資料庫現況不同就回 409，不會寫入；沒給就不比對 */
+  base?: PrizeInput[];
 }
 
 export interface UpdateEventBody {

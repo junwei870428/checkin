@@ -1,7 +1,6 @@
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DownloadIcon from '@mui/icons-material/Download';
-import SaveIcon from '@mui/icons-material/Save';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import {
   Alert, Box, Button, Chip, IconButton, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
@@ -9,15 +8,17 @@ import {
 } from '@mui/material';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isPrizeMode } from '../../../../shared/event';
-import { MAX_PRIZES, PRIZE_NAME_MAX, PRIZE_NO_MAX, type PrizeInput, type PrizeRow, type PutPrizesBody } from '../../../../shared/events-admin';
+import { MAX_PRIZES, PRIZE_NAME_MAX, PRIZE_NO_MAX, type PrizeInput, type PrizeRow } from '../../../../shared/events-admin';
 import { api, ApiError } from '../../../api';
 import { Loading } from '../../../components/Loading';
 import { useNotify } from '../../../components/notify';
 import { downloadWorkbook } from '../../../excel';
 import { fmtDT } from '../../../format';
+import { savePrizes, toInputs, type SaveResult } from '../../../prizeSave';
 import { parsePrizeFile, prizeTemplate } from '../../../prizeSheet';
 import type { EventTabProps } from '../EventDetailPage';
 import { BoardLinkButton } from './BoardLinkButton';
+import { PrizeSaveBar, reveal } from './PrizeSaveBar';
 
 interface DraftPrize {
   key: string;
@@ -50,6 +51,7 @@ export default function PrizesTab({ event }: EventTabProps) {
   const [saved, setSaved] = useState<PrizeRow[] | null>(null);
   const [draft, setDraft] = useState<DraftPrize[]>([]);
   const [error, setError] = useState('');
+  const [conflict, setConflict] = useState<SaveResult | null>(null);
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const narrow = useMediaQuery('(max-width:700px)', { noSsr: true });
@@ -57,6 +59,7 @@ export default function PrizesTab({ event }: EventTabProps) {
 
   const load = useCallback(() => {
     setSaved(null);
+    setConflict(null);
     api.get<PrizeRow[]>(base)
       .then(rows => { setSaved(rows); setDraft(rows.map(toDraft)); setError(''); })
       .catch(e => setError(e instanceof ApiError ? e.message : '無法載入獎項，請稍後再試'));
@@ -72,6 +75,8 @@ export default function PrizesTab({ event }: EventTabProps) {
   // 現場抽的關卡沒有事先指定的得獎人，畫面上的得獎人是領取紀錄上的人，不會送出
   const draw = stations.find(s => s.id === stationId)?.giftMode === 'draw';
   const toInput = (d: DraftPrize): PrizeInput => (draw ? { ...rawInput(d), winner: null } : rawInput(d));
+  const toDrafts = (prizes: PrizeInput[], rows: PrizeRow[]) =>
+    prizes.map(p => fromInput(draw ? { ...p, winner: rows.find(x => x.no === p.no)?.winner ?? null } : p, rows));
 
   const set = (key: string, patch: Partial<DraftPrize>) => setDraft(d => d.map(x => (x.key === key ? { ...x, ...patch } : x)));
   const nextNo = () => draft.reduce((m, x) => Math.max(m, Number(x.no) || 0), 0) + 1;
@@ -80,19 +85,27 @@ export default function PrizesTab({ event }: EventTabProps) {
   const winnerCount = counts(d => d.winner.trim());
   const badNo = (d: DraftPrize) => !/^\d+$/.test(d.no.trim()) || Number(d.no) < 1 || Number(d.no) > PRIZE_NO_MAX || noCount.get(d.no.trim())! > 1;
   const badWinner = (d: DraftPrize) => !!d.winner.trim() && winnerCount.get(d.winner.trim())! > 1;
+  const dup = draft.find(badWinner)?.winner.trim();
   const tooMany = draft.length > MAX_PRIZES;
   const valid = !tooMany && draft.every(d => !badNo(d) && d.name.trim() && !badWinner(d));
-  const dirty = JSON.stringify(draft.map(toInput)) !== JSON.stringify(saved.map(p => ({ no: p.no, name: p.name, winner: draw ? null : p.winner })));
+  const dirty = JSON.stringify(draft.map(toInput)) !== JSON.stringify(toInputs(saved, draw));
   const claimed = saved.filter(p => p.claimedAt !== null).length;
   const assigned = saved.filter(p => p.winner).length;
 
   const save = async () => {
     setBusy(true);
     setError('');
+    setConflict(null);
     try {
-      const body: PutPrizesBody = { prizes: draft.map(toInput) };
-      await api.put(base, body);
-      notify('已儲存獎項清單', 'success');
+      const r = await savePrizes(
+        { get: () => api.get(base), put: body => api.put(base, body) }, saved, draft.map(toInput), draw,
+        (latest, prizes) => { setSaved(latest); setDraft(toDrafts(prizes, latest)); },
+      );
+      if (r.conflicts.length) {
+        setConflict(r);
+        return;
+      }
+      notify(r.merged ? '已儲存獎項清單，別人剛存的內容也保留了' : '已儲存獎項清單', 'success');
       load();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : '儲存失敗，請稍後再試');
@@ -108,7 +121,7 @@ export default function PrizesTab({ event }: EventTabProps) {
       return;
     }
     setError('');
-    setDraft(r.prizes.map(p => fromInput(draw ? { ...p, winner: saved.find(x => x.no === p.no)?.winner ?? null } : p, saved)));
+    setDraft(toDrafts(r.prizes, saved));
     notify(`已讀入 ${r.prizes.length} 項，確認無誤後請按「儲存」`, 'info');
   };
 
@@ -119,16 +132,16 @@ export default function PrizesTab({ event }: EventTabProps) {
     const sameWinner = s && (s.winner ?? '') === d.winner.trim();
     return {
       no: (
-        <TextField size="small" fullWidth value={d.no} disabled={locked} error={badNo(d)} onChange={e => set(d.key, { no: e.target.value })}
+        <TextField size="small" fullWidth value={d.no} disabled={locked || busy} error={badNo(d)} onChange={e => set(d.key, { no: e.target.value })}
           slotProps={{ htmlInput: { inputMode: 'numeric', 'aria-label': '編號' } }} />
       ),
       name: (
-        <TextField size="small" fullWidth value={d.name} error={!d.name.trim() || d.name.trim().length > PRIZE_NAME_MAX} onChange={e => set(d.key, { name: e.target.value })}
+        <TextField size="small" fullWidth value={d.name} disabled={busy} error={!d.name.trim() || d.name.trim().length > PRIZE_NAME_MAX} onChange={e => set(d.key, { name: e.target.value })}
           placeholder="獎項名稱" slotProps={{ htmlInput: { maxLength: PRIZE_NAME_MAX, 'aria-label': '獎項名稱' } }} />
       ),
       winner: draw
         ? <Typography variant="body2" color={d.winner ? 'text.primary' : 'text.secondary'}>{d.winner || '尚未領取'}</Typography>
-        : <TextField size="small" fullWidth value={d.winner} disabled={locked} error={badWinner(d)} placeholder="尚未抽出"
+        : <TextField size="small" fullWidth value={d.winner} disabled={locked || busy} error={badWinner(d)} placeholder="尚未抽出"
             onChange={e => set(d.key, { winner: e.target.value })} slotProps={{ htmlInput: { 'aria-label': '得獎工號' } }} />,
       who: badWinner(d)
         ? <Typography variant="body2" color="error">工號重複</Typography>
@@ -137,7 +150,7 @@ export default function PrizesTab({ event }: EventTabProps) {
       remove: (
         <Tooltip title={locked ? '已領取，不能刪除' : '刪除'}>
           <Box component="span">
-            <IconButton aria-label={`刪除第 ${d.no} 項`} disabled={locked} onClick={() => setDraft(x => x.filter(y => y.key !== d.key))}>
+            <IconButton aria-label={`刪除第 ${d.no} 項`} disabled={locked || busy} onClick={() => setDraft(x => x.filter(y => y.key !== d.key))}>
               <DeleteIcon />
             </IconButton>
           </Box>
@@ -173,11 +186,11 @@ export default function PrizesTab({ event }: EventTabProps) {
       </Paper>
 
       <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
-        <Button startIcon={<AddIcon />} disabled={draft.length >= MAX_PRIZES}
+        <Button startIcon={<AddIcon />} disabled={busy || draft.length >= MAX_PRIZES}
           onClick={() => setDraft(d => [...d, { key: `p-${++seq}`, no: String(nextNo()), name: '', winner: '', saved: null }])}>
           新增一項
         </Button>
-        <Button startIcon={<UploadFileIcon />} onClick={() => fileRef.current?.click()}>匯入 Excel</Button>
+        <Button startIcon={<UploadFileIcon />} disabled={busy} onClick={() => fileRef.current?.click()}>匯入 Excel</Button>
         <Button startIcon={<DownloadIcon />} onClick={() => downloadWorkbook(`${event.name}_獎項.xlsx`, prizeTemplate(draft.map(sheetRow), draw))}>
           下載 Excel
         </Button>
@@ -246,11 +259,10 @@ export default function PrizesTab({ event }: EventTabProps) {
 
       {tooMany && <Alert severity="error">獎項最多 {MAX_PRIZES} 項，目前有 {draft.length} 項</Alert>}
       {draft.some(d => /^\d+$/.test(d.no.trim()) && Number(d.no) > PRIZE_NO_MAX) && <Alert severity="error">獎項編號最大是 {PRIZE_NO_MAX}</Alert>}
-      {error && <Alert severity="error">{error}</Alert>}
-      <Stack direction="row" spacing={1.5}>
-        <Button variant="contained" size="large" startIcon={<SaveIcon />} disabled={!valid || !dirty || busy} onClick={() => void save()}>儲存</Button>
-        <Button size="large" disabled={!dirty || busy} onClick={() => setDraft(saved.map(toDraft))}>復原</Button>
-      </Stack>
+      {error && <Alert ref={reveal} severity="error">{error}</Alert>}
+      <PrizeSaveBar conflict={conflict} valid={valid} dirty={dirty} busy={busy}
+        dup={dup ? `工號 ${dup} 同時填在第 ${draft.filter(d => d.winner.trim() === dup).map(d => d.no).join('、')} 項` : ''}
+        onSave={() => void save()} onRevert={() => { setDraft(saved.map(toDraft)); setConflict(null); }} />
     </Stack>
   );
 }
