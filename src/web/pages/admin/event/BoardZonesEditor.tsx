@@ -14,7 +14,7 @@ import {
 import { api, ApiError } from '../../../api';
 
 const HINTS: Partial<Record<BoardWidgetType, string>> = {
-  hero: '顯示最新一位得獎者，有人領獎時自動換人',
+  hero: '顯示最新一位得獎者，有人得獎時自動換人',
   list: '所有獎項與得獎人，太長時自動捲動',
   stats: '每個抽獎關卡已抽出幾項、還剩幾項',
   clock: '目前日期與時間',
