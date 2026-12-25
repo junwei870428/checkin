@@ -156,7 +156,7 @@ export async function capture({ base: BASE, out, user, pass }) {
     await ap.getByRole('option', { name: '現場扭蛋' }).click();
     await shot(ap, 'e-prizes-draw', { wait: 1200, full: true });
 
-    // 得獎看板：建立連結、電視畫面、外觀與版面
+    // 得獎看板：建立連結、電視畫面、排版畫面
     await ap.goto(`${BASE}/admin/events/${ev.id}?tab=prizes`);
     await ap.getByRole('button', { name: '得獎看板' }).click();
     await ap.getByRole('button', { name: '建立看板連結' }).click();
@@ -170,24 +170,32 @@ export async function capture({ base: BASE, out, user, pass }) {
     await tp.getByText('頭獎 iPad Air').first().waitFor();
     await shot(tp, 'b-board', { wait: 2500 });
 
-    // 自訂版面：尾牙紅金、左大右邊上下、倒數、贊助圖片、跑馬燈、全螢幕恭喜
-    const gp0 = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-    await gp0.setContent(`<html><body style="margin:0;height:720px;display:grid;place-items:center;text-align:center;font-family:'Microsoft JhengHei',sans-serif;background:linear-gradient(135deg,#FFF1C1,#FFD24A);color:#5C0A0F">
+    // 自己排的版面：背景圖、標題、公告、倒數、贊助圖片、跑馬燈、全螢幕恭喜
+    const picture = async (w, h, body) => {
+      const p = await browser.newPage({ viewport: { width: w, height: h } });
+      await p.setContent(`<html><body style="margin:0;height:${h}px;overflow:hidden;font-family:'Microsoft JhengHei',sans-serif;${body}</body></html>`);
+      const jpg = (await p.screenshot({ type: 'jpeg', quality: 80 })).toString('base64');
+      await p.close();
+      return `data:image/jpeg;base64,${jpg}`;
+    };
+    const img = await api('POST', `/events/${ev.id}/board/images`, { data: await picture(1280, 720, `display:grid;place-items:center;text-align:center;background:linear-gradient(135deg,#FFF1C1,#FFD24A);color:#5C0A0F">
       <div><div style="font-size:64px;font-weight:900;letter-spacing:8px">感謝贊助</div><div style="font-size:120px;font-weight:900;margin:24px 0">福委會加碼現金獎</div>
-      <div style="font-size:56px;font-weight:700">總額 100,000 元</div></div></body></html>`);
-    const sponsor = (await gp0.screenshot({ type: 'jpeg', quality: 80 })).toString('base64');
-    await gp0.close();
-    const img = await api('POST', `/events/${ev.id}/board/images`, { data: `data:image/jpeg;base64,${sponsor}` });
+      <div style="font-size:56px;font-weight:700">總額 100,000 元</div></div>`) });
+    const glow = Array.from({ length: 40 }, (_, i) => `<i style="position:absolute;left:${(i * 487) % 1920}px;top:${(i * 311) % 1080}px;width:${40 + (i * 37) % 140}px;aspect-ratio:1;border-radius:50%;background:rgba(255,210,74,${.08 + (i % 5) * .05})"></i>`).join('');
+    const back = await api('POST', `/events/${ev.id}/board/images`, { kind: 'bg', data: await picture(1920, 1080, `background:radial-gradient(circle at 50% 0,#A3121F,#3A0509)">${glow}`) });
     const cur = (await api('GET', `/events/${ev.id}/board`)).theme;
+    const block = (x, y, w, h, ...widgets) => ({ x, y, w, h, widgets, seconds: 15 });
     await api('PUT', `/events/${ev.id}/board/theme`, {
       ...cur, preset: 'redgold', bg: '#5C0A0F', primary: '#C8102E', accent: '#B07D12',
-      title: '2026 年終尾牙 摸彩大會', subtitle: '感謝大家一年的辛勞', layout: 'mainSide',
-      zones: [
-        { widgets: [{ type: 'hero' }, { type: 'list' }], seconds: 15 },
-        { widgets: [{ type: 'countdown', label: '距離頭獎開抽', at: now + 2 * H, done: '頭獎開抽！' }, { type: 'notice', title: '領獎地點', text: '請到舞台右側服務台出示識別證領獎' }], seconds: 10 },
-        { widgets: [{ type: 'images', ids: [img.id], seconds: 8 }, { type: 'stats' }], seconds: 10 },
+      title: '2026 年終尾牙 摸彩大會', subtitle: '感謝大家一年的辛勞', background: { image: back.id, fit: 'cover', dim: 0 },
+      blocks: [
+        block(3, 1, 18, 2, { type: 'title', align: 'center' }),
+        block(0, 3, 10, 14, { type: 'hero' }),
+        block(10, 3, 14, 8, { type: 'list' }),
+        block(10, 11, 7, 6, { type: 'images', ids: [img.id], seconds: 8 }),
+        block(17, 11, 7, 6, { type: 'countdown', label: '距離頭獎開抽', at: now + 2 * H, done: '頭獎開抽！' }, { type: 'notice', title: '領獎地點', text: '請到舞台右側服務台出示識別證領獎' }),
+        block(0, 17, 24, 1, { type: 'ticker', text: '感謝福委會加碼贊助　｜　領獎請到舞台右側服務台　｜　祝大家新年快樂、闔家平安' }),
       ],
-      ticker: '感謝福委會加碼贊助　｜　領獎請到舞台右側服務台　｜　祝大家新年快樂、闔家平安',
       reveal: 'fullscreen',
     });
     await ap.setViewportSize({ width: 1440, height: 900 });
@@ -197,10 +205,10 @@ export async function capture({ base: BASE, out, user, pass }) {
     const styleDialog = ap.getByRole('dialog', { name: '看板外觀與版面' });
     await styleDialog.waitFor();
     const styleShot = async name => { await ap.waitForTimeout(1500); await styleDialog.screenshot({ path: `${OUT}/${name}.png` }); console.log('shot', name); };
-    await styleShot('e-board-style');
-    await styleDialog.getByRole('tab', { name: '版面與元件' }).click();
     await styleShot('e-board-zones');
-    await styleDialog.getByRole('button', { name: '取消' }).click();
+    await styleDialog.getByRole('tab', { name: '外觀' }).click();
+    await styleShot('e-board-style');
+    await styleDialog.getByRole('button', { name: '關閉' }).click();
     await ap.setViewportSize(DESK);
 
     await tp.reload();

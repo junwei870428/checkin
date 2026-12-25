@@ -92,9 +92,9 @@ describe('得獎看板', () => {
 
   it('承辦人可以查詢連結，別人的活動回 404，並記錄操作', async () => {
     const { env, ev, owner, link } = await setup();
-    expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json).toEqual({ token: null, theme: DEFAULT_BOARD_THEME, images: [], backgrounds: [] });
+    expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json).toEqual({ token: null, theme: DEFAULT_BOARD_THEME, draft: null, rev: 0, images: [], backgrounds: [] });
     const token = await link();
-    expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json).toEqual({ token, theme: DEFAULT_BOARD_THEME, images: [], backgrounds: [] });
+    expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json).toEqual({ token, theme: DEFAULT_BOARD_THEME, draft: null, rev: 0, images: [], backgrounds: [] });
     const other = await seedUser(env, { username: 'bob' });
     expect((await call(env, 'POST', `/api/events/${ev.id}/board`, { cookie: other.cookie })).status).toBe(404);
     expect((await call(env, 'GET', `/api/events/${ev.id}/board`)).status).toBe(401);
@@ -257,7 +257,7 @@ describe('得獎看板', () => {
   describe('看板外觀', () => {
     const LOGO = 'data:image/png;base64,iVBORw0KGgo=';
     const put = (env: ReturnType<typeof makeEnv>, id: string, cookie: string | undefined, body: unknown) =>
-      call<BoardTheme>(env, 'PUT', `/api/events/${id}/board/theme`, { cookie, body });
+      call<BoardLink>(env, 'PUT', `/api/events/${id}/board/theme`, { cookie, body });
     const message = (r: { json: unknown }) => (r.json as { error: { message: string } }).error.message;
     const block = (widget: unknown, at: Partial<GridRect> = {}) => ({ x: 0, y: 0, w: 4, h: 4, ...at, widgets: [widget], seconds: 15 });
 
@@ -288,7 +288,7 @@ describe('得獎看板', () => {
           { x: 0, y: 17, w: 24, h: 1, widgets: [{ type: 'ticker', text: '感謝贊助' }], seconds: 15 },
         ],
       };
-      expect(res.json).toEqual(saved);
+      expect(res.json.theme).toEqual(saved);
       expect((await board(await link())).json.theme).toEqual(saved);
       expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json.theme).toEqual(saved);
       expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'board_theme_update'").first('n')).toBe(1);
@@ -352,6 +352,44 @@ describe('得獎看板', () => {
       const res = await put(env, ev.id, owner.cookie, { ...old, title: '春酒' });
       expect(res.status).toBe(200);
       expect(JSON.parse((await env.DB.prepare('SELECT board_theme FROM events WHERE id = ?').bind(ev.id).first<string>('board_theme'))!)).toEqual({ v, blocks, ...rest, title: '春酒' });
+    });
+
+    it('存草稿不影響電視，發布後電視才換並清掉草稿；放棄草稿回到電視上的版面', async () => {
+      const { env, ev, owner, link, board } = await setup();
+      const token = await link();
+      const api = (method: string, path: string, body?: unknown) => call<BoardLink>(env, method, `/api/events/${ev.id}/board/${path}`, { cookie: owner.cookie, body });
+      const first = await board(token);
+      const mine = { ...DEFAULT_BOARD_THEME, title: '春酒' };
+
+      const saved = await api('PUT', 'draft?rev=0', mine);
+      expect([saved.status, saved.json.rev, saved.json.draft, saved.json.theme]).toEqual([200, 1, mine, DEFAULT_BOARD_THEME]);
+      expect((await board(token, first.headers.get('ETag'))).status).toBe(304);
+
+      expect((await api('PUT', 'draft?rev=1', { ...mine, bg: 'red' })).status).toBe(400);
+      const dropped = await api('DELETE', 'draft?rev=1');
+      expect([dropped.json.rev, dropped.json.draft]).toEqual([2, null]);
+
+      await api('PUT', 'draft?rev=2', mine);
+      const published = await api('PUT', 'theme?rev=3', { ...mine, title: '春酒晚宴' });
+      expect([published.json.rev, published.json.draft, published.json.theme.title]).toEqual([4, null, '春酒晚宴']);
+      const after = await board(token, first.headers.get('ETag'));
+      expect([after.status, after.json.theme.title]).toEqual([200, '春酒晚宴']);
+    });
+
+    it('別人先存過就回 409，不會蓋掉對方的；草稿一定要帶版本', async () => {
+      const { env, ev, owner, link, board } = await setup();
+      const token = await link();
+      const api = (method: string, path: string, body?: unknown) => call<BoardLink>(env, method, `/api/events/${ev.id}/board/${path}`, { cookie: owner.cookie, body });
+      expect((await api('PUT', 'draft?rev=0', { ...DEFAULT_BOARD_THEME, title: '甲' })).status).toBe(200);
+      for (const [method, path] of [['PUT', 'draft?rev=0'], ['PUT', 'theme?rev=0'], ['DELETE', 'draft?rev=0'], ['PUT', 'draft']] as const) {
+        const res = await api(method, path, { ...DEFAULT_BOARD_THEME, title: '乙' });
+        expect([res.status, message(res)], `${method} ${path}`).toEqual([409, '剛剛有別人改了這個看板，你的調整還沒有存']);
+      }
+      expect((await board(token)).json.theme.title).toBe('');
+      expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json.draft?.title).toBe('甲');
+      const other = await seedUser(env, { username: 'bob' });
+      expect((await call(env, 'PUT', `/api/events/${ev.id}/board/draft?rev=1`, { cookie: other.cookie, body: DEFAULT_BOARD_THEME })).status).toBe(404);
+      expect((await call(env, 'DELETE', `/api/events/${ev.id}/board/draft?rev=1`, { cookie: other.cookie })).status).toBe(404);
     });
 
     it('資料庫裡的設定壞掉時看板用預設外觀', async () => {

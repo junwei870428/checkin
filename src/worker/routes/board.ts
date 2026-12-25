@@ -19,6 +19,27 @@ async function loadImages(db: D1Database, eventId: string) {
   return { all: new Set(results.map(r => r.id)), images: of('slide'), backgrounds: of('bg') };
 }
 
+/** 後台要的看板資料：連結、發布中的設定、草稿與圖庫 */
+async function loadLink(db: D1Database, eventId: string): Promise<BoardLink> {
+  const row = (await db.prepare('SELECT board_token, board_theme, board_draft, board_design_rev FROM events WHERE id = ?').bind(eventId)
+    .first<{ board_token: string | null; board_theme: string | null; board_draft: string | null; board_design_rev: number }>())!;
+  const { all, images, backgrounds } = await loadImages(db, eventId);
+  return {
+    token: row.board_token, theme: withImages(storedBoardTheme(row.board_theme), all), draft: row.board_draft === null ? null : withImages(storedBoardTheme(row.board_draft), all),
+    rev: row.board_design_rev, images, backgrounds,
+  };
+}
+
+const stale = (c: Context<AppEnv>) => apiError(c, 409, 'stale', '剛剛有別人改了這個看板，你的調整還沒有存');
+/** 開啟編輯畫面時拿到的 rev；沒帶是 null */
+const designRev = (c: Context<AppEnv>) => (/^\d+$/.test(c.req.query('rev') ?? '') ? Number(c.req.query('rev')) : null);
+
+async function saveDraft(c: Context<AppEnv>, eventId: string, draft: string | null) {
+  const res = await c.env.DB.prepare('UPDATE events SET board_draft = ?, board_design_rev = board_design_rev + 1 WHERE id = ? AND board_design_rev = ?')
+    .bind(draft, eventId, designRev(c)).run();
+  return res.meta.changes ? c.json(await loadLink(c.env.DB, eventId)) : stale(c);
+}
+
 /** 回傳圖片本體；網址裡的 id 不會重複使用，可以長期快取 */
 async function sendImage(c: Context<AppEnv>, eventId: string, imageId: string) {
   if (!BOARD_IMAGE_ID.test(imageId)) return apiError(c, 404, 'not_found', '找不到這張圖片');
@@ -35,11 +56,7 @@ export const boardRoutes = new Hono<AppEnv>()
   .get('/events/:id/board', requireAuth, requireUser(), async c => {
     const r = await loadEventFor(c, c.req.param('id'));
     if (!r.ok) return r.response;
-    const row = await c.env.DB.prepare('SELECT board_token, board_theme FROM events WHERE id = ?').bind(r.event.id)
-      .first<{ board_token: string | null; board_theme: string | null }>();
-    const { all, images, backgrounds } = await loadImages(c.env.DB, r.event.id);
-    const body: BoardLink = { token: row?.board_token ?? null, theme: withImages(storedBoardTheme(row?.board_theme ?? null), all), images, backgrounds };
-    return c.json(body);
+    return c.json(await loadLink(c.env.DB, r.event.id));
   })
 
   // 產生或重新產生看板連結，舊連結立即失效
@@ -47,24 +64,44 @@ export const boardRoutes = new Hono<AppEnv>()
     const r = await loadEventFor(c, c.req.param('id'));
     if (!r.ok) return r.response;
     const token = b64urlEncode(randomBytes(24));
-    const theme = await c.env.DB.prepare('UPDATE events SET board_token = ? WHERE id = ? RETURNING board_theme').bind(token, r.event.id).first<string | null>('board_theme');
+    await c.env.DB.prepare('UPDATE events SET board_token = ? WHERE id = ?').bind(token, r.event.id).run();
     notifyBoard(c, r.event.id);
     await audit(c, 'board_link_reset', eventLabel(r.event), r.event.id);
-    const { all, images, backgrounds } = await loadImages(c.env.DB, r.event.id);
-    const body: BoardLink = { token, theme: withImages(storedBoardTheme(theme ?? null), all), images, backgrounds };
-    return c.json(body);
+    return c.json(await loadLink(c.env.DB, r.event.id));
   })
 
-  // 看板外觀；存檔後 board_rev +1，開著的看板下次輪詢就會套用
+  // 發布：電視換成這份設定，草稿清掉。board_rev +1，開著的看板下次輪詢就會套用
+  // 部署時還開著的舊版後台不會帶 rev，照舊直接覆蓋
   .put('/events/:id/board/theme', requireAuth, requireUser(), async c => {
     const r = await loadEventFor(c, c.req.param('id'));
     if (!r.ok) return r.response;
     const p = parseBoardTheme(await c.req.json().catch(() => null));
     if (!p.ok) return apiError(c, 400, 'bad_request', p.message);
-    await c.env.DB.prepare('UPDATE events SET board_theme = ?, board_rev = board_rev + 1 WHERE id = ?').bind(JSON.stringify(p.theme), r.event.id).run();
+    const rev = designRev(c);
+    const res = await c.env.DB.prepare(
+      `UPDATE events SET board_theme = ?, board_draft = NULL, board_rev = board_rev + 1, board_design_rev = board_design_rev + 1
+        WHERE id = ? AND (? IS NULL OR board_design_rev = ?)`,
+    ).bind(JSON.stringify(p.theme), r.event.id, rev, rev).run();
+    if (!res.meta.changes) return stale(c);
     notifyBoard(c, r.event.id);
     await audit(c, 'board_theme_update', eventLabel(r.event), r.event.id);
-    return c.json(withImages(p.theme, (await loadImages(c.env.DB, r.event.id)).all));
+    return c.json(await loadLink(c.env.DB, r.event.id));
+  })
+
+  // 存草稿：只有後台看得到，電視不變
+  .put('/events/:id/board/draft', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const p = parseBoardTheme(await c.req.json().catch(() => null));
+    if (!p.ok) return apiError(c, 400, 'bad_request', p.message);
+    return saveDraft(c, r.event.id, JSON.stringify(p.theme));
+  })
+
+  // 放棄草稿，回到電視上的版面
+  .delete('/events/:id/board/draft', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    return saveDraft(c, r.event.id, null);
   })
 
   // 輪播圖或背景圖：上傳後回傳 id，放進看板設定才會顯示

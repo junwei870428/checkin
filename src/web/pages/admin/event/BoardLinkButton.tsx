@@ -4,7 +4,7 @@ import PaletteIcon from '@mui/icons-material/Palette';
 import TvIcon from '@mui/icons-material/Tv';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
 import { useState } from 'react';
-import { type BoardLink, type BoardTheme } from '../../../../shared/board';
+import type { BoardLink } from '../../../../shared/board';
 import { api, ApiError } from '../../../api';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { useNotify } from '../../../components/notify';
@@ -14,24 +14,22 @@ import { BoardThemeDialog } from './BoardThemeDialog';
 export function BoardLinkButton({ eventId, eventName }: { eventId: string; eventName: string }) {
   const notify = useNotify();
   const [open, setOpen] = useState(false);
-  const [token, setToken] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState('');
   const [ask, setAsk] = useState(false);
-  const [theme, setTheme] = useState<BoardTheme | null>(null);
+  const [link, setLink] = useState<BoardLink | null>(null);
   const [styling, setStyling] = useState(false);
-  const [images, setImages] = useState<string[]>([]);
-  const [backgrounds, setBackgrounds] = useState<string[]>([]);
   const base = `/events/${encodeURIComponent(eventId)}/board`;
+  const token = link?.token;
   const url = token ? `${location.origin}/board/${token}` : '';
 
-  const show = () => {
-    setOpen(true);
+  const load = (then?: () => void) => {
     setError('');
-    api.get<BoardLink>(base).then(r => { setToken(r.token); setTheme(r.theme); setImages(r.images); setBackgrounds(r.backgrounds); }).catch(e => setError(e instanceof ApiError ? e.message : '無法載入看板連結'));
+    api.get<BoardLink>(base).then(r => { setLink(r); then?.(); }).catch(e => setError(e instanceof ApiError ? e.message : '無法載入看板連結'));
   };
+  const show = () => { setOpen(true); load(); };
   const reset = () => {
     api.post<BoardLink>(base, {})
-      .then(r => { setToken(r.token); notify(token ? '已重新產生看板連結，舊連結已失效' : '已建立看板連結', 'success'); })
+      .then(r => { setLink(r); notify(token ? '已重新產生看板連結，舊連結已失效' : '已建立看板連結', 'success'); })
       .catch(e => setError(e instanceof ApiError ? e.message : '無法產生看板連結'));
   };
   const copy = () => {
@@ -62,15 +60,15 @@ export function BoardLinkButton({ eventId, eventName }: { eventId: string; event
           )}
         </DialogContent>
         <DialogActions>
-          {theme && <Button startIcon={<PaletteIcon />} onClick={() => setStyling(true)} sx={{ mr: 'auto' }}>外觀與版面</Button>}
+          {/* 每次打開都重新讀一次，拿到別人剛存的版面 */}
+          {link && <Button startIcon={<PaletteIcon />} onClick={() => load(() => setStyling(true))} sx={{ mr: 'auto' }}>外觀與版面{link.draft && '（有草稿）'}</Button>}
           {token === null && <Button variant="contained" onClick={reset}>建立看板連結</Button>}
           {token && <Button color="error" onClick={() => setAsk(true)}>重新產生</Button>}
           <Button onClick={() => setOpen(false)}>關閉</Button>
         </DialogActions>
       </Dialog>
-      {styling && theme && (
-        <BoardThemeDialog eventId={eventId} eventName={eventName} theme={theme} images={images} setImages={setImages} backgrounds={backgrounds} setBackgrounds={setBackgrounds}
-          onClose={() => setStyling(false)} onSaved={setTheme} />
+      {styling && link && (
+        <BoardThemeDialog eventId={eventId} eventName={eventName} link={link} onChange={f => setLink(l => l && f(l))} onClose={() => setStyling(false)} />
       )}
       <ConfirmDialog
         open={ask}

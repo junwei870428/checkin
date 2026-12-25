@@ -91,6 +91,9 @@ interface EditProps {
   /** 圖片從圖庫刪掉了，整份設定（含復原紀錄）都要拿掉它 */
   onImageGone: (id: string) => void;
   setError: (m: string) => void;
+  /** 圖片上傳中，這時不能存檔，不然會漏掉這張圖 */
+  busy: boolean;
+  setBusy: (v: boolean) => void;
 }
 
 /** 選取一塊時的設定：位置大小、裡面放哪些元件 */
@@ -266,11 +269,10 @@ function TitleFields({ t, setT, setError }: EditProps) {
   );
 }
 
-function ImagesFields({ w, onChange, eventId, images, setImages, onImageGone, setError }: EditProps & {
+function ImagesFields({ w, onChange, eventId, images, setImages, onImageGone, setError, busy, setBusy }: EditProps & {
   w: Extract<BoardWidget, { type: 'images' }>; onChange: (w: BoardWidget) => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
   const base = `/events/${encodeURIComponent(eventId)}/board/images`;
   const src = (id: string) => `/api${base}/${id}`;
   const thumb = { width: 88, height: 56, objectFit: 'contain', bgcolor: '#fff', border: 1, borderColor: 'divider', borderRadius: 1, display: 'block' } as const;

@@ -12,7 +12,7 @@ import { IMAGE_ACCEPT, shrinkImage } from '../../../shrinkImage';
 const LIMIT = BOARD_IMAGE_LIMITS.bg;
 
 /** 背景圖：上傳、挑一張、鋪滿方式與淡化 */
-export function BoardBackgroundFields({ value, onChange, eventId, backgrounds, setBackgrounds, onImageGone, setError }: {
+export function BoardBackgroundFields({ value, onChange, eventId, backgrounds, setBackgrounds, onImageGone, setError, busy, setBusy }: {
   value: BoardBackground | null;
   onChange: (v: BoardBackground | null, tag?: string) => void;
   eventId: string;
@@ -20,9 +20,10 @@ export function BoardBackgroundFields({ value, onChange, eventId, backgrounds, s
   setBackgrounds: (f: (ids: string[]) => string[]) => void;
   onImageGone: (id: string) => void;
   setError: (m: string) => void;
+  busy: boolean;
+  setBusy: (v: boolean) => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState<string | null>(null);
   const base = `/events/${encodeURIComponent(eventId)}/board/images`;
   const full = backgrounds.length >= LIMIT.count;

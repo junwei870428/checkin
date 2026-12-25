@@ -1,11 +1,11 @@
 import RedoIcon from '@mui/icons-material/Redo';
 import UndoIcon from '@mui/icons-material/Undo';
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogTitle, FormControlLabel, IconButton, MenuItem, Stack, Switch, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, MenuItem, Stack, Switch, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  BOARD_PRESETS, parseBoardTheme, presetTheme, withImages, type BoardPreset, type BoardScale, type BoardStation, type BoardTheme,
+  BOARD_PRESETS, parseBoardTheme, presetTheme, withImages, type BoardLink, type BoardPreset, type BoardScale, type BoardStation, type BoardTheme,
 } from '../../../../shared/board';
 import { BOARD_BLOCKS_MAX, REVEAL_LABELS, WIDGET_LABELS, applyTemplate, autoPlace, type BoardBlock, type BoardReveal, type BoardWidgetType } from '../../../../shared/board-layout';
 import { api, ApiError } from '../../../api';
@@ -16,6 +16,8 @@ import { BoardBackgroundFields } from './BoardBackgroundFields';
 import { BlockPanel, TemplatePicker, WidgetLibrary } from './BoardBlockPanel';
 import { BoardCanvas, useBoardDrag } from './BoardCanvas';
 import { useHistory } from './useHistory';
+
+type Action = 'draft' | 'publish';
 
 /** 主題帶出來的顏色 */
 const colors = ({ bg, primary, accent }: BoardTheme) => ({ bg, primary, accent });
@@ -43,13 +45,19 @@ const REVEAL_HINTS: Record<BoardReveal, string> = {
 };
 
 /** 看板外觀與版面：左邊是元件庫與設定，右邊就是真的看板畫面，直接在上面拖拉排版 */
-export function BoardThemeDialog({ eventId, eventName, theme, images, setImages, backgrounds, setBackgrounds, onClose, onSaved }: {
-  eventId: string; eventName: string; theme: BoardTheme; images: string[]; setImages: (f: (ids: string[]) => string[]) => void;
-  backgrounds: string[]; setBackgrounds: (f: (ids: string[]) => string[]) => void;
-  onClose: () => void; onSaved: (t: BoardTheme) => void;
+export function BoardThemeDialog({ eventId, eventName, link, onChange, onClose }: {
+  eventId: string; eventName: string; link: BoardLink; onChange: (f: (l: BoardLink) => BoardLink) => void; onClose: () => void;
 }) {
   const notify = useNotify();
-  const { now: t, set: setT, setAll, undo, redo, canUndo, canRedo } = useHistory(theme);
+  const { images, backgrounds } = link;
+  const setImages = (f: (ids: string[]) => string[]) => onChange(l => ({ ...l, images: f(l.images) }));
+  const setBackgrounds = (f: (ids: string[]) => string[]) => onChange(l => ({ ...l, backgrounds: f(l.backgrounds) }));
+  const { now: t, set: setT, setAll, undo, redo, canUndo, canRedo } = useHistory(link.draft ?? link.theme);
+  // 最後一次存好的內容；復原回到這一份時也算沒有改過
+  const [saved, setSaved] = useState(t);
+  const [dropping, setDropping] = useState(false);
+  /** 存檔時發現別人先存了：記住原本要做的動作與對方的版本 */
+  const [clash, setClash] = useState<{ action: Action; theirs: BoardLink } | null>(null);
   const [tab, setTab] = useState(0);
   const [picked, setPicked] = useState<number | null>(null);
   const [demo, setDemo] = useState(0);
@@ -58,6 +66,7 @@ export function BoardThemeDialog({ eventId, eventName, theme, images, setImages,
   const [ratio, setRatio] = useState<'16:9' | '4:3'>('16:9');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [leaving, setLeaving] = useState(false);
   // 改過設定後，上一次的錯誤訊息就不準了
   useEffect(() => setError(''), [t]);
@@ -89,13 +98,25 @@ export function BoardThemeDialog({ eventId, eventName, theme, images, setImages,
       sx={{ flex: 1, minWidth: 96 }} slotProps={{ htmlInput: { 'aria-label': label } }} />
   );
   const onImageGone = (id: string) => {
-    const left = [...images, ...backgrounds].filter(v => v !== id);
+    const left = new Set([...images, ...backgrounds].filter(v => v !== id));
     setImages(x => x.filter(v => v !== id));
     setBackgrounds(x => x.filter(v => v !== id));
-    setAll(x => withImages(x, new Set(left)));
+    // 同一份設定要換成同一個結果，才分得出有沒有改過
+    const done = new Map<BoardTheme, BoardTheme>();
+    const clean = (x: BoardTheme) => {
+      const v = done.get(x) ?? withImages(x, left);
+      done.set(x, v);
+      return v;
+    };
+    setAll(clean);
+    setSaved(clean);
   };
 
-  const save = () => {
+  const base = `/events/${encodeURIComponent(eventId)}/board`;
+  /** 別人先存過時，讀回對方的版本 */
+  const latestIfStale = async (e: unknown) => (e instanceof ApiError && e.code === 'stale' ? await api.get<BoardLink>(base).catch(() => null) : null);
+  /** 存草稿或發布；rev 是要蓋掉的版本 */
+  const save = async (action: Action, rev = link.rev) => {
     const p = parseBoardTheme(t);
     if (!p.ok) {
       setError(p.message);
@@ -104,12 +125,47 @@ export function BoardThemeDialog({ eventId, eventName, theme, images, setImages,
     }
     setSaving(true);
     setError('');
-    api.put<BoardTheme>(`/events/${encodeURIComponent(eventId)}/board/theme`, p.theme)
-      .then(saved => { onSaved(saved); notify('已儲存看板外觀，開著的看板幾秒內會自動更新', 'success'); onClose(); })
-      .catch(e => setError(e instanceof ApiError ? e.message : '無法儲存看板外觀'))
-      .finally(() => setSaving(false));
+    try {
+      const next = await api.put<BoardLink>(`${base}/${action === 'publish' ? 'theme' : 'draft'}?rev=${rev}`, p.theme);
+      onChange(() => next);
+      setSaved(t);
+      if (action === 'publish') {
+        notify('已發布，開著的電視幾秒內會換成新的版面', 'success');
+        onClose();
+      } else notify('已存成草稿，電視上還是原本的版面', 'success');
+    } catch (e) {
+      const theirs = await latestIfStale(e);
+      if (theirs) setClash({ action, theirs });
+      else setError(e instanceof ApiError ? e.message : '無法儲存看板版面');
+    } finally {
+      setSaving(false);
+    }
   };
-  const leave = () => (canUndo ? setLeaving(true) : onClose());
+  /** 換成伺服器上的那一份，可以按復原找回自己的 */
+  const take = (l: BoardLink) => {
+    const v = l.draft ?? l.theme;
+    onChange(() => l);
+    setT(() => v);
+    setSaved(v);
+    setPicked(null);
+  };
+  const drop = () => {
+    api.del<BoardLink>(`${base}/draft?rev=${link.rev}`).then(l => { take(l); notify('已放棄草稿，換回電視上的版面', 'success'); })
+      .catch(async e => {
+        const theirs = await latestIfStale(e);
+        if (theirs) { take(theirs); notify('剛剛有別人改了這個看板，已換成對方的版面。還是要放棄草稿的話請再按一次', 'info'); }
+        else setError(e instanceof ApiError ? e.message : '無法放棄草稿');
+      });
+  };
+  const dirty = t !== saved;
+  // 重新整理或關分頁時，瀏覽器會先問要不要離開
+  useEffect(() => {
+    if (!dirty) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [dirty]);
+  const leave = () => (dirty ? setLeaving(true) : onClose());
 
   return (
     <Dialog open fullScreen
@@ -156,7 +212,7 @@ export function BoardThemeDialog({ eventId, eventName, theme, images, setImages,
           </Tabs>
           {tab === 0 && (sel === null
             ? <Stack spacing={3}><WidgetLibrary drag={drag} onAdd={add} /><TemplatePicker onPick={template} /></Stack>
-            : <BlockPanel key={sel} i={sel} t={t} setT={setT} eventId={eventId} images={images} setImages={setImages} onImageGone={onImageGone} setError={setError}
+            : <BlockPanel key={sel} i={sel} t={t} setT={setT} eventId={eventId} images={images} setImages={setImages} onImageGone={onImageGone} setError={setError} busy={uploading} setBusy={setUploading}
                 onBack={() => setPicked(null)} onRemove={() => remove(sel)} />)}
           {tab === 1 && (
             <Stack spacing={2} sx={{ pt: 1 }}>
@@ -173,7 +229,7 @@ export function BoardThemeDialog({ eventId, eventName, theme, images, setImages,
               </Typography>
               <Button size="small" onClick={() => setT(x => ({ ...x, ...colors(presetTheme(x.preset)) }))} sx={{ alignSelf: 'flex-start' }}>恢復主題預設顏色</Button>
               <BoardBackgroundFields value={t.background} onChange={(background, tag) => setT(x => ({ ...x, background }), tag)}
-                eventId={eventId} backgrounds={backgrounds} setBackgrounds={setBackgrounds} onImageGone={onImageGone} setError={setError} />
+                eventId={eventId} backgrounds={backgrounds} setBackgrounds={setBackgrounds} onImageGone={onImageGone} setError={setError} busy={uploading} setBusy={setUploading} />
               <Typography variant="body2" sx={{ fontWeight: 700 }}>字體大小</Typography>
               <ToggleButtonGroup exclusive size="small" fullWidth value={t.scale} onChange={(_, v: BoardScale | null) => v && set('scale', v)}>
                 <ToggleButton value="normal">一般</ToggleButton>
@@ -195,12 +251,28 @@ export function BoardThemeDialog({ eventId, eventName, theme, images, setImages,
           )}
         </Box>
       </Box>
-      <DialogActions>
-        <Button onClick={leave}>取消</Button>
-        <Button variant="contained" onClick={save} disabled={saving}>儲存</Button>
+      <DialogActions sx={{ flexWrap: 'wrap', rowGap: 1 }}>
+        <Typography variant="body2" color="text.secondary" sx={{ mr: 'auto', pl: 1 }}>
+          {uploading ? '圖片上傳中，等一下再存檔。' : dirty ? '有還沒儲存的調整。' : link.draft ? '這是草稿，電視上還是原本的版面。' : '跟電視上的版面一樣。'}
+        </Typography>
+        {link.draft && <Button color="error" disabled={saving} onClick={() => setDropping(true)}>放棄草稿</Button>}
+        <Button onClick={leave}>關閉</Button>
+        <Button variant="outlined" onClick={() => void save('draft')} disabled={saving || uploading || !dirty}>儲存草稿</Button>
+        <Button variant="contained" onClick={() => void save('publish')} disabled={saving || uploading || (!dirty && !link.draft)}>發布到電視</Button>
       </DialogActions>
-      <ConfirmDialog open={leaving} title="還沒有儲存" body="剛才的調整還沒有儲存，離開後會不見。" confirmText="不儲存，離開" danger
+      <ConfirmDialog open={leaving} title="還沒有儲存" body="剛才的調整還沒有儲存，離開後會不見。想留著可以先按「儲存草稿」，電視不會變。" confirmText="不儲存，離開" danger
         onClose={() => setLeaving(false)} onConfirm={onClose} />
+      <ConfirmDialog open={dropping} title="放棄草稿" body="草稿會刪掉，畫面換回電視上正在用的版面。" confirmText="放棄草稿" danger
+        onClose={() => setDropping(false)} onConfirm={drop} />
+      <Dialog open={clash !== null} onClose={() => setClash(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>剛剛有別人改了這個看板</DialogTitle>
+        <DialogContent><Typography>你的調整還沒有存。要用你的蓋掉對方的，還是先看對方的版面？看了之後可以按「復原」回到你的。</Typography></DialogContent>
+        <DialogActions>
+          <Button onClick={() => setClash(null)}>取消</Button>
+          <Button onClick={() => { take(clash!.theirs); setClash(null); }}>看對方的</Button>
+          <Button variant="contained" onClick={() => { const { action, theirs } = clash!; setClash(null); void save(action, theirs.rev); }}>用我的{clash?.action === 'publish' ? '發布' : '存草稿'}</Button>
+        </DialogActions>
+      </Dialog>
     </Dialog>
   );
 }
