@@ -35,5 +35,8 @@ export function palette(t: BoardTheme) {
 export type Palette = ReturnType<typeof palette>;
 export const Pal = createContext<Palette>(palette(DEFAULT_BOARD_THEME));
 export const usePal = () => useContext(Pal);
+/** 手機直向排列（不縮放）時是 true */
+export const Stacked = createContext(false);
+export const useStacked = () => useContext(Stacked);
 /** 字級乘上「字體加大」的倍率 */
 export const f = (px: number, s: number) => Math.round(px * s);

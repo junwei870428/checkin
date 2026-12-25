@@ -1,5 +1,5 @@
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, Switch, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography, useMediaQuery, useTheme } from '@mui/material';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BOARD_LOGO_MAX_BYTES, BOARD_PRESETS, BOARD_SUBTITLE_MAX, BOARD_TITLE_MAX, presetTheme,
   type BoardData, type BoardPreset, type BoardScale, type BoardTheme,
@@ -12,9 +12,6 @@ import { BoardZonesEditor } from './BoardZonesEditor';
 
 /** 主題帶出來的顏色與彩旗 */
 const colors = ({ bg, primary, accent, bunting }: BoardTheme) => ({ bg, primary, accent, bunting });
-
-const W = 1920;
-const H = 1080;
 
 /** 預覽用的假資料：8 項獎品，抽出 3 項，最新的一項待領獎 */
 function sample(eventName: string, theme: BoardTheme): BoardData {
@@ -53,20 +50,8 @@ export function BoardThemeDialog({ open, eventId, eventName, theme, images, setI
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [k, setK] = useState(0.4);
 
   useEffect(() => { if (open) { setT(theme); setError(''); setDemo(0); } }, [open, theme]);
-  // 對話框有開場動畫，預覽框掛上去的時間不固定，用 callback ref 在掛上時開始量寬度
-  const roRef = useRef<ResizeObserver | null>(null);
-  const boxRef = useCallback((el: HTMLDivElement | null) => {
-    roRef.current?.disconnect();
-    roRef.current = null;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setK(el.clientWidth / W));
-    ro.observe(el);
-    roRef.current = ro;
-  }, []);
-
   const set = <K extends keyof BoardTheme>(key: K, v: BoardTheme[K]) => setT(x => ({ ...x, [key]: v }));
   // 換主題時顏色與彩旗換成該主題的預設，文字、Logo、版面保留
   const pick = (preset: BoardPreset) => setT(x => {
@@ -169,11 +154,9 @@ export function BoardThemeDialog({ open, eventId, eventName, theme, images, setI
 
           <Box sx={{ position: { md: 'sticky' }, top: 0 }}>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>預覽（電視 1920×1080，獎項與得獎人是範例）</Typography>
-            <Box ref={boxRef} sx={{ width: '100%', height: H * k, overflow: 'hidden', border: 1, borderColor: 'divider', borderRadius: 1 }}>
-              <Box sx={{ width: W, height: H, transform: `scale(${k})`, transformOrigin: 'top left', position: 'relative' }}>
-                <BoardView data={sample(eventName, t)} preview revealDemo={demo}
-                  imageUrl={id => `/api/events/${encodeURIComponent(eventId)}/board/images/${id}`} />
-              </Box>
+            <Box sx={{ position: 'relative', aspectRatio: '16 / 9', overflow: 'hidden', border: 1, borderColor: 'divider', borderRadius: 1 }}>
+              <BoardView data={sample(eventName, t)} preview revealDemo={demo}
+                imageUrl={id => `/api/events/${encodeURIComponent(eventId)}/board/images/${id}`} />
             </Box>
           </Box>
         </Box>
