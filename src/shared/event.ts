@@ -1,4 +1,5 @@
 export const RETAIN_MS = 10 * 86_400_000;
+export const RETAIN_EXTENDED_MS = 30 * 86_400_000;
 export const STAFF_GRACE_HOURS = 2;
 export const STAFF_GRACE_MS = STAFF_GRACE_HOURS * 3600_000;
 
@@ -22,6 +23,8 @@ export const canExtend = (e: { endAt: number }, now: number) => now >= e.endAt &
 const ENDING_SOON_MS = 15 * 60_000;
 export const endingSoon = (e: { startAt: number; endAt: number; rehearsal: boolean }, now: number) =>
   eventPhase(e, now) === 'live' && e.endAt - now <= ENDING_SOON_MS;
+
+export const deleteAt = (e: { endAt: number; retentionExtended: boolean }) => e.endAt + (e.retentionExtended ? RETAIN_EXTENDED_MS : RETAIN_MS);
 
 export type StationKind = 'checkin' | 'gift';
 
@@ -57,5 +60,6 @@ export interface EventDetail {
   adhocCount: number;
   stations: StationDetail[];
   deleteAt: number;
+  retentionExtended: boolean;
   rehearsalScans: number;
 }

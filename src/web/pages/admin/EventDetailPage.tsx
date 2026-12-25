@@ -4,7 +4,7 @@ import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import { Alert, Button, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { canExtend, endingSoon, eventPhase, isPrizeMode, STAFF_GRACE_MS, type EventDetail } from '../../../shared/event';
+import { canExtend, deleteAt, endingSoon, eventPhase, isPrizeMode, STAFF_GRACE_MS, type EventDetail } from '../../../shared/event';
 import { api, ApiError } from '../../api';
 import { useAuth } from '../../auth';
 import { pendingCount } from '../../components/checkin/offlineStorage';
@@ -47,6 +47,7 @@ export default function EventDetailPage() {
   const notify = useNotify();
   const { me } = useAuth();
   const [openAsk, setOpenAsk] = useState(false);
+  const [extendAsk, setExtendAsk] = useState(false);
   const [busy, setBusy] = useState(false);
   useTick();
 
@@ -73,6 +74,20 @@ export default function EventDetailPage() {
       notify(e instanceof ApiError ? e.message : '操作失敗，請稍後再試', 'error');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const extendRetention = async () => {
+    if (!extendAsk) return; // 視窗淡出時按鈕還按得到，連點兩下只送一次
+    setBusy(true);
+    try {
+      const r = await api.post<{ deleteAt: number }>(`/events/${encodeURIComponent(id)}/extend-retention`);
+      notify(`已延長保存，資料將於 ${fmtDate(r.deleteAt)} 自動刪除`, 'success');
+    } catch (e) {
+      notify(e instanceof ApiError ? e.message : '操作失敗，請稍後再試', 'error');
+    } finally {
+      setBusy(false);
+      reload(); // 失敗時也可能已經延長（別的視窗按過，或回應沒收到），要顯示實際的刪除日期
     }
   };
 
@@ -135,8 +150,14 @@ export default function EventDetailPage() {
         </Alert>
       )}
       {ended && (
-        <Alert severity="warning" sx={{ mt: 2 }}>
-          活動已結束，報到人員不能再刷新的紀錄，{fmtDT(event.endAt + STAFF_GRACE_MS)} 前還可以登入上傳離線紀錄。漏刷的人請按「補登／上傳離線紀錄」補登，紀錄的時間是補登當下的時間。資料將於 {fmtDate(event.deleteAt)} 自動刪除，需要的話請先匯出報表。
+        <Alert
+          severity="warning"
+          sx={{ mt: 2 }}
+          action={!event.retentionExtended && now < event.deleteAt
+            ? <Button color="inherit" size="small" disabled={busy} onClick={() => setExtendAsk(true)}>延長保存</Button>
+            : undefined}
+        >
+          活動已結束，報到人員不能再刷新的紀錄，{fmtDT(event.endAt + STAFF_GRACE_MS)} 前還可以登入上傳離線紀錄。漏刷的人請按「補登／上傳離線紀錄」補登，紀錄的時間是補登當下的時間。資料將於 {fmtDate(event.deleteAt)} 自動刪除{event.retentionExtended && '（已延長過，不能再延長）'}，需要的話請先匯出報表。
         </Alert>
       )}
       {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
@@ -152,6 +173,9 @@ export default function EventDetailPage() {
       <ConfirmDialog open={openAsk} title="提早開放報到？" confirmText="立即開放"
         body="正式報到立即開始，演練模式關閉；已有的演練紀錄不會自動變成正式紀錄。開始時間會改成現在，結束時間不變。需要的話，開放後可以到「活動設定」的進階操作把演練紀錄轉為正式。"
         onClose={() => setOpenAsk(false)} onConfirm={() => void openNow()} />
+      <ConfirmDialog open={extendAsk} title="延長保存這場活動的資料？" confirmText="延長保存"
+        body={`刪除日期會改成 ${fmtDate(deleteAt({ ...event, retentionExtended: true }))}（活動結束後 30 天）。每場活動只能延長一次，延長後不能取消。`}
+        onClose={() => setExtendAsk(false)} onConfirm={() => void extendRetention()} />
     </>
   );
 }

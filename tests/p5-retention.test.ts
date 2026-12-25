@@ -77,6 +77,29 @@ describe('runRetention', () => {
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE id = ?').bind(owner.id).first('n')).toBe(1);
   });
 
+  it('延長過保存的活動滿 10 天不刪，滿 30 天才刪掉所有相關資料', async () => {
+    const DAY = 86_400_000;
+    const env = makeEnv();
+    const owner = await seedUser(env);
+    const seedExtended = async (endAt: number) => {
+      const ev = await seedEnded(env, owner.id, endAt, 3);
+      await env.DB.prepare('UPDATE events SET retention_extended = 1 WHERE id = ?').bind(ev.id).run();
+      return ev;
+    };
+    const day10 = await seedExtended(NOW - 10 * DAY);
+    const almost30 = await seedExtended(NOW - 30 * DAY + 1);
+    const day30 = await seedExtended(NOW - 30 * DAY);
+    const notExtended = await seedEnded(env, owner.id, NOW - 10 * DAY, 3);
+
+    await runRetention(env, NOW);
+
+    const kept = { scans: 3, staff_accounts: 1, event_members: 2, event_adhoc_members: 1, prizes: 1, stations: 2, board_images: 1, events: 1 };
+    expect(await rows(env, day10.id)).toEqual(kept);
+    expect(await rows(env, almost30.id)).toEqual(kept);
+    expect(await rows(env, day30.id)).toEqual(GONE);
+    expect(await rows(env, notExtended.id)).toEqual(GONE);
+  });
+
   it('重跑不會出錯，也不會多刪', async () => {
     const env = makeEnv();
     const owner = await seedUser(env);
