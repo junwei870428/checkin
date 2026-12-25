@@ -92,9 +92,9 @@ describe('得獎看板', () => {
 
   it('承辦人可以查詢連結，別人的活動回 404，並記錄操作', async () => {
     const { env, ev, owner, link } = await setup();
-    expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json).toEqual({ token: null, theme: DEFAULT_BOARD_THEME, images: [] });
+    expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json).toEqual({ token: null, theme: DEFAULT_BOARD_THEME, images: [], backgrounds: [] });
     const token = await link();
-    expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json).toEqual({ token, theme: DEFAULT_BOARD_THEME, images: [] });
+    expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json).toEqual({ token, theme: DEFAULT_BOARD_THEME, images: [], backgrounds: [] });
     const other = await seedUser(env, { username: 'bob' });
     expect((await call(env, 'POST', `/api/events/${ev.id}/board`, { cookie: other.cookie })).status).toBe(404);
     expect((await call(env, 'GET', `/api/events/${ev.id}/board`)).status).toBe(401);
@@ -404,7 +404,34 @@ describe('得獎看板', () => {
       expect(message(await upload(env, ev.id, owner.cookie, 123))).toBe('圖片只能是 PNG、JPG 或 WebP');
       expect(message(await upload(env, ev.id, owner.cookie, `data:image/png;base64,${'A'.repeat(280_000)}`))).toBe('圖片檔案太大，請小於 200KB');
       for (let i = 0; i < 12; i++) expect((await upload(env, ev.id, owner.cookie, PNG)).status).toBe(200);
-      expect(message(await upload(env, ev.id, owner.cookie, PNG))).toBe('每場活動最多 12 張圖片，請先刪除不用的圖片');
+      expect(message(await upload(env, ev.id, owner.cookie, PNG))).toBe('每場活動最多 12 張輪播圖片，請先刪除不用的圖片');
+    });
+
+    it('背景圖名額跟輪播圖分開：每張 600KB、最多 3 張；存進設定後看板帶出來，刪掉後變回沒有背景圖', async () => {
+      const { env, ev, owner, link, board } = await setup();
+      const token = await link();
+      const put = (background: unknown) => call<BoardTheme>(env, 'PUT', `/api/events/${ev.id}/board/theme`, { cookie: owner.cookie, body: { ...DEFAULT_BOARD_THEME, background } });
+      const bg = (data: string) => call<{ id: string }>(env, 'POST', `/api/events/${ev.id}/board/images`, { cookie: owner.cookie, body: { data, kind: 'bg' } });
+      const big = `data:image/webp;base64,${Buffer.from(Uint8Array.from({ length: 600 * 1024 }, (_, i) => i % 251)).toString('base64')}`;
+      const id = (await bg(big)).json.id;
+      expect(message(await bg(`data:image/webp;base64,${'A'.repeat(820_000)}`))).toBe('圖片檔案太大，請小於 600KB');
+      expect((await bg(PNG)).status).toBe(200);
+      expect((await bg(PNG)).status).toBe(200);
+      expect(message(await bg(PNG))).toBe('每場活動最多 3 張背景圖，請先刪除不用的圖片');
+      const slide = (await upload(env, ev.id, owner.cookie, PNG)).json.id;
+      const l = (await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json;
+      expect([l.images, l.backgrounds.length, l.backgrounds[0]]).toEqual([[slide], 3, id]);
+
+      const background = { image: id, fit: 'cover', dim: 30 };
+      expect((await put(background)).status).toBe(200);
+      expect((await board(token)).json.theme.background).toEqual(background);
+      const got = Buffer.from(await env.DB.prepare('SELECT data FROM board_images WHERE id = ?').bind(id).first<string>('data') ?? '', 'base64');
+      expect(got.length).toBe(600 * 1024);
+      for (const bad of ['x', { ...background, image: '../x' }, { ...background, fit: 'tile' }, { ...background, dim: 81 }, { ...background, dim: 1.5 }]) {
+        expect(message(await put(bad))).toBe('背景圖設定格式不對');
+      }
+      await call(env, 'DELETE', `/api/events/${ev.id}/board/images/${id}`, { cookie: owner.cookie });
+      expect((await board(token)).json.theme.background).toBeNull();
     });
 
     it('別人的活動回 404；看板連結只拿得到自己活動的圖片', async () => {

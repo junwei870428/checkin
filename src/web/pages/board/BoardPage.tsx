@@ -149,7 +149,7 @@ export function BoardView({ data, offline = false, catchUp = false, preview = fa
 
   return (
     <Pal.Provider value={pal}>
-      <Screen preview={preview} cover={<Reveal mode={t.reveal} log={log} stations={data.stations} showDept={t.showDept} demo={revealDemo} />}>
+      <Screen preview={preview} background={t.background && <Background {...t.background} url={imageUrl(t.background.image)} />} cover={<Reveal mode={t.reveal} log={log} stations={data.stations} showDept={t.showDept} demo={revealDemo} />}>
         <Status rehearsal={data.rehearsal} offline={offline} fullscreen={!preview} />
         {t.blocks.map((b, i) => <Block key={i} b={b} d={d} />)}
       </Screen>
@@ -212,7 +212,7 @@ function Block({ b, d }: { b: BoardBlock; d: WidgetData }) {
         <Widget w={w} d={d} hold={n > 1 ? b.seconds : null} />
       </Box>
       {n > 1 && (
-        <Box aria-hidden sx={{ position: 'absolute', right: 30, bottom: 24, display: 'flex', gap: 0.75 }}>
+        <Box aria-hidden sx={{ position: 'absolute', right: 30, bottom: 24, display: 'flex', gap: 0.75, p: 0.5, borderRadius: 999, bgcolor: '#FFFFFFB3' }}>
           {widgets.map((_, k) => <Dot key={k} on={k === i % n} />)}
         </Box>
       )}
@@ -294,8 +294,19 @@ function RevealCard({ claim, roll, showDept, names }: { claim: Winner; roll: boo
   );
 }
 
+/** 鋪在最底層的背景圖，上面再蓋一層背景色讓圖變淡 */
+function Background({ url, fit, dim }: { url: string; fit: 'cover' | 'contain'; dim: number }) {
+  const pal = usePal();
+  return (
+    <Box aria-hidden sx={{ position: 'absolute', inset: 0 }}>
+      <Box component="img" src={url} alt="" sx={{ width: '100%', height: '100%', objectFit: fit, display: 'block' }} />
+      <Box sx={{ position: 'absolute', inset: 0, bgcolor: pal.bg, opacity: dim / 100 }} />
+    </Box>
+  );
+}
+
 /** 整個畫面。cover 蓋在最上面（全螢幕恭喜），跟著畫面一起縮放 */
-function Screen({ children, cover, preview = false }: { children: ReactNode; cover?: ReactNode; preview?: boolean }) {
+function Screen({ children, background, cover, preview = false }: { children: ReactNode; background?: ReactNode; cover?: ReactNode; preview?: boolean }) {
   const pal = usePal();
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
@@ -313,10 +324,11 @@ function Screen({ children, cover, preview = false }: { children: ReactNode; cov
   const k = size ? Math.min(size.w / DESIGN_W, size.h / DESIGN_H) : 0;
   return (
     <Box ref={ref} sx={{ position: preview ? 'absolute' : 'fixed', inset: 0, overflow: 'hidden', bgcolor: pal.bg, color: pal.ink, cursor: preview ? 'default' : 'none' }}>
+      {background}
       {size && k > 0 && (
         <Stacked.Provider value={stacked}>
           <Box sx={stacked
-            ? { height: '100%', overflowX: 'hidden', overflowY: 'auto', display: 'flex', flexDirection: 'column' }
+            ? { height: '100%', position: 'relative', overflowX: 'hidden', overflowY: 'auto', display: 'flex', flexDirection: 'column' }
             : { width: size.w / k, height: size.h / k, position: 'relative', display: 'flex' }}
             style={stacked ? undefined : { transform: `scale(${k})`, transformOrigin: 'top left' }}>
             {children}

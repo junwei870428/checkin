@@ -20,13 +20,14 @@ export function BoardLinkButton({ eventId, eventName }: { eventId: string; event
   const [theme, setTheme] = useState<BoardTheme | null>(null);
   const [styling, setStyling] = useState(false);
   const [images, setImages] = useState<string[]>([]);
+  const [backgrounds, setBackgrounds] = useState<string[]>([]);
   const base = `/events/${encodeURIComponent(eventId)}/board`;
   const url = token ? `${location.origin}/board/${token}` : '';
 
   const show = () => {
     setOpen(true);
     setError('');
-    api.get<BoardLink>(base).then(r => { setToken(r.token); setTheme(r.theme); setImages(r.images); }).catch(e => setError(e instanceof ApiError ? e.message : '無法載入看板連結'));
+    api.get<BoardLink>(base).then(r => { setToken(r.token); setTheme(r.theme); setImages(r.images); setBackgrounds(r.backgrounds); }).catch(e => setError(e instanceof ApiError ? e.message : '無法載入看板連結'));
   };
   const reset = () => {
     api.post<BoardLink>(base, {})
@@ -68,7 +69,7 @@ export function BoardLinkButton({ eventId, eventName }: { eventId: string; event
         </DialogActions>
       </Dialog>
       {styling && theme && (
-        <BoardThemeDialog eventId={eventId} eventName={eventName} theme={theme} images={images} setImages={setImages}
+        <BoardThemeDialog eventId={eventId} eventName={eventName} theme={theme} images={images} setImages={setImages} backgrounds={backgrounds} setBackgrounds={setBackgrounds}
           onClose={() => setStyling(false)} onSaved={setTheme} />
       )}
       <ConfirmDialog

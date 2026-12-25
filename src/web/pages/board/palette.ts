@@ -13,6 +13,8 @@ export function palette(t: BoardTheme) {
   return {
     s: t.scale === 'large' ? 1.2 : 1,
     bg: t.bg,
+    /** 有背景圖時，直接寫在畫面上的字要墊的底色；沒有背景圖就不用墊 */
+    plate: t.background ? `${t.bg}E6` : undefined,
     ink: readable(p.ink, t.bg),
     title: readable(t.primary, t.bg, 3),
     primary: t.primary,
