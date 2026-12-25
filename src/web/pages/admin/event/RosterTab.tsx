@@ -36,7 +36,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { EMP_MAX_LEN, type EmployeeData } from '../../../../shared/employees';
 import type { VoidRequest } from '../../../../shared/checkin';
-import { rosterActor, type EventRoster, type RosterPass, type RosterPerson } from '../../../../shared/reports';
+import { ROSTER_FORMER_TEXT, rosterActor, type EventRoster, type RosterPass, type RosterPerson } from '../../../../shared/reports';
 import { api, ApiError } from '../../../api';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { Loading } from '../../../components/Loading';
@@ -254,8 +254,9 @@ export default function RosterTab({ event, reload }: EventTabProps) {
                   <TableCell>
                     {p.name}
                     {p.adhoc && (
-                      <Chip size="small" color="warning" variant="outlined" label="臨時加入" sx={{ ml: 1 }} onDelete={() => setRemoveTarget(p)} />
+                      <Chip size="small" color="warning" variant="outlined" label="臨時加入" sx={{ ml: 1 }} onDelete={p.former ? undefined : () => setRemoveTarget(p)} />
                     )}
+                    {p.former && <Chip size="small" variant="outlined" label={ROSTER_FORMER_TEXT[p.former]} sx={{ ml: 1 }} />}
                   </TableCell>
                   <TableCell>{p.dept}</TableCell>
                   {showPlant && <TableCell>{p.plant}</TableCell>}
@@ -281,7 +282,7 @@ export default function RosterTab({ event, reload }: EventTabProps) {
         </Table>
       </TableContainer>
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-        只含正式紀錄。匯出的檔案包含「統計」、「撤銷紀錄」工作表與每個關卡的完整名單。紙本簽到表是斷網時的備援，建議活動前印好，每個報到櫃台一份。
+        只含正式紀錄。有紀錄的人之後停用或移出名單，仍會留在名單與匯出裡，並標示「已停用」或「不在目前名單」。匯出的檔案包含「統計」、「撤銷紀錄」工作表與每個關卡的完整名單。紙本簽到表是斷網時的備援，建議活動前印好，每個報到櫃台一份。
       </Typography>
 
       <Accordion variant="outlined" disableGutters sx={{ mt: 2 }}>
@@ -323,7 +324,7 @@ export default function RosterTab({ event, reload }: EventTabProps) {
       <ConfirmDialog
         open={!!removeTarget}
         title="移除臨時加入人員"
-        body={`移除後 ${removeTarget?.name ?? ''}（${removeTarget?.empNo ?? ''}）不在這場活動的名單內，不能再報到；已經通過的紀錄會保留，但不再計入人數。`}
+        body={`移除後 ${removeTarget?.name ?? ''}（${removeTarget?.empNo ?? ''}）不在這場活動的名單內，不能再報到。已經有紀錄的話，人會留在名單上並標示「不在目前名單」，照樣計入人數；要扣掉請撤銷他的紀錄。`}
         confirmText="移除"
         danger
         onClose={() => setRemoveTarget(null)}
@@ -335,7 +336,7 @@ export default function RosterTab({ event, reload }: EventTabProps) {
         title="撤銷紀錄"
         body={(
           <>
-            {`撤銷 ${voidTarget?.person.name ?? ''}（${voidTarget?.person.empNo ?? ''}）的${station?.name ?? ''}紀錄？撤銷後這筆不再計入人數，會列在撤銷紀錄裡，這個人可以重新刷。`}
+            {`撤銷 ${voidTarget?.person.name ?? ''}（${voidTarget?.person.empNo ?? ''}）的${station?.name ?? ''}紀錄？撤銷後這筆不再計入人數，會列在撤銷紀錄裡，這個人${voidTarget?.person.former ? `${ROSTER_FORMER_TEXT[voidTarget.person.former]}，不能重新刷` : '可以重新刷'}。`}
             {voidOthers && <Alert severity="warning" sx={{ mt: 2 }}>{`這個人還有${voidOthers}的紀錄，不會一起撤銷。需要的話，請切到該關卡撤銷。`}</Alert>}
           </>
         )}

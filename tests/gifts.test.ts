@@ -60,6 +60,17 @@ describe('紀念品數量', () => {
     expect((await scan({ stationId: gift, code: CHEN.empNo })).json).toMatchObject({ status: 'ok', passedCount: 2 });
   });
 
+  it('已領的人之後停用，那一份照樣算已發出，不會再多發', async () => {
+    const { env, scan, gift, putStations, detail } = await setup();
+    await putStations({ giftMode: 'souvenir', giftQuantity: 2 });
+    await scan({ stationId: gift, code: WANG.empNo });
+    await scan({ stationId: gift, code: LEE.empNo });
+    const admin = await seedUser(env, { role: 'admin' });
+    expect((await call(env, 'PATCH', `/api/employees/${WANG.empNo}`, { cookie: admin.cookie, body: { active: false } })).status).toBe(200);
+    expect((await scan({ stationId: gift, code: CHEN.empNo })).json).toMatchObject({ status: 'error', reason: 'sold_out', passedCount: 2 });
+    expect((await detail()).stations[1].passedCount).toBe(2);
+  });
+
   it('沒給禮品設定時沿用原本的；數量格式錯誤回 400', async () => {
     const { putStations, detail } = await setup();
     await putStations({ giftQuantity: 5 });

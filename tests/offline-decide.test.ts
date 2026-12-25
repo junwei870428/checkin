@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CheckinStation } from '../src/shared/checkin';
-import { decideOffline, type OfflineData } from '../src/web/components/checkin/offlineDecide';
+import { decideOffline, expectedCount, type OfflineData } from '../src/web/components/checkin/offlineDecide';
 
 const NOW = 1_800_000_000_000;
 const HOUR = 3600_000;
@@ -57,5 +57,16 @@ describe('decideOffline', () => {
     const ev = { startAt: NOW + HOUR, endAt: NOW + 2 * HOUR, rehearsal: true };
     expect(decide(CHECKIN, '001023', data({ ck: ['001023'] }, true), ev)).toMatchObject({ kind: 'dup', rehearsal: true });
     expect(decide(CHECKIN, '001023', data({ ck: ['001023'] }, false), ev)).toMatchObject({ kind: 'queue', rehearsal: true });
+  });
+});
+
+describe('expectedCount', () => {
+  it('名單上的人，加上有正式紀錄但已停用或移出名單的人，同一人在多個關卡只算一次', () => {
+    expect(expectedCount(data())).toBe(1);
+    expect(expectedCount(data({ ck: ['001023', '002'], gf: ['002', '003'] }))).toBe(3);
+  });
+
+  it('演練紀錄不影響應到人數', () => {
+    expect(expectedCount(data({ ck: ['002'] }, true))).toBe(1);
   });
 });

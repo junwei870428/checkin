@@ -228,7 +228,7 @@ describe('POST /api/employees/import/commit', () => {
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM import_logs').first('n')).toBe(0);
   });
 
-  it('重新計算未結束活動的關卡人數，已結束的活動不動', async () => {
+  it('匯入後停用的人，已通過的紀錄照樣計入，未結束與已結束的活動都一樣', async () => {
     const { env, admin, organizer } = await setup();
     await seedEmployees(env, [{ empNo: '001' }, { empNo: '002' }]);
     const live = await seedEvent(env, { ownerId: organizer.id });
@@ -237,14 +237,13 @@ describe('POST /api/employees/import/commit', () => {
       await seedScan(env, { eventId: ev.id, stationId: ev.stationIds[0], empNo: '001' });
       await seedScan(env, { eventId: ev.id, stationId: ev.stationIds[0], empNo: '002' });
     }
-    const passed = async (stationId: string) => env.DB.prepare('SELECT passed_count FROM stations WHERE id = ?').bind(stationId).first('passed_count');
-
-    await call(env, 'POST', '/api/employees/import/commit', { cookie: admin.cookie, body: fileOf([emp('001')]) });
-    expect(await passed(live.stationIds[0])).toBe(1);
-    expect(await passed(ended.stationIds[0])).toBe(2);
+    const res = await call<ImportResult>(env, 'POST', '/api/employees/import/commit', { cookie: admin.cookie, body: fileOf([emp('001')]) });
+    expect(res.json.deactivated).toBe(1);
+    expect(await passedOf(env, live.stationIds[0])).toBe(2);
+    expect(await passedOf(env, ended.stationIds[0])).toBe(2);
   });
 
-  it('500 人匯入在 3 場未結束活動下只用 9 個 D1 查詢', async () => {
+  it('500 人匯入只用 5 個 D1 查詢，不會因為有未結束的活動而增加', async () => {
     const { env, admin, organizer } = await setup();
     await seedEmployees(env, Array.from({ length: 500 }, (_, i) => ({ empNo: String(i).padStart(6, '0') })));
     for (let i = 0; i < 3; i++) await seedEvent(env, { ownerId: organizer.id });
@@ -252,7 +251,7 @@ describe('POST /api/employees/import/commit', () => {
     const queries = countQueries(env);
     const res = await call<ImportResult>(env, 'POST', '/api/employees/import/commit', { cookie: admin.cookie, body: fileOf(file) });
     expect(res.json).toEqual({ added: 250, updated: 0, deactivated: 250 });
-    expect(queries.n).toBe(9);
+    expect(queries.n).toBe(5);
   });
 
   it('承辦人回 403', async () => {
@@ -335,19 +334,6 @@ describe('POST /api/employees', () => {
     expect(await employeesInDb(env)).toEqual(before);
   });
 
-  it('新增員工走和匯入相同的重新計算，未結束活動的人數與實際一致', async () => {
-    const { env, admin, organizer } = await setup();
-    await seedEmployees(env, [{ empNo: '001' }]);
-    const live = await seedEvent(env, { ownerId: organizer.id });
-    await seedScan(env, { eventId: live.id, stationId: live.stationIds[0], empNo: '001' });
-    await seedScan(env, { eventId: live.id, stationId: live.stationIds[0], empNo: '002' });
-    expect(await passedOf(env, live.stationIds[0])).toBe(2);
-    await call(env, 'POST', '/api/employees', { cookie: admin.cookie, body: emp('003') });
-    expect(await passedOf(env, live.stationIds[0])).toBe(1);
-    await call(env, 'POST', '/api/employees', { cookie: admin.cookie, body: emp('002') });
-    expect(await passedOf(env, live.stationIds[0])).toBe(2);
-  });
-
   it('承辦人回 403，不寫入', async () => {
     const { env, organizer } = await setup();
     expect((await call(env, 'POST', '/api/employees', { cookie: organizer.cookie, body: emp('001') })).status).toBe(403);
@@ -381,7 +367,7 @@ describe('PATCH /api/employees/:empNo', () => {
     expect(await auditOf(env, admin.cookie)).toEqual([['employee_enable', '王小明（001）'], ['employee_disable', '王小明（001）']]);
   });
 
-  it('停用、啟用、改廠別後重新計算未結束活動的關卡人數，已結束的活動不動', async () => {
+  it('停用、啟用、改廠別都不影響已通過人數，未結束與已結束的活動都一樣', async () => {
     const { env, admin, organizer } = await setup();
     await seedEmployees(env, [{ empNo: '001', plant: '台中廠' }, { empNo: '002', plant: '台中廠' }]);
     const scope = { type: 'plants' as const, plants: ['台中廠'] };
@@ -393,30 +379,20 @@ describe('PATCH /api/employees/:empNo', () => {
     }
     const patch = (body: PatchEmployeeBody) => call(env, 'PATCH', '/api/employees/001', { cookie: admin.cookie, body });
 
-    await patch({ active: false });
-    expect(await passedOf(env, live.stationIds[0])).toBe(1);
-    await patch({ active: true });
-    expect(await passedOf(env, live.stationIds[0])).toBe(2);
-    await patch({ plant: '高雄廠' });
-    expect(await passedOf(env, live.stationIds[0])).toBe(1);
-    await patch({ plant: '台中廠' });
-    expect(await passedOf(env, live.stationIds[0])).toBe(2);
-    expect(await passedOf(env, ended.stationIds[0])).toBe(2);
+    for (const body of [{ active: false }, { active: true }, { plant: '高雄廠' }]) {
+      expect((await patch(body)).status).toBe(200);
+      expect(await passedOf(env, live.stationIds[0])).toBe(2);
+      expect(await passedOf(env, ended.stationIds[0])).toBe(2);
+    }
   });
 
-  it('修改停用中的員工資料不會把他重新啟用，未結束活動的人數不變', async () => {
-    const { env, admin, organizer } = await setup();
+  it('修改停用中的員工資料不會把他重新啟用', async () => {
+    const { env, admin } = await setup();
     await seedEmployees(env, [{ empNo: '001' }, { empNo: '002', name: '李小華', dept: '資訊室', plant: '台中廠', active: false }]);
-    const live = await seedEvent(env, { ownerId: organizer.id });
-    await seedScan(env, { eventId: live.id, stationId: live.stationIds[0], empNo: '001' });
-    await seedScan(env, { eventId: live.id, stationId: live.stationIds[0], empNo: '002' });
-    await env.DB.prepare('UPDATE stations SET passed_count = 1 WHERE id = ?').bind(live.stationIds[0]).run();
-
     const res = await call<Employee>(env, 'PATCH', '/api/employees/002', { cookie: admin.cookie, body: { name: '李大華', dept: '總務室', plant: '高雄廠' } });
     expect(res.status).toBe(200);
     expect(res.json).toEqual({ empNo: '002', name: '李大華', dept: '總務室', plant: '高雄廠', active: false, updatedAt: expect.any(Number) });
     expect((await employeesInDb(env)).map(e => [e.emp_no, e.name, e.dept, e.plant, e.active])[1]).toEqual(['002', '李大華', '總務室', '高雄廠', 0]);
-    expect(await passedOf(env, live.stationIds[0])).toBe(1);
   });
 
   it('只寫入請求有帶的欄位：寫入前被別人停用或改了廠別時，不會把別人的修改寫回舊值', async () => {

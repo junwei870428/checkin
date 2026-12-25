@@ -13,7 +13,7 @@ import { notifyBoard } from '../boardHub';
 import { boardRevStmt, recalcStatements } from '../counts';
 import { newId } from '../crypto';
 import { apiError, type AppEnv } from '../env';
-import { adhocOnlySql, scopeSql, serializeScope } from '../scope';
+import { adhocOnlySql, expectedSql, scopeSql, serializeScope } from '../scope';
 
 interface StationRow {
   id: string;
@@ -272,7 +272,7 @@ export const eventRoutes = new Hono<AppEnv>()
           WHERE event_id IN (SELECT value FROM json_each(?)) ORDER BY sort_order, rowid`,
       ).bind(JSON.stringify(events.map(e => e.id))),
       ...events.map(e => {
-        const s = scopeSql(e.scope, e.id);
+        const s = expectedSql(e.scope, e.id);
         return db.prepare(`SELECT COUNT(*) AS n FROM employees e WHERE ${s.sql}`).bind(...s.binds);
       }),
     ]);
@@ -381,7 +381,6 @@ export const eventRoutes = new Hono<AppEnv>()
 
     const next = serializeScope(u.scope);
     const prev = serializeScope(ev.scope);
-    const scopeChanged = next.scope_type !== prev.scope_type || next.scope_values !== prev.scope_values;
     try {
       await db.batch([
         db.prepare(
@@ -411,8 +410,6 @@ export const eventRoutes = new Hono<AppEnv>()
           ).bind(newId(), ev.id, s.name, s.requireCheckin ? 1 : 0, s.sortOrder, m.gift_mode, m.prize_draw, s.giftQuantity);
         }),
         ...(next.scope_type !== prev.scope_type ? [db.prepare('DELETE FROM event_adhoc_members WHERE event_id = ?').bind(ev.id)] : []),
-        // 員工資料異動只會重算未結束的活動，結束期間漏算的在延長時補上
-        ...(scopeChanged || extended ? recalcStatements(db, ev.id, u.scope) : []),
       ]);
     } catch (e) {
       if (isStale(e)) return stale(c);
@@ -452,7 +449,6 @@ export const eventRoutes = new Hono<AppEnv>()
         ] : []),
         db.prepare('DELETE FROM event_members WHERE event_id = ?').bind(ev.id),
         db.prepare('INSERT INTO event_members (event_id, emp_no) SELECT ?, value FROM json_each(?)').bind(ev.id, JSON.stringify(empNos)),
-        ...(ev.scope.type === 'list' ? recalcStatements(db, ev.id, ev.scope) : []),
       ]);
     } catch (e) {
       if (isStale(e)) return apiError(c, 409, 'stale', '參加名單在預覽之後被改過，這次沒有取代。請重新選檔確認');
@@ -485,7 +481,6 @@ export const eventRoutes = new Hono<AppEnv>()
     const db = c.env.DB;
     const res = await batchAtVersion(db, ev, [
       db.prepare('INSERT INTO event_adhoc_members (event_id, emp_no) VALUES (?, ?) ON CONFLICT DO NOTHING').bind(ev.id, f.employee.empNo),
-      ...recalcStatements(db, ev.id, ev.scope),
     ]);
     if (!res) return stale(c);
     await audit(c, 'event_member_add', `${eventLabel(ev)}：${employeeLabel(f.employee)}`, ev.id);
@@ -501,7 +496,6 @@ export const eventRoutes = new Hono<AppEnv>()
     const res = await batchAtVersion(db, ev, [
       db.prepare('DELETE FROM event_adhoc_members WHERE event_id = ? AND emp_no = ?').bind(ev.id, empNo),
       db.prepare('SELECT name FROM employees WHERE emp_no = ?').bind(empNo),
-      ...recalcStatements(db, ev.id, ev.scope),
     ]);
     if (!res) return stale(c);
     const [del, emp] = res;
@@ -601,7 +595,7 @@ export const eventRoutes = new Hono<AppEnv>()
              WHERE k.event_id = scans.event_id AND k.emp_no = scans.emp_no AND ks.kind = 'checkin' AND k.rehearsal = 0 AND k.voided_at IS NULL
           )`),
       boardRevStmt(db, ev.id),
-      ...recalcStatements(db, ev.id, ev.scope),
+      ...recalcStatements(db, ev.id),
       rehearsalScansStmt(db, ev.id),
     ]);
     const out: PromoteResult = { promoted: res[0].meta.changes + res[1].meta.changes, skipped: (res.at(-1)!.results[0] as { n: number }).n };

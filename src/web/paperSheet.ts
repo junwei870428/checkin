@@ -22,6 +22,8 @@ const hhmm = (t: number) => {
 };
 
 export function buildPaperSheet(wb: Workbook, ev: PaperSheetEvent, r: EventRoster, now: number): Worksheet {
+  // 已停用或移出名單的人不能再報到，不用印在簽到表上
+  const people = r.people.filter(p => !p.former);
   wb.creator = '活動報到系統';
   const ws = wb.addWorksheet('簽到表', {
     views: [{ state: 'frozen', ySplit: HEADER_ROW, showGridLines: false }],
@@ -54,7 +56,7 @@ export function buildPaperSheet(wb: Workbook, ev: PaperSheetEvent, r: EventRoste
     ws.getRow(row).height = opts.height;
   };
   line(1, `${ev.name}　紙本簽到表`, 16, { bold: true, height: 30 });
-  line(2, `活動時間 ${fmtDT(ev.startAt)} – ${fmtDT(ev.endAt)}　｜　應到 ${r.people.length} 人　｜　列印於 ${fmtDT(now)}`, 10, { color: 'FF595959', height: 18 });
+  line(2, `活動時間 ${fmtDT(ev.startAt)} – ${fmtDT(ev.endAt)}　｜　應到 ${people.length} 人　｜　列印於 ${fmtDT(now)}`, 10, { color: 'FF595959', height: 18 });
   line(3, '網路或手機無法使用時改用本表：在該關卡欄位打勾並寫上時間。恢復連線後，請在報到頁用「手動」逐筆補登；活動結束後報到人員不能補登，請把本表交給活動承辦人從後台補登。已打 ✓ 的是列印前已完成的紀錄。', 9, { color: 'FF7F7F7F', height: 40 });
   ws.getRow(4).height = 6;
 
@@ -72,13 +74,13 @@ export function buildPaperSheet(wb: Workbook, ev: PaperSheetEvent, r: EventRoste
   let seq = 0;
   let plant: string | null = null;
   let dept: string | null = null;
-  for (const [i, p] of r.people.entries()) {
+  for (const [i, p] of people.entries()) {
     if (plant !== null && p.plant !== plant) ws.getRow(row - 1).addPageBreak();
     if (p.plant !== plant || p.dept !== dept) {
       plant = p.plant;
       dept = p.dept;
       let n = 0;
-      for (let k = i; k < r.people.length && r.people[k].plant === plant && r.people[k].dept === dept; k++) n++;
+      for (let k = i; k < people.length && people[k].plant === plant && people[k].dept === dept; k++) n++;
       ws.mergeCells(row, 1, row, lastCol);
       const g = ws.getCell(row, 1);
       g.value = `${plant}　${dept}　${n} 人`;

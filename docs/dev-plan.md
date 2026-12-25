@@ -14,8 +14,8 @@
 | 檔案 | 內容 |
 | --- | --- |
 | `src/shared/event.ts` | `Scope` 判別聯集、`EventPhase` 與 `eventPhase(e, now)`、`EventDetail`、`StationDetail`、`StationKind` 型別、`RETAIN_MS`。`EventDetail.memberCount` 是 `event_members` 筆數 |
-| `src/worker/scope.ts` | `parseScope(type, valuesJson)`、`serializeScope(scope)`、`scopeSql(scope, eventId)` 產生「範圍內在職員工」條件（員工表別名 `e`）、`matchesScope(scope, emp, isMember)` 單人判斷 |
-| `src/worker/counts.ts` | `recalcStatements(db, eventId, scope)`：以 COUNT 重算該活動各關卡 `passed_count` 的 statement，可放進 `batch()` |
+| `src/worker/scope.ts` | `parseScope(type, valuesJson)`、`serializeScope(scope)`、`scopeSql(scope, eventId)` 產生「範圍內在職員工」條件（員工表別名 `e`）、`matchesScope(scope, emp, isMember)` 單人判斷，`expectedSql(scope, eventId)` 產生「應到的人」條件：範圍內在職員工，加上有未撤銷正式紀錄的人 |
+| `src/worker/counts.ts` | `recalcStatements(db, eventId)`：以 COUNT 重算該活動各關卡 `passed_count` 的 statement，可放進 `batch()`。只在撤銷與演練轉正式時需要 |
 | `src/worker/access.ts` | `loadEventFor(c, eventId)` 回傳 `{ ok: true, event: EventRecord }` 或 `{ ok: false, response }`（404），用法 `if (!r.ok) return r.response`。系統管理員可看全部，承辦人只能看自己的活動。另有 `EVENT_COLUMNS`、`EventRow`、`toEventRecord(row)` 供列表查詢解析 |
 | `src/worker/routes/events.ts` | 只含 `GET /api/events/:id`（回傳 `EventDetail`），P3 接手擴充 |
 | `tests/helpers/d1.ts` | 以 `node:sqlite` 模擬 D1（套用 `migrations/`、外鍵、`batch()` 單一交易）。`makeEnv()`、`cookieFor(env, { t, id, ver? })`、`call(env, method, '/api/...', { body?, cookie? })` 回傳 `{ status, json, headers }`；種子資料 `seedUser`、`seedEvent`、`seedEmployees`、`seedStaff`、`seedScan`（`seedUser`、`seedStaff` 回傳可直接用的 `cookie`）。`meta.rows_read` 一律為 0，讀取量要用 wrangler dev 實測 |
@@ -41,8 +41,8 @@
 
 ## 各階段範圍（規劃書編號）
 
-- **P2**：F-EMP-1 到 F-EMP-8、F-ACC-1。匯入寫入用單一 `json_each` 查詢，匯入後對所有未結束活動執行 `recalcStatements`。
-- **P3**：F-EVT-1 到 F-EVT-9、F-ACC-2、F-ACC-3，API 為規劃書第 7 節 `/api/events*`（summary、breakdown、roster 除外）與 `/api/staff/*`。修改範圍或名單後執行 `recalcStatements`。
+- **P2**：F-EMP-1 到 F-EMP-8、F-ACC-1。匯入寫入用單一 `json_each` 查詢。
+- **P3**：F-EVT-1 到 F-EVT-9、F-ACC-2、F-ACC-3，API 為規劃書第 7 節 `/api/events*`（summary、breakdown、roster 除外）與 `/api/staff/*`。
 - **P4**：F-CHK-1 到 F-CHK-8，規劃書第 4 節檢核放在 `scan.ts` 純函式並逐一測試每種結果；`/api/checkin/*`；撤銷後執行 `recalcStatements`。
 - **P5**：F-RPT-1 到 F-RPT-3、F-RET-1 到 F-RET-3；`summary`、`breakdown`、`roster` 三個 API；`runRetention`。breakdown 與 roster 用 SQL `GROUP BY` 彙總。
 

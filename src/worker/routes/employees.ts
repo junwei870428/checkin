@@ -19,10 +19,8 @@ import {
 } from '../../shared/employees';
 import { audit, employeeLabel } from '../audit';
 import { requireAuth, requireUser } from '../auth';
-import { recalcStatements } from '../counts';
 import { newId } from '../crypto';
 import { apiError, type AppEnv } from '../env';
-import { parseScope } from '../scope';
 
 export interface ExistingEmployee extends EmployeeData {
   active: number;
@@ -104,18 +102,6 @@ const SELECT_ALL_EMPLOYEES = 'SELECT emp_no AS empNo, name, dept, plant, active 
 
 const PATCH_FIELDS = ['name', 'dept', 'plant'] as const;
 
-interface RunningEvent {
-  id: string;
-  scope_type: string;
-  scope_values: string;
-}
-
-const runningEventsStmt = (db: D1Database, now: number) =>
-  db.prepare('SELECT id, scope_type, scope_values FROM events WHERE end_at > ?').bind(now);
-
-const recalcRunning = (db: D1Database, events: D1Result) =>
-  (events.results as unknown as RunningEvent[]).flatMap(e => recalcStatements(db, e.id, parseScope(e.scope_type, e.scope_values)));
-
 export const employeeRoutes = new Hono<AppEnv>()
   .get('/employees', requireAuth, requireUser(['admin']), async c => {
     const q = (c.req.query('q') ?? '').trim();
@@ -178,11 +164,8 @@ export const employeeRoutes = new Hono<AppEnv>()
     if (!p.ok) return apiError(c, 400, 'bad_request', p.message);
     const db = c.env.DB;
     const now = Date.now();
-    const [emps, events] = await db.batch([
-      db.prepare(SELECT_ALL_EMPLOYEES),
-      runningEventsStmt(db, now),
-    ]);
-    const preview = classifyImport(p.body.rows, emps.results as ExistingEmployee[]);
+    const { results: emps } = await db.prepare(SELECT_ALL_EMPLOYEES).all<ExistingEmployee>();
+    const preview = classifyImport(p.body.rows, emps);
     if (preview.counts.error) {
       return apiError(c, 400, 'invalid_rows', `有 ${preview.counts.error} 列資料有問題，請修正 Excel 後重新匯入`);
     }
@@ -200,7 +183,6 @@ export const employeeRoutes = new Hono<AppEnv>()
         .bind(now, JSON.stringify(preview.deactivate.map(e => e.empNo))),
       db.prepare('INSERT INTO import_logs (id, created_at, user_id, file_name, added, updated, deactivated) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .bind(newId(), now, c.get('auth').id, p.body.fileName, result.added, result.updated, result.deactivated),
-      ...recalcRunning(db, events),
     ]);
     return c.json(result);
   })
@@ -210,21 +192,14 @@ export const employeeRoutes = new Hono<AppEnv>()
     const emp = p.value;
     const db = c.env.DB;
     const now = Date.now();
-    const [existing, events] = await db.batch([
-      db.prepare('SELECT active FROM employees WHERE emp_no = ?').bind(emp.empNo),
-      runningEventsStmt(db, now),
-    ]);
+    const ex = await db.prepare('SELECT active FROM employees WHERE emp_no = ?').bind(emp.empNo).first<{ active: number }>();
     const taken = (inactive: boolean) => apiError(
       c, 409, 'emp_no_taken',
       inactive ? '這個工號已存在，但目前是停用狀態。請打開「顯示停用人員」找到這位員工，再按「啟用」' : '這個工號已存在',
     );
-    const ex = existing.results[0] as { active: number } | undefined;
     if (ex) return taken(ex.active !== 1);
-    const [ins] = await db.batch([
-      db.prepare('INSERT INTO employees (emp_no, name, dept, plant, active, updated_at) VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT(emp_no) DO NOTHING')
-        .bind(emp.empNo, emp.name, emp.dept, emp.plant, now),
-      ...recalcRunning(db, events),
-    ]);
+    const ins = await db.prepare('INSERT INTO employees (emp_no, name, dept, plant, active, updated_at) VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT(emp_no) DO NOTHING')
+      .bind(emp.empNo, emp.name, emp.dept, emp.plant, now).run();
     if (!ins.meta.changes) return taken(false);
     await audit(c, 'employee_create', employeeLabel(emp));
     const res: Employee = { ...emp, active: true, updatedAt: now };
@@ -241,15 +216,11 @@ export const employeeRoutes = new Hono<AppEnv>()
     const fields: Partial<Record<(typeof PATCH_FIELDS)[number], string>> = p.value;
     const db = c.env.DB;
     const now = Date.now();
-    const events = await runningEventsStmt(db, now).all();
-    const [updated] = await db.batch([
-      db.prepare(
-        `UPDATE employees SET name = COALESCE(?, name), dept = COALESCE(?, dept), plant = COALESCE(?, plant), active = COALESCE(?, active), updated_at = ?
-          WHERE emp_no = ? RETURNING emp_no AS empNo, name, dept, plant, active`,
-      ).bind(fields.name ?? null, fields.dept ?? null, fields.plant ?? null, active === undefined ? null : active ? 1 : 0, now, c.req.param('empNo')),
-      ...recalcRunning(db, events),
-    ]);
-    const row = updated.results[0] as ExistingEmployee | undefined;
+    const row = await db.prepare(
+      `UPDATE employees SET name = COALESCE(?, name), dept = COALESCE(?, dept), plant = COALESCE(?, plant), active = COALESCE(?, active), updated_at = ?
+        WHERE emp_no = ? RETURNING emp_no AS empNo, name, dept, plant, active`,
+    ).bind(fields.name ?? null, fields.dept ?? null, fields.plant ?? null, active === undefined ? null : active ? 1 : 0, now, c.req.param('empNo'))
+      .first<ExistingEmployee>();
     if (!row) return apiError(c, 404, 'not_found', '找不到這位員工');
     const next: Employee = { ...row, active: row.active === 1, updatedAt: now };
     if (present.length) await audit(c, 'employee_update', employeeLabel(next));
