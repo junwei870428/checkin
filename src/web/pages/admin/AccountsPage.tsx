@@ -147,7 +147,7 @@ export default function AccountsPage() {
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2, alignItems: { sm: 'center' }, justifyContent: 'space-between' }}>
         <Box>
           <Typography variant="h5" sx={{ fontWeight: 700 }}>系統帳號</Typography>
-          <Typography variant="body2" color="text.secondary">活動承辦人只能看到和管理自己建立的活動。密碼由系統產生。</Typography>
+          <Typography variant="body2" color="text.secondary">活動承辦人只能看到和管理自己承辦的活動。密碼由系統產生。</Typography>
         </Box>
         <Button variant="contained" startIcon={<PersonAddIcon />} onClick={() => setDialog('new')}>新增承辦人</Button>
       </Stack>

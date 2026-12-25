@@ -7,7 +7,7 @@ const END = START + 3 * 3600_000;
 
 async function setup() {
   const env = makeEnv();
-  const owner = await seedUser(env);
+  const owner = await seedUser(env, { name: '林承辦' });
   const ev = await seedEvent(env, {
     ownerId: owner.id,
     name: '聖誕晚會',
@@ -34,6 +34,7 @@ describe('GET /api/events/:id', () => {
       name: '聖誕晚會',
       code: 'XMAS',
       ownerId: owner.id,
+      ownerName: '林承辦',
       startAt: START,
       endAt: END,
       rehearsal: true,

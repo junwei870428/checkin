@@ -54,7 +54,7 @@ function EventCard({ event: e }: { event: EventListItem }) {
               <Typography variant="h6" sx={{ fontWeight: 700 }}>{e.name}</Typography>
               <EventStatusChip event={e} />
             </Stack>
-            <Typography variant="body2" color="text.secondary">{fmtEventTime(e)}｜帳號代碼 {e.code}</Typography>
+            <Typography variant="body2" color="text.secondary">{fmtEventTime(e)}｜帳號代碼 {e.code}｜承辦人 {e.ownerName}</Typography>
             {eventPhase(e, Date.now()) === 'ended' && (
               <Typography variant="body2" color="warning.main" sx={{ mt: 0.5 }}>資料將於 {fmtDate(e.deleteAt)} 自動刪除</Typography>
             )}

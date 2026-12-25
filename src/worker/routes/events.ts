@@ -7,7 +7,7 @@ import {
   type CreateEventBody, type EventListItem, type MembersResult, type PromoteResult, type ScopeGroup, type ScopeOptions, type StationInput, type UpdateEventBody, type MembersPreview,
 } from '../../shared/events-admin';
 import { EVENT_COLUMNS, loadEventFor, toEventRecord, type EventRecord, type EventRow } from '../access';
-import { audit, employeeLabel, eventLabel } from '../audit';
+import { audit, employeeLabel, eventLabel, userLabel } from '../audit';
 import { requireAuth, requireUser } from '../auth';
 import { notifyBoard } from '../boardHub';
 import { boardRevStmt, recalcStatements } from '../counts';
@@ -26,6 +26,10 @@ interface StationRow {
   sort_order: number;
   passed_count: number;
 }
+
+const LIST_COLUMNS = `${EVENT_COLUMNS}, (SELECT u.name FROM users u WHERE u.id = events.owner_id) AS owner_name`;
+
+type ListRow = EventRow & { owner_name: string };
 
 const DEFAULT_STATIONS = [
   { name: '入場報到', kind: 'checkin', requireCheckin: 0 },
@@ -261,8 +265,8 @@ export const eventRoutes = new Hono<AppEnv>()
     const a = c.get('auth');
     const db = c.env.DB;
     const rows = (a.t === 'u' && a.role === 'admin'
-      ? await db.prepare(`SELECT ${EVENT_COLUMNS} FROM events ORDER BY start_at DESC`).all<EventRow>()
-      : await db.prepare(`SELECT ${EVENT_COLUMNS} FROM events WHERE owner_id = ? ORDER BY start_at DESC`).bind(a.id).all<EventRow>()
+      ? await db.prepare(`SELECT ${LIST_COLUMNS} FROM events ORDER BY start_at DESC`).all<ListRow>()
+      : await db.prepare(`SELECT ${LIST_COLUMNS} FROM events WHERE owner_id = ? ORDER BY start_at DESC`).bind(a.id).all<ListRow>()
     ).results;
     if (!rows.length) return c.json([] satisfies EventListItem[]);
     const events = rows.map(toEventRecord);
@@ -282,6 +286,7 @@ export const eventRoutes = new Hono<AppEnv>()
       name: e.name,
       code: e.code,
       ownerId: e.ownerId,
+      ownerName: rows[i].owner_name,
       startAt: e.startAt,
       endAt: e.endAt,
       rehearsal: e.rehearsal,
@@ -325,7 +330,7 @@ export const eventRoutes = new Hono<AppEnv>()
     const ev = r.event;
     const sc = scopeSql(ev.scope, ev.id);
     const ad = adhocOnlySql(ev.scope, ev.id);
-    const [st, mc, ac, rs] = await c.env.DB.batch([
+    const [st, mc, ac, rs, ow] = await c.env.DB.batch([
       c.env.DB.prepare(
         `SELECT s.id, s.name, s.kind, s.require_checkin, ${giftModeSql('s')} AS gift_mode, s.gift_quantity, s.sort_order, s.passed_count,
                 (SELECT COUNT(*) FROM prizes p WHERE p.station_id = s.id) AS prize_count
@@ -334,9 +339,11 @@ export const eventRoutes = new Hono<AppEnv>()
       c.env.DB.prepare('SELECT COUNT(*) AS n FROM event_members WHERE event_id = ?').bind(ev.id),
       c.env.DB.prepare(`SELECT COUNT(*) AS n FROM employees e WHERE ${sc.sql} AND ${ad.sql}`).bind(...sc.binds, ...ad.binds),
       rehearsalScansStmt(c.env.DB, ev.id),
+      c.env.DB.prepare('SELECT name FROM users WHERE id = ?').bind(ev.ownerId),
     ]);
     const detail: EventDetail = {
       ...ev,
+      ownerName: (ow.results[0] as { name: string }).name,
       memberCount: (mc.results[0] as { n: number }).n,
       adhocCount: (ac.results[0] as { n: number }).n,
       stations: (st.results as StationRow[]).map(s => ({
@@ -418,6 +425,25 @@ export const eventRoutes = new Hono<AppEnv>()
     const label = eventLabel({ name: u.name, code: ev.code });
     if (extended) await audit(c, 'event_extend', `${label}：結束時間從 ${taipeiDT(ev.endAt)} 延到 ${taipeiDT(u.endAt)}`, ev.id);
     else await audit(c, 'event_update', label, ev.id);
+    return c.json({ ok: true });
+  })
+
+  .put('/events/:id/owner', requireAuth, requireUser(['admin']), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const ev = r.event;
+    const ownerId = (await readJson(c))?.ownerId;
+    if (typeof ownerId !== 'string' || !ownerId) return bad(c, '請選擇新的承辦人');
+    const db = c.env.DB;
+    const user = (id: string) => db.prepare('SELECT name, username, disabled FROM users WHERE id = ?').bind(id);
+    const [prev, next] = (await db.batch<{ name: string; username: string; disabled: number }>([user(ev.ownerId), user(ownerId)])).map(x => x.results[0]);
+    if (!next) return apiError(c, 404, 'not_found', '找不到這個帳號');
+    if (next.disabled) return bad(c, `${userLabel(next)}已停用，請選擇其他人`);
+    if (ownerId === ev.ownerId) return bad(c, `${userLabel(next)}已經是這場活動的承辦人`);
+    // 比對原承辦人，兩位管理員同時更換時只有一位成功，操作紀錄的原承辦人才不會寫錯
+    const res = await db.prepare('UPDATE events SET owner_id = ? WHERE id = ? AND owner_id = ?').bind(ownerId, ev.id, ev.ownerId).run();
+    if (!res.meta.changes) return stale(c);
+    await audit(c, 'event_owner_change', `${eventLabel(ev)}：${userLabel(prev)} → ${userLabel(next)}`, ev.id);
     return c.json({ ok: true });
   })
 

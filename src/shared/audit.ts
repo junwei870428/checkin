@@ -16,6 +16,7 @@ export const AUDIT_LABELS = {
   employee_enable: '啟用員工',
   event_create: '建立活動',
   event_update: '修改活動',
+  event_owner_change: '更換承辦人',
   event_members: '匯入參加名單',
   event_member_add: '臨時加入人員',
   event_member_remove: '移除臨時加入人員',

@@ -19,6 +19,7 @@ export interface EventListItem {
   name: string;
   code: string;
   ownerId: string;
+  ownerName: string;
   startAt: number;
   endAt: number;
   rehearsal: boolean;
