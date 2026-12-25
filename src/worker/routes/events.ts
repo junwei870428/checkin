@@ -484,6 +484,20 @@ export const eventRoutes = new Hono<AppEnv>()
     return c.json({ rehearsal: on });
   })
 
+  .post('/events/:id/badge-login', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const b = await readJson(c);
+    const on = b?.on;
+    if (typeof on !== 'boolean') return bad(c, '請指定開放或關閉識別證登入');
+    if (b.version !== r.event.version) return stale(c);
+    const res = await c.env.DB.prepare('UPDATE events SET badge_login = ?, version = version + 1 WHERE id = ? AND version = ?')
+      .bind(on ? 1 : 0, r.event.id, r.event.version).run();
+    if (!res.meta.changes) return stale(c);
+    await audit(c, on ? 'event_badge_login_on' : 'event_badge_login_off', eventLabel(r.event), r.event.id);
+    return c.json({ badgeLogin: on });
+  })
+
   .post('/events/:id/open-now', requireAuth, requireUser(), async c => {
     const r = await loadEventFor(c, c.req.param('id'));
     if (!r.ok) return r.response;

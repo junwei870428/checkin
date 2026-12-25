@@ -37,6 +37,7 @@ describe('GET /api/events/:id', () => {
       startAt: START,
       endAt: END,
       rehearsal: true,
+      badgeLogin: true,
       scope: { type: 'list' },
       version: 0,
       memberCount: 3,
