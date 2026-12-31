@@ -2,13 +2,13 @@
 // 用法：npm run manual                      完整重跑（約 5 分鐘）
 //       npm run manual -- --skip-capture    只改文字時沿用上次的截圖
 //       npm run manual -- --out=<pdf 路徑>
-// 需要：Windows 上的 Edge 或 Chrome、Excel（紙本簽到表轉圖）、可連網（字型與 pdf.js）、專案根目錄的 .dev.vars。
+// 需要：Windows 上的 Edge 或 Chrome、Rust（單機版截圖）、Excel（紙本簽到表轉圖）、可連網（字型與 pdf.js）、專案根目錄的 .dev.vars。
 import { execSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, renderPdfPage } from './build.mjs';
-import { capture } from './capture.mjs';
+import { capture, captureDesktop } from './capture.mjs';
 import { META } from './content.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).map(a => { const [k, ...v] = a.replace(/^--/, '').split('='); return [k, v.join('=') || true]; }));
@@ -46,6 +46,21 @@ async function startServer() {
   };
 }
 
+/** 測試用的編譯選項不開視窗，只提供網頁，可以用瀏覽器截圖 */
+async function shootDesktop() {
+  sh('npx vite build --mode desktop --outDir dist/desktop');
+  sh('cargo build --quiet --features parity --manifest-path desktop/Cargo.toml');
+  const p = spawn(resolve(ROOT, 'desktop/target/debug/checkin-desktop.exe'), {
+    env: { ...process.env, CHECKIN_DB: resolve(STATE, 'desktop.db'), CHECKIN_PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  try {
+    const base = await new Promise((ok, fail) => { p.stdout.once('data', d => ok(String(d).trim())); p.once('exit', code => fail(new Error(`單機版啟動失敗（${code}）`))); });
+    await captureDesktop({ base, out: SHOTS });
+  } finally {
+    p.kill();
+  }
+}
+
 function excelToPdf(xlsx, pdf) {
   const ps = `$xl = New-Object -ComObject Excel.Application; $xl.Visible = $false; $xl.DisplayAlerts = $false
 try { $wb = $xl.Workbooks.Open('${xlsx}', 0, $true); $wb.ExportAsFixedFormat(0, '${pdf}'); $wb.Close($false) } finally { $xl.Quit() }`;
@@ -76,6 +91,8 @@ if (!args['skip-capture']) {
   } finally {
     stop();
   }
+  console.log('截單機版畫面…');
+  await shootDesktop();
   excelToPdf(resolve(SHOTS, 'paper.xlsx'), resolve(SHOTS, 'paper.pdf'));
   await renderPdfPage(resolve(SHOTS, 'paper.pdf'), 1, resolve(SHOTS, 'paper-1.png'));
 }
