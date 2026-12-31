@@ -294,6 +294,16 @@ describe('得獎看板', () => {
       expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'board_theme_update'").first('n')).toBe(1);
     });
 
+    it('關閉「待領獎」標示會存起來；舊設定沒有這一欄時照樣標示', async () => {
+      const { env, ev, owner, link, board } = await setup();
+      const res = await put(env, ev.id, owner.cookie, { ...DEFAULT_BOARD_THEME, showPending: false });
+      expect(res.json.theme.showPending).toBe(false);
+      expect((await board(await link())).json.theme.showPending).toBe(false);
+      const { showPending: _, ...old } = DEFAULT_BOARD_THEME;
+      await env.DB.prepare('UPDATE events SET board_theme = ? WHERE id = ?').bind(JSON.stringify(old), ev.id).run();
+      expect((await call<BoardLink>(env, 'GET', `/api/events/${ev.id}/board`, { cookie: owner.cookie })).json.theme.showPending).toBe(true);
+    });
+
     it('格式不對的設定回 400 並說明原因，不會存進去', async () => {
       const { env, ev, owner } = await setup();
       const bad: [Partial<Record<keyof BoardTheme, unknown>>, string][] = [
@@ -323,6 +333,7 @@ describe('得獎看板', () => {
         [{ reveal: 'boom' }, '請選擇得獎揭曉效果'],
         [{ scale: 'huge' }, '請選擇字體大小'],
         [{ showDept: 'yes' }, '看板外觀設定格式不對'],
+        [{ showPending: 'yes' }, '看板外觀設定格式不對'],
         [{ logo: 'data:text/html;base64,PGgxPg==' }, 'Logo 只能是 PNG、JPG、WebP 或 SVG 圖片'],
         [{ logo: 'https://example.com/a.png' }, 'Logo 只能是 PNG、JPG、WebP 或 SVG 圖片'],
         [{ logo: `data:image/png;base64,${'A'.repeat(280_000)}` }, 'Logo 檔案太大，請小於 200KB'],

@@ -143,7 +143,7 @@ export function BoardView({ data, offline = false, catchUp = false, preview = fa
   useEffect(() => setSeen(log), [data.stations]);
   const { winners } = log;
   const d: WidgetData = {
-    winners, all, latest: winners[0] ?? null, multi: data.stations.length > 1, showDept: t.showDept, stations: data.stations, imageUrl,
+    winners, all, latest: winners[0] ?? null, multi: data.stations.length > 1, showDept: t.showDept, showPending: t.showPending, stations: data.stations, imageUrl,
     title: t.title || data.event.name, subtitle: t.subtitle, logo: t.logo,
   };
 

@@ -80,6 +80,8 @@ export interface BoardTheme {
   /** 清單卡片的框線與編號色 */
   accent: string;
   showDept: boolean;
+  /** 還沒領獎的人標示「待領獎」；隔幾天才領獎的活動可以關掉 */
+  showPending: boolean;
   blocks: BoardBlock[];
   background: BoardBackground | null;
   reveal: BoardReveal;
@@ -90,7 +92,7 @@ export interface BoardTheme {
 
 export const presetTheme = (preset: BoardPreset): BoardTheme => {
   const p = BOARD_PRESETS[preset];
-  return { v: 2, preset, title: '', subtitle: '', bg: p.bg, primary: p.primary, accent: p.accent, showDept: true, blocks: defaultBlocks(preset !== 'simple'), background: null, reveal: 'none', scale: 'normal', logo: null };
+  return { v: 2, preset, title: '', subtitle: '', bg: p.bg, primary: p.primary, accent: p.accent, showDept: true, showPending: true, blocks: defaultBlocks(preset !== 'simple'), background: null, reveal: 'none', scale: 'normal', logo: null };
 };
 export const DEFAULT_BOARD_THEME = presetTheme('xmas');
 
@@ -121,6 +123,9 @@ export function parseBoardTheme(v: unknown): { ok: true; theme: BoardTheme } | {
     if (typeof t[k] !== 'string' || !HEX.test(t[k])) return { ok: false, message: '顏色格式不對' };
   }
   if (typeof t.showDept !== 'boolean') return { ok: false, message: '看板外觀設定格式不對' };
+  // 舊設定沒有這一欄，照原本的樣子顯示
+  const showPending = t.showPending ?? true;
+  if (typeof showPending !== 'boolean') return { ok: false, message: '看板外觀設定格式不對' };
   const blocks = parseBlocks(t.blocks);
   if (!blocks.ok) return blocks;
   const background = parseBackground(t.background);
@@ -136,7 +141,7 @@ export function parseBoardTheme(v: unknown): { ok: true; theme: BoardTheme } | {
     theme: {
       v: 2, preset: t.preset as BoardPreset, title: t.title.trim(), subtitle: t.subtitle.trim(),
       bg: (t.bg as string).toUpperCase(), primary: (t.primary as string).toUpperCase(), accent: (t.accent as string).toUpperCase(),
-      showDept: t.showDept, blocks: blocks.value, background, reveal: t.reveal as BoardReveal, scale: t.scale as BoardScale, logo: t.logo as string | null,
+      showDept: t.showDept, showPending, blocks: blocks.value, background, reveal: t.reveal as BoardReveal, scale: t.scale as BoardScale, logo: t.logo as string | null,
     },
   };
 }
