@@ -5,3 +5,4 @@ dist/
 create-admin.sql
 
 docs/manual/.work/
+desktop/target/

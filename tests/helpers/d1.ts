@@ -9,6 +9,7 @@ import { hashSecret, newId, newSalt } from '../../src/worker/crypto';
 import type { Bindings } from '../../src/worker/env';
 import worker from '../../src/worker/index';
 import { serializeScope } from '../../src/worker/scope';
+import { desktop, isPorted } from './desktop';
 
 const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../migrations');
 
@@ -21,11 +22,14 @@ function toParam(v: unknown): SQLInputValue {
 }
 
 class ShimD1 {
-  private readonly db = new DatabaseSync(':memory:');
+  private readonly db: DatabaseSync;
   private readonly totalChanges: StatementSync;
   private readonly lastWrite: StatementSync;
 
-  constructor() {
+  constructor(path = ':memory:') {
+    this.db = new DatabaseSync(path);
+    // 單機版另外開一條連線讀寫同一個檔案
+    if (path !== ':memory:') this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = OFF; PRAGMA busy_timeout = 5000');
     this.db.exec('PRAGMA foreign_keys = ON');
     for (const f of readdirSync(MIGRATIONS_DIR).filter(f => f.endsWith('.sql')).sort()) {
       this.db.exec(readFileSync(join(MIGRATIONS_DIR, f), 'utf8'));
@@ -116,8 +120,14 @@ class ShimStatement {
   }
 }
 
+/** 單機版測試時，每個測試環境的資料庫檔案 */
+const files = new WeakMap<Bindings, string>();
+
 export function makeEnv(): Bindings {
-  return { DB: new ShimD1() as unknown as D1Database, SESSION_SECRET: 'test-session-secret', PEPPER: 'test-pepper' };
+  const path = desktop ? join(desktop.dir, `${newId()}.db`) : undefined;
+  const env: Bindings = { DB: new ShimD1(path) as unknown as D1Database, SESSION_SECRET: 'test-session-secret', PEPPER: 'test-pepper' };
+  if (path) files.set(env, path);
+  return env;
 }
 
 export async function cookieFor(env: Bindings, p: { t: 'u' | 's'; id: string; ver?: number; exp?: number }): Promise<string> {
@@ -143,10 +153,16 @@ export async function call<T = any>(
   const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers };
   if (write) headers['Content-Type'] = 'application/json';
   if (opts.cookie) headers.Cookie = opts.cookie;
-  const req = new Request(`http://localhost${path}`, { method, headers, body: write ? JSON.stringify(opts.body ?? {}) : undefined });
+  const body = write ? JSON.stringify(opts.body ?? {}) : undefined;
+  if (desktop && isPorted(method, path)) return toResult(await fetch(desktop.url + path, { method, headers: { ...headers, 'X-Test-Db': files.get(env)! }, body }));
+  const req = new Request(`http://localhost${path}`, { method, headers, body });
   const ctx = { waitUntil: (p: Promise<unknown>) => { waitUntils.push(p); }, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
   const res = await worker.fetch(req, env, ctx);
   await Promise.all(waitUntils.splice(0));
+  return toResult(res);
+}
+
+async function toResult<T>(res: Response): Promise<CallResult<T>> {
   // 圖片等非 JSON 回應不解析，json 是 null
   const text = res.headers.get('Content-Type')?.startsWith('image/') ? '' : await res.text();
   return { status: res.status, json: text ? JSON.parse(text) : null, headers: res.headers };

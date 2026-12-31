@@ -7,6 +7,7 @@
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "test": "vitest run",
+    "test:desktop": "vitest run --config vitest.desktop.config.ts",
     "db:migrate:local": "wrangler d1 migrations apply checkin-db --local",
     "admin:sql": "node --experimental-strip-types scripts/create-admin.ts",
     "manual": "node docs/manual/make.mjs"
