@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use rusqlite::types::Type;
 use rusqlite::{params_from_iter, Connection, OptionalExtension, Row};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::ApiError;
@@ -25,7 +25,8 @@ const GRACE_HOURS: i64 = 2;
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
 const COLUMNS: &str = "id, name, code, owner_id, start_at, end_at, rehearsal, badge_login, scope_type, scope_values, version, retention_extended";
-const GIFT_MODE: &str = "CASE WHEN s.gift_mode = 'prize' AND s.prize_draw = 1 THEN 'draw' ELSE s.gift_mode END";
+/// 關卡表的別名固定是 s
+pub const GIFT_MODE: &str = "CASE WHEN s.gift_mode = 'prize' AND s.prize_draw = 1 THEN 'draw' ELSE s.gift_mode END";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,12 +71,27 @@ pub struct EventDetail {
     rehearsal_scans: i64,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Phase {
     NotStarted,
     Rehearsal,
     Live,
     Ended,
+}
+
+impl Phase {
+    pub fn at(start_at: i64, end_at: i64, rehearsal: bool, now: i64) -> Phase {
+        if now >= end_at {
+            Phase::Ended
+        } else if now >= start_at {
+            Phase::Live
+        } else if rehearsal {
+            Phase::Rehearsal
+        } else {
+            Phase::NotStarted
+        }
+    }
 }
 
 impl Event {
@@ -99,15 +115,7 @@ impl Event {
     }
 
     pub fn phase(&self, now: i64) -> Phase {
-        if now >= self.end_at {
-            Phase::Ended
-        } else if now >= self.start_at {
-            Phase::Live
-        } else if self.rehearsal {
-            Phase::Rehearsal
-        } else {
-            Phase::NotStarted
-        }
+        Phase::at(self.start_at, self.end_at, self.rehearsal, now)
     }
 
     /// 操作紀錄裡的活動名稱
@@ -139,8 +147,18 @@ pub fn bump_version(conn: &Connection, id: &str) -> rusqlite::Result<usize> {
     conn.execute("UPDATE events SET version = version + 1 WHERE id = ?", [id])
 }
 
-fn bump_board(conn: &Connection, id: &str) -> rusqlite::Result<usize> {
+/// 得獎看板要重新查完整清單：領獎、撤銷、改獎項、清除或轉正式演練紀錄時執行
+pub fn bump_board(conn: &Connection, id: &str) -> rusqlite::Result<usize> {
     conn.execute("UPDATE events SET board_rev = board_rev + 1 WHERE id = ?", [id])
+}
+
+/// 已通過人數只看紀錄。新增紀錄時資料庫會自己加，撤銷與演練轉正式才要重算
+pub fn recount(conn: &Connection, id: &str) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE stations SET passed_count = (SELECT COUNT(*) FROM scans s WHERE s.station_id = stations.id AND s.rehearsal = 0 AND s.voided_at IS NULL)
+          WHERE event_id = ?",
+        [id],
+    )
 }
 
 fn rehearsal_scans(conn: &Connection, id: &str) -> rusqlite::Result<i64> {
@@ -292,15 +310,16 @@ fn unique<T: Clone + Eq + std::hash::Hash>(v: Vec<T>) -> Vec<T> {
     v.into_iter().filter(|x| seen.insert(x.clone())).collect()
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum GiftMode {
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GiftMode {
     Souvenir,
     Prize,
     Draw,
 }
 
 impl GiftMode {
-    fn parse(s: &str) -> Option<GiftMode> {
+    pub fn parse(s: &str) -> Option<GiftMode> {
         match s {
             "souvenir" => Some(GiftMode::Souvenir),
             "prize" => Some(GiftMode::Prize),
@@ -571,11 +590,7 @@ pub async fn promote_rehearsal(cx: Cx, Path(id): Path<String>) -> Result<Json<Va
                  )"
             ))?;
         bump_board(c, &id)?;
-        c.execute(
-            "UPDATE stations SET passed_count = (SELECT COUNT(*) FROM scans s WHERE s.station_id = stations.id AND s.rehearsal = 0 AND s.voided_at IS NULL)
-              WHERE event_id = ?",
-            [&id],
-        )?;
+        recount(c, &id)?;
         let skipped = rehearsal_scans(c, &id)?;
         cx.audit(c, "event_promote_rehearsal", &format!("{}：轉正式 {promoted} 筆，略過 {skipped} 筆", ev.label()), Some(&id))?;
         Ok(Json(json!({ "promoted": promoted, "skipped": skipped })))

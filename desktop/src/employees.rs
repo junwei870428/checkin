@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use rusqlite::types::Value as Sql;
 use rusqlite::{params_from_iter, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::error::ApiError;
@@ -25,7 +25,7 @@ const DEPT: Field = ("dept", "部門", 100);
 const PLANT: Field = ("plant", "廠別", 64);
 const FIELDS: [Field; 4] = [EMP_NO, NAME, DEPT, PLANT];
 
-#[derive(Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Person {
     pub emp_no: String,

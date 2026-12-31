@@ -4,6 +4,8 @@ use rusqlite::types::Value;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::employees::Person;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Scope {
@@ -74,6 +76,16 @@ impl Scope {
         SqlPart {
             sql: format!("({} OR e.emp_no IN (SELECT s.emp_no FROM scans s WHERE s.event_id = ? AND s.rehearsal = 0 AND s.voided_at IS NULL))", m.sql),
             binds: [m.binds, vec![event_id.to_owned().into()]].concat(),
+        }
+    }
+
+    /// 這位在職員工在不在範圍內，跟 members 的條件相同
+    pub fn allows(&self, p: &Person, is_member: bool, is_adhoc: bool) -> bool {
+        match self {
+            Scope::All => true,
+            Scope::Plants { plants } => is_adhoc || plants.contains(&p.plant),
+            Scope::Depts { depts } => is_adhoc || depts.iter().any(|(plant, dept)| *plant == p.plant && *dept == p.dept),
+            Scope::List => is_adhoc || is_member,
         }
     }
 
