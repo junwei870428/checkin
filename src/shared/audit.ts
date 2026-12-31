@@ -32,6 +32,8 @@ export const AUDIT_LABELS = {
   event_clear_rehearsal: '清除演練紀錄',
   event_delete: '刪除活動',
   prize_update: '修改獎項清單',
+  prize_winner_add: '登記得獎人',
+  prize_winner_remove: '撤銷得獎登記',
   board_link_reset: '產生得獎看板連結',
   board_theme_update: '修改得獎看板外觀',
   board_image_add: '上傳看板圖片',
