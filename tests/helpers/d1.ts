@@ -122,15 +122,21 @@ class ShimStatement {
 
 /** 單機版測試時，每個測試環境的資料庫檔案 */
 const files = new WeakMap<Bindings, string>();
-/** 登入 cookie 對應的後台使用者 */
-const users = new Map<string, string>();
+/** 登入 cookie 對應的後台使用者或報到帳號 */
+const actors = new Map<string, { t: 'u' | 's'; id: string }>();
 
-/** 單機版的人什麼都能做。測試裡沒登入、報到帳號、承辦人碰不到的資料，照舊打 Worker 檢查權限 */
+/**
+ * 報到帳號的刷卡測試也送到 Rust，檢查同一套規則（正式執行檔沒有這些路徑）。
+ * 單機版的人什麼都能做。測試裡沒登入、報到帳號、承辦人碰不到的資料，照舊打 Worker 檢查權限
+ */
 function desktopActor(method: string, path: string, file: string, cookie = ''): string | null {
-  const id = users.get(cookie);
-  if (!id) return null;
+  const actor = actors.get(cookie);
+  if (!actor) return null;
+  const { t, id } = actor;
   const db = new DatabaseSync(file, { readOnly: true });
   try {
+    if (t === 's') return path.startsWith('/api/checkin/') && db.prepare('SELECT 1 FROM staff_accounts WHERE id = ? AND disabled = 0').get(id) ? id : null;
+    if (path.startsWith('/api/checkin/')) return null;
     if (db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'admin'").get(id)) return id;
     const eventId = /^\/api\/events\/([^/?]+)/.exec(path)?.[1] ?? /[?&]eventId=([^&]+)/.exec(path)?.[1];
     if (eventId) return db.prepare('SELECT 1 FROM events WHERE id = ? AND owner_id <> ?').get(eventId, id) ? null : id;
@@ -150,7 +156,7 @@ export function makeEnv(): Bindings {
 export async function cookieFor(env: Bindings, p: { t: 'u' | 's'; id: string; ver?: number; exp?: number }): Promise<string> {
   const token = await signSession(env.SESSION_SECRET, { t: p.t, id: p.id, ver: p.ver ?? 0, exp: p.exp ?? Date.now() + 3600_000 });
   const cookie = `${COOKIE_NAME}=${token}`;
-  if (p.t === 'u') users.set(cookie, p.id);
+  if (!p.ver) actors.set(cookie, p);
   return cookie;
 }
 
