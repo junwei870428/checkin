@@ -22,6 +22,11 @@ const PORTED: Array<[method: string, path: RegExp]> = [
   ['POST', /^\/api\/employees(\/import\/(preview|commit))?$/],
   ['PATCH', /^\/api\/employees\/[^/]+$/],
   ['GET', /^\/api\/(employees\/import-logs|audit-logs)$/],
+  ['GET', /^\/api\/events\/[^/]+\/(summary(\?.*)?|breakdown|roster)$/],
+  ['GET', /^\/api\/events\/[^/]+\/stations\/[^/]+\/prizes$/],
+  ['PUT', /^\/api\/events\/[^/]+\/stations\/[^/]+\/prizes$/],
+  ['POST', /^\/api\/events\/[^/]+\/stations\/[^/]+\/winners$/],
+  ['DELETE', /^\/api\/events\/[^/]+\/stations\/[^/]+\/winners\/[^/]+$/],
   // 帶 pending 的是手機回報離線筆數，單機版沒有
   ['GET', /^\/api\/(events\/[^/]+\/)?checkin\/(context|people|passed(\?(?!.*pending=).*)?|stations\/[^/]+\/prizes\/[^/]+)$/],
   ['POST', /^\/api\/(events\/[^/]+\/)?checkin\/(scan|void)$/],

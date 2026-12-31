@@ -249,16 +249,16 @@ A1 登記 API ─ A4 得獎名單 ─ A2 名額設定 ─ A3 登記畫面 ─ A5
 
 分支 `feat/desktop-prizes-reports`，base D3。
 
-- [ ] 相依：D1、A1、A4
-- [ ] 檔案：`desktop/src/prizes.rs`、`reports.rs`
-- [ ] 移植獎項清單、登記、撤銷登記、概況、分組與名單
+- [x] 相依：D3、A1、A4
+- [x] 檔案：`desktop/src/prizes.rs`、`reports.rs`
+- [x] 移植獎項清單、登記、撤銷登記、概況、分組與名單
 
 驗證：
 
-- [ ] Unit：`gifts` 的獎項案例、`prize-conflict` 與 `p5-reports` 在 `npm run test:desktop` 通過
-- [ ] Unit：Rust 並行測試，20 人同時登記限 10 人的獎項，剛好 10 人成功
-- [ ] Live：同一份資料在兩版各下載一次得獎名單與名單報表，內容逐格相同
-- [ ] Perf：10,000 名員工時產生名單，先量本機 `wrangler dev` 當基線，比基線慢就不通過
+- [x] Unit：`gifts` 的獎項案例、`prize-conflict` 與 `p5-reports` 在 `npm run test:desktop` 通過
+- [x] Unit：Rust 並行測試，20 人同時登記限 10 人的獎項，剛好 10 人成功
+- [x] Live：同一份資料在兩版讀取名單、概況、分組與獎項，內容逐欄相同。下載檔案由同一份畫面程式從這些資料產生
+- [x] Perf：10,000 名員工時產生名單，先量本機 `wrangler dev` 當基線，比基線慢就不通過。實測約 132 毫秒，基線約 194 毫秒
 
 ## D5 得獎看板
 

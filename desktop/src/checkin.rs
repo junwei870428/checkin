@@ -12,12 +12,12 @@ use serde_json::{json, Value};
 use crate::employees::Person;
 use crate::error::ApiError;
 use crate::events::{self, GiftMode, Phase, GIFT_MODE};
+use crate::prizes::NO_MAX as PRIZE_NO_MAX;
 use crate::request::{js_len, new_id, Body, Cx};
 use crate::scan::{decide, ActiveScan, Decision, Draw, Employee, EventTimes, Issued, Previous, PrizeRef, Snapshot, Station, StationKind};
 use crate::App;
 
 const MAX_CODE: usize = 64;
-const PRIZE_NO_MAX: i64 = 9999;
 const MAX_AHEAD_MS: i64 = 60_000;
 const MAX_BEHIND_MS: i64 = 86_400_000;
 const BAD_TIME: &str = "掃描時間不正確，請確認裝置的日期與時間";
