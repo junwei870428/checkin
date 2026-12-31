@@ -33,6 +33,16 @@ impl Scope {
         }
     }
 
+    /// 存進 scope_type 與 scope_values 兩欄的內容
+    pub fn columns(&self) -> (&'static str, String) {
+        match self {
+            Scope::All => ("all", "[]".to_owned()),
+            Scope::List => ("list", "[]".to_owned()),
+            Scope::Plants { plants } => ("plants", json!(plants).to_string()),
+            Scope::Depts { depts } => ("depts", json!(depts).to_string()),
+        }
+    }
+
     /// 不算臨時加入的人；全公司沒有條件，回傳 None
     fn rule(&self, event_id: &str) -> Option<SqlPart> {
         let (sql, bind) = match self {
@@ -55,6 +65,15 @@ impl Scope {
                 sql: format!("(e.active = 1 AND ({} OR {ADHOC}))", rule.sql),
                 binds: [rule.binds, vec![event_id.to_owned().into()]].concat(),
             },
+        }
+    }
+
+    /// 應到的人：可以報到的人，加上有未撤銷正式紀錄的人（之後停用或移出範圍也算）
+    pub fn expected(&self, event_id: &str) -> SqlPart {
+        let m = self.members(event_id);
+        SqlPart {
+            sql: format!("({} OR e.emp_no IN (SELECT s.emp_no FROM scans s WHERE s.event_id = ? AND s.rehearsal = 0 AND s.voided_at IS NULL))", m.sql),
+            binds: [m.binds, vec![event_id.to_owned().into()]].concat(),
         }
     }
 

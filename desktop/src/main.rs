@@ -1,7 +1,7 @@
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
-use checkin_desktop::db::{connect, migrate, Db};
+use checkin_desktop::db::{connect, create_local_user, migrate, Db};
 use checkin_desktop::{router, App};
 
 const PORT: u16 = 47810;
@@ -18,6 +18,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut conn = connect(&path)?;
     migrate(&mut conn)?;
+    create_local_user(&conn)?;
     let port = std::env::var("CHECKIN_PORT").ok().map_or(Ok(PORT), |p| p.parse())?;
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     println!("http://{}", listener.local_addr()?);
