@@ -5,6 +5,7 @@ use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde_json::Value;
+use tokio::sync::broadcast::Receiver;
 
 use crate::db::{Db, LOCAL_USER};
 use crate::error::ApiError;
@@ -30,6 +31,23 @@ impl Cx {
 
     pub fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T, ApiError>) -> Result<T, ApiError> {
         f(&self.db.lock())
+    }
+
+    /// 通知這場活動開著的看板重新讀取。在交易裡呼叫也可以，看板要等交易結束才讀得到
+    pub fn notify_board(&self, event_id: &str) {
+        // 沒有開著的看板時會回傳錯誤，不用處理
+        let _ = self.db.board.send(event_id.to_owned());
+    }
+
+    /// 得獎看板要重新查完整清單：領獎、撤銷、改獎項、改外觀、清除或轉正式演練紀錄時執行
+    pub fn board_changed(&self, conn: &Connection, event_id: &str) -> rusqlite::Result<()> {
+        conn.execute("UPDATE events SET board_rev = board_rev + 1 WHERE id = ?", [event_id])?;
+        self.notify_board(event_id);
+        Ok(())
+    }
+
+    pub fn board_changes(&self) -> Receiver<String> {
+        self.db.board.subscribe()
     }
 
     /// 寫入操作紀錄。event_id：跟某場活動有關的操作

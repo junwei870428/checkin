@@ -1,6 +1,7 @@
 //! 單機版後端：API 的路徑、欄位與錯誤訊息跟線上版（src/worker）相同，畫面不用分兩份。
 
 mod audit;
+mod board;
 mod checkin;
 pub mod db;
 mod employees;
@@ -12,13 +13,14 @@ mod reports;
 mod request;
 mod scan;
 mod scope;
+mod theme;
 
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST, ORIGIN, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::Router;
 
 use db::Db;
@@ -71,13 +73,21 @@ pub fn router(app: App) -> Router {
     let routes = Router::new();
     #[cfg(feature = "parity")]
     let routes = routes.nest("/api/checkin", checkin_routes());
-    routes
+    let routes = routes
         .nest("/api/events/{id}/checkin", checkin_routes())
         .route("/api/events", get(events::list).post(events::create))
         .route("/api/events/{id}", get(events::detail).put(events::update).delete(events::delete))
         .route("/api/events/{id}/stations/{sid}/prizes", get(prizes::get).put(prizes::put))
         .route("/api/events/{id}/stations/{sid}/winners", post(prizes::register))
         .route("/api/events/{id}/stations/{sid}/winners/{empNo}", delete(prizes::unregister))
+        .route("/api/events/{id}/board", get(board::get).post(board::reset_link))
+        .route("/api/events/{id}/board/theme", put(board::publish))
+        .route("/api/events/{id}/board/draft", put(board::put_draft).delete(board::delete_draft))
+        .route("/api/events/{id}/board/images", post(board::add_image))
+        .route("/api/events/{id}/board/images/{image_id}", get(board::image).delete(board::delete_image))
+        .route("/api/board/{token}", get(board::public))
+        .route("/api/board/{token}/live", get(board::live))
+        .route("/api/board/{token}/images/{image_id}", get(board::public_image))
         .route("/api/events/{id}/summary", get(reports::summary))
         .route("/api/events/{id}/breakdown", get(reports::breakdown))
         .route("/api/events/{id}/roster", get(reports::roster))
@@ -99,10 +109,27 @@ pub fn router(app: App) -> Router {
         .route("/api/employees/import/preview", post(employees::import_preview))
         .route("/api/employees/import/commit", post(employees::import_commit))
         .route("/api/audit-logs", get(audit::list))
-        .fallback(|| async { ApiError::not_found("找不到這個 API") })
+        .fallback(|| async { ApiError::not_found("找不到這個 API") });
+    #[cfg(feature = "parity")]
+    let routes = routes.layer(middleware::from_fn_with_state(app.clone(), report_notified));
+    routes
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn(guard))
         .with_state(app)
+}
+
+/// 把這次請求通知了哪些看板寫在 header，給測試檢查
+#[cfg(feature = "parity")]
+async fn report_notified(axum::extract::State(app): axum::extract::State<App>, req: Request, next: Next) -> Response {
+    let db = req.headers().get("x-test-db").and_then(|v| v.to_str().ok()).and_then(|path| app.test_db(path).ok());
+    let mut changes = db.map(|db| db.board.subscribe());
+    let mut res = next.run(req).await;
+    while let Some(id) = changes.as_mut().and_then(|c| c.try_recv().ok()) {
+        if let Ok(id) = HeaderValue::from_str(&id) {
+            res.headers_mut().append("x-test-notified", id);
+        }
+    }
+    res
 }
 
 /// 只接受自己的畫面呼叫：別的網頁也連得到 127.0.0.1，要看 Host 與 Origin 才分得出來
@@ -227,5 +254,31 @@ mod tests {
         nos.sort();
         assert_eq!(nos, (1..=10).collect::<Vec<_>>());
         assert_eq!(count(&replies, |r| r["error"]["code"] == "prize_full"), 10);
+    }
+
+    #[tokio::test]
+    async fn 開著的看板收到自己活動的通知() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+
+        let app = event_with_gift(
+            "UPDATE stations SET gift_mode = 'prize'; UPDATE events SET board_token = 'mine';
+             INSERT INTO prizes (event_id, station_id, no, name) VALUES ('ev', 'g', 1, '頭獎');
+             INSERT INTO events (id, name, code, owner_id, start_at, end_at, scope_type, board_token, created_at) VALUES ('ev2', '別場', 'EV2', 'local', 0, 1, 'all', 'other', 0);",
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/api/board", listener.local_addr().unwrap());
+        let server = app.clone();
+        tokio::spawn(async { axum::serve(listener, server).await });
+        assert!(tokio_tungstenite::connect_async(format!("{url}/wrong/live")).await.is_err());
+        let (mut mine, _) = tokio_tungstenite::connect_async(format!("{url}/mine/live")).await.unwrap();
+        let (mut other, _) = tokio_tungstenite::connect_async(format!("{url}/other/live")).await.unwrap();
+
+        let win = Request::post("/api/events/ev/stations/g/winners").header("host", "localhost").header("content-type", "application/json");
+        assert_eq!(app.oneshot(win.body(Body::from(r#"{"name":"頭獎","code":"001"}"#)).unwrap()).await.unwrap().status(), 200);
+        assert_eq!(mine.next().await.unwrap().unwrap(), Message::text("changed"));
+        // 別場的看板只會收到 ping 的回應
+        other.send(Message::text("ping")).await.unwrap();
+        assert_eq!(other.next().await.unwrap().unwrap(), Message::text("pong"));
     }
 }

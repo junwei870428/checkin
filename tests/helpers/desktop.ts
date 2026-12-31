@@ -27,6 +27,12 @@ const PORTED: Array<[method: string, path: RegExp]> = [
   ['PUT', /^\/api\/events\/[^/]+\/stations\/[^/]+\/prizes$/],
   ['POST', /^\/api\/events\/[^/]+\/stations\/[^/]+\/winners$/],
   ['DELETE', /^\/api\/events\/[^/]+\/stations\/[^/]+\/winners\/[^/]+$/],
+  ['GET', /^\/api\/events\/[^/]+\/board(\/images\/[^/]+)?$/],
+  ['POST', /^\/api\/events\/[^/]+\/board(\/images)?$/],
+  ['PUT', /^\/api\/events\/[^/]+\/board\/(theme|draft)(\?.*)?$/],
+  ['DELETE', /^\/api\/events\/[^/]+\/board\/(draft(\?.*)?|images\/[^/]+)$/],
+  // WebSocket（/live）在 Rust 測試檢查
+  ['GET', /^\/api\/board\/[^/]+(\/images\/[^/]+)?$/],
   // 帶 pending 的是手機回報離線筆數，單機版沒有
   ['GET', /^\/api\/(events\/[^/]+\/)?checkin\/(context|people|passed(\?(?!.*pending=).*)?|stations\/[^/]+\/prizes\/[^/]+)$/],
   ['POST', /^\/api\/(events\/[^/]+\/)?checkin\/(scan|void)$/],
@@ -35,7 +41,6 @@ const PORTED: Array<[method: string, path: RegExp]> = [
 export const isPorted = (method: string, path: string) => PORTED.some(([m, re]) => m === method && re.test(path));
 
 const ONE_CONNECTION = '單機版只有一條資料庫連線，檢查與寫入之間不會有別的寫入';
-const BOARD_LATER = '單機版的看板還沒做，移植看板時拿掉這一行';
 
 /** 單機版不適用的案例，用完整的測試名稱對應 */
 export const NOT_IN_DESKTOP: Record<string, string> = {
@@ -48,6 +53,4 @@ export const NOT_IN_DESKTOP: Record<string, string> = {
   'POST /api/checkin/scan > 另一台裝置在檢核後、寫入前搶先寫入時，由唯一索引擋下並回傳對方的紀錄': ONE_CONNECTION,
   'POST /api/checkin/scan > 無法通過的原因 > 請求剛好跨過結束時間時回傳活動已結束': '單機版一次請求只看一次時間',
   '登入與權限 > 活動結束超過補送寬限時間後，所有報到 API 回 401': '單機版沒有報到帳號，不用登入',
-  '看板即時通知 > 領獎、撤銷、改獎項、改外觀、重設連結都會通知這場活動的看板；非獎項關卡的刷卡不通知': BOARD_LATER,
-  '看板即時通知 > 開關演練模式、提早開放報到會通知看板': BOARD_LATER,
 };

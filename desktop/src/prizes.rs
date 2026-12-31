@@ -190,7 +190,7 @@ pub async fn put(cx: Cx, Path((id, sid)): Path<(String, String)>, Body(b): Body)
         for p in &prizes {
             insert.execute((&sid, &id, p.no, &p.name, &p.winner))?;
         }
-        events::bump_board(c, &id)?;
+        cx.board_changed(c, &id)?;
         let target = format!("{}／{station}：{} 項，已填得獎人 {} 項", ev.label(), prizes.len(), winners.len());
         cx.audit(c, "prize_update", &target, Some(&id))?;
         Ok(Json(json!({ "ok": true })))
@@ -264,7 +264,7 @@ pub async fn register(cx: Cx, Path((id, sid)): Path<(String, String)>, Body(b): 
         }
         let no = free.ok_or_else(|| ApiError::conflict("prize_full", format!("「{name}」的 {quota} 個名額已滿")))?;
         c.execute("UPDATE prizes SET winner = ? WHERE station_id = ? AND no = ?", (code, &sid, no))?;
-        events::bump_board(c, &id)?;
+        cx.board_changed(c, &id)?;
         cx.audit(c, "prize_winner_add", &format!("{}／{station}：第 {no} 項「{name}」{who}", ev.label()), Some(&id))?;
         result(no, false, assigned + 1)
     })
@@ -289,7 +289,7 @@ pub async fn unregister(cx: Cx, Path((id, sid, code)): Path<(String, String, Str
             return Err(ApiError::conflict("claimed", format!("{who}已經領走第 {no} 項「{prize}」，請先到「名單與報表」撤銷領獎紀錄")));
         }
         c.execute("UPDATE prizes SET winner = NULL WHERE station_id = ? AND no = ?", (&sid, no))?;
-        events::bump_board(c, &id)?;
+        cx.board_changed(c, &id)?;
         cx.audit(c, "prize_winner_remove", &format!("{}／{station}：第 {no} 項「{prize}」{who}", ev.label()), Some(&id))?;
         Ok(Json(json!({ "ok": true })))
     })

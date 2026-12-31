@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use include_dir::{include_dir, Dir};
 use rusqlite::Connection;
+use tokio::sync::broadcast;
 
 /// 單機版不用登入，活動與操作紀錄都記在這個使用者
 pub const LOCAL_USER: &str = "local";
@@ -14,16 +15,20 @@ static MIGRATIONS: Dir = include_dir!("$CARGO_MANIFEST_DIR/../migrations");
 
 /// 唯一的資料庫連線，拿著鎖的期間不會有別的請求寫入
 #[derive(Clone)]
-pub struct Db(Arc<Mutex<Connection>>);
+pub struct Db {
+    conn: Arc<Mutex<Connection>>,
+    /// 看板要重新讀取時送出活動編號
+    pub board: broadcast::Sender<String>,
+}
 
 impl Db {
     pub fn new(conn: Connection) -> Self {
-        Db(Arc::new(Mutex::new(conn)))
+        Db { conn: Arc::new(Mutex::new(conn)), board: broadcast::Sender::new(64) }
     }
 
     /// 前一個請求中途出錯時交易已經復原，連線可以繼續用
     pub fn lock(&self) -> MutexGuard<'_, Connection> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.conn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

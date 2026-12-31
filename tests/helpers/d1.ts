@@ -130,6 +130,8 @@ const actors = new Map<string, { t: 'u' | 's'; id: string }>();
  * 單機版的人什麼都能做。測試裡沒登入、報到帳號、承辦人碰不到的資料，照舊打 Worker 檢查權限
  */
 function desktopActor(method: string, path: string, file: string, cookie = ''): string | null {
+  // 看板不用登入
+  if (path.startsWith('/api/board/')) return 'public';
   const actor = actors.get(cookie);
   if (!actor) return null;
   const { t, id } = actor;
@@ -183,7 +185,10 @@ export async function call<T = any>(
   const actor = desktop && file && isPorted(method, path) ? desktopActor(method, path, file, opts.cookie) : null;
   if (desktop && file && actor) {
     const test = { 'X-Test-Db': file, 'X-Test-Actor': actor, 'X-Test-Now': String(Date.now()) };
-    return toResult(await fetch(desktop.url + path, { method, headers: { ...headers, ...test }, body }));
+    const res = await fetch(desktop.url + path, { method, headers: { ...headers, ...test }, body });
+    const hub = env.BOARD_HUB;
+    if (hub) for (const id of res.headers.get('X-Test-Notified')?.split(', ') ?? []) await hub.get(hub.idFromName(id)).changed();
+    return toResult(res);
   }
   const req = new Request(`http://localhost${path}`, { method, headers, body });
   const ctx = { waitUntil: (p: Promise<unknown>) => { waitUntils.push(p); }, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;

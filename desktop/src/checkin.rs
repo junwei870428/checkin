@@ -363,7 +363,7 @@ pub async fn scan(s: Scanning, Body(b): Body) -> Result<Json<Value>, ApiError> {
         )?
         .execute((&id, &ev.id, sid, &employee.emp_no, rehearsal, at, &who.account, &who.holder, &who.user_id, p.device, p.manual, prize.as_ref().map(|x| x.no)))?;
         if prize.is_some() {
-            events::bump_board(c, &ev.id)?;
+            s.cx.board_changed(c, &ev.id)?;
         }
         let scan = scan_ref(&id, &Previous { scanned_at: at, by_account: who.account.clone(), by_holder: who.holder.clone() });
         Ok(Json(json!({
@@ -395,7 +395,7 @@ pub async fn void(s: Scanning, Body(b): Body) -> Result<Json<Value>, ApiError> {
             (s.cx.now, &who.account, &who.holder, &who.user_id, scan_id),
         )?;
         if prize_no.is_some() {
-            events::bump_board(c, &ev.id)?;
+            s.cx.board_changed(c, &ev.id)?;
         }
         if !rehearsal {
             events::recount(c, &ev.id)?;

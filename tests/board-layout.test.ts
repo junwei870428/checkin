@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_BOARD_THEME, parseBoardTheme } from '../src/shared/board';
+import { DEFAULT_BOARD_THEME, parseBoardTheme as parse } from '../src/shared/board';
 import {
   applyTemplate, autoPlace, BOARD_TEMPLATES, defaultBlocks, moveBlock, newWidget, overlaps, parseBlocks, placeWidget, resizeBlock, upgradeLayout,
   type BoardBlock, type BoardWidgetType, type GridRect,
 } from '../src/shared/board-layout';
+
+/** 每次檢查的輸入與結果，最後存成檔案給單機版的 Rust 測試比對 */
+const cases: unknown[] = [];
+const parseBoardTheme: typeof parse = v => {
+  const r = parse(v);
+  cases.push({ input: v, result: r.ok ? { theme: r.theme } : { message: r.message } });
+  return r;
+};
 
 const block = (type: BoardWidgetType, x: number, y: number, w: number, h: number): BoardBlock => ({ x, y, w, h, widgets: [newWidget(type)], seconds: 15 });
 const at = ({ x, y, w, h }: GridRect) => [x, y, w, h];
@@ -133,5 +141,42 @@ describe('舊看板自動換成格子', () => {
     expect(upgradeLayout(now)).toBe(now);
     expect(parseBoardTheme({ ...rest, layout: 'grid', zones: [] }).ok).toBe(false);
     expect(parseBoardTheme({ ...DEFAULT_BOARD_THEME, v: 3 }).ok).toBe(false);
+  });
+});
+
+describe('單機版', () => {
+  const widgets = (...list: unknown[]) => ({ ...DEFAULT_BOARD_THEME, blocks: [{ x: 0, y: 0, w: 24, h: 18, widgets: list, seconds: 15 }] });
+  const id = 'A'.repeat(16);
+
+  it('每種元件與每種錯誤都有案例；案例檔是最新的（規則或案例有改時用 npx vitest run tests/board-layout.test.ts -u 更新）', async () => {
+    const good = [
+      { type: 'title', align: 'center' }, { type: 'ticker', text: ' 恭喜 ' }, { type: 'images', ids: [id, id], seconds: 3 }, { type: 'notice', title: '', text: '領獎時間' },
+      { type: 'countdown', label: '', at: 1, done: '' }, { type: 'qr', url: 'https://example.com/a', caption: '' },
+    ];
+    expect(parseBoardTheme(widgets(...good)).ok).toBe(true);
+    const bad = [
+      null, { type: 'video' }, { type: 'ticker', text: ' ' }, { type: 'ticker', text: '字'.repeat(201) }, { type: 'images', ids: ['x'], seconds: 3 }, { type: 'images', ids: [], seconds: 2 },
+      { type: 'notice', title: ' ', text: '' }, { type: 'notice', title: '字'.repeat(31), text: '' }, { type: 'notice', title: '', text: '字'.repeat(201) },
+      { type: 'countdown', label: '', at: 0, done: '' }, { type: 'countdown', label: 1, at: 1, done: '' }, { type: 'countdown', label: '', at: 1, done: '字'.repeat(31) },
+      { type: 'qr', url: 'ftp://a', caption: '' }, { type: 'qr', url: 'https://a b', caption: '' }, { type: 'qr', url: 'https://a', caption: '字'.repeat(31) },
+    ];
+    for (const w of bad) expect(parseBoardTheme(widgets(w)).ok, JSON.stringify(w)).toBe(false);
+    const t = DEFAULT_BOARD_THEME;
+    const [first] = t.blocks;
+    const wrong: unknown[] = [
+      null, 'x', { ...t, preset: 'x' }, { ...t, title: '字'.repeat(41) }, { ...t, subtitle: 1 }, { ...t, bg: 'red' }, { ...t, showDept: 1 }, { ...t, showPending: 'x' }, { ...t, blocks: {} },
+      { ...t, blocks: Array(21).fill(first) }, { ...t, blocks: [first, first] }, { ...t, blocks: [null] }, { ...t, blocks: [{ ...first, w: 25 }] }, { ...t, blocks: [{ ...first, widgets: [] }] },
+      { ...t, blocks: [{ ...first, widgets: Array(7).fill({ type: 'hero' }) }] }, { ...t, blocks: [{ ...first, seconds: 4 }] }, { ...t, background: { image: id, fit: 'cover', dim: 81 } },
+      { ...t, background: { image: 'x', fit: 'cover', dim: 0 } }, { ...t, reveal: 'x' }, { ...t, scale: 'x' }, { ...t, logo: 'https://x' }, { ...t, logo: `data:image/png;base64,${'A'.repeat(280_000)}` },
+    ];
+    for (const v of wrong) expect(parseBoardTheme(v).ok, JSON.stringify(v)?.slice(0, 80)).toBe(false);
+    const right = [
+      { ...t, title: ' 尾牙 ', bg: '#abcdef', background: { image: id, fit: 'contain', dim: 80 }, logo: 'data:image/svg+xml;base64,AA==' },
+      { ...t, showPending: undefined }, { ...t, showPending: false, blocks: [...t.blocks].reverse() }, { ...t, blocks: [] },
+    ];
+    for (const v of right) expect(parseBoardTheme(v).ok).toBe(true);
+    // 太大的 Logo 只留在線上版檢查，案例檔不放 280KB 的內容
+    const small = cases.map(c => JSON.stringify(c)).filter(c => c.length < 10_000);
+    await expect(`[\n${small.join(',\n')}\n]\n`).toMatchFileSnapshot('../desktop/tests/board-theme.json');
   });
 });
