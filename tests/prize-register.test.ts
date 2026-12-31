@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ScanResponse } from '../src/shared/checkin';
 import type { PrizeRow, RegisterWinnerResult } from '../src/shared/events-admin';
+import type { EventRoster } from '../src/shared/reports';
 import type { ApiErrorBody } from '../src/shared/types';
 import { call, makeEnv, seedEmployees, seedEvent, seedUser } from './helpers/d1';
 
@@ -142,5 +143,20 @@ describe('撤銷得獎登記', () => {
     expect(res.json.error).toEqual({ code: 'claimed', message: '員工A1（A1）已經領走第 2 項「三獎」，請先到「名單與報表」撤銷領獎紀錄' });
     expect((await undo('A4')).status).toBe(404);
     expect(await winners()).toEqual([null, 'A1', 'A2']);
+  });
+
+  it('當場發獎掃錯人：先撤銷領獎再撤銷登記，名額可以給別人並領獎', async () => {
+    const { env, ev, base, register, undo, scan, main, winners } = await setup();
+    const { cookie } = await seedUser(env, { username: 'root', role: 'admin' });
+    await register('頭獎', 'A1');
+    await scan(main, 'A1');
+    const roster = (await call<EventRoster>(env, 'GET', `${base}/roster`, { cookie })).json;
+    const pass = roster.people.find(p => p.empNo === 'A1')!.passes[main]!;
+    expect(pass.prize).toBe(1);
+    expect((await call(env, 'POST', `/api/events/${ev.id}/checkin/void`, { cookie, body: { scanId: pass.id } })).status).toBe(200);
+    expect((await undo('A1')).status).toBe(200);
+    expect((await register('頭獎', 'A2')).status).toBe(200);
+    expect((await scan(main, 'A2')).json).toMatchObject({ status: 'ok', prize: { no: 1 } });
+    expect(await winners()).toEqual(['A2', null, null]);
   });
 });
