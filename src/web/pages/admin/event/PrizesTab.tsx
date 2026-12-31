@@ -1,9 +1,10 @@
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DownloadIcon from '@mui/icons-material/Download';
+import GroupsIcon from '@mui/icons-material/Groups';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import {
-  Alert, Box, Button, Chip, IconButton, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
+  Alert, Box, Button, Chip, IconButton, Menu, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   TextField, Tooltip, Typography, useMediaQuery,
 } from '@mui/material';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -13,6 +14,7 @@ import { api, ApiError } from '../../../api';
 import { Loading } from '../../../components/Loading';
 import { useNotify } from '../../../components/notify';
 import { downloadWorkbook } from '../../../excel';
+import { downloadWinners, winnerRows } from '../../../export';
 import { fmtDT } from '../../../format';
 import { savePrizes, toInputs, type SaveResult } from '../../../prizeSave';
 import { parsePrizeFile, prizeTemplate } from '../../../prizeSheet';
@@ -53,9 +55,11 @@ export default function PrizesTab({ event }: EventTabProps) {
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState<SaveResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [winnerMenu, setWinnerMenu] = useState<HTMLElement | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const narrow = useMediaQuery('(max-width:700px)', { noSsr: true });
-  const base = `/events/${encodeURIComponent(event.id)}/stations/${encodeURIComponent(stationId)}/prizes`;
+  const prizesUrl = (sid: string) => `/events/${encodeURIComponent(event.id)}/stations/${encodeURIComponent(sid)}/prizes`;
+  const base = prizesUrl(stationId);
 
   const load = useCallback(() => {
     setSaved(null);
@@ -123,6 +127,20 @@ export default function PrizesTab({ event }: EventTabProps) {
     setError('');
     setDraft(toDrafts(r.prizes, saved));
     notify(`已讀入 ${r.prizes.length} 項，確認無誤後請按「儲存」`, 'info');
+  };
+
+  /** 得獎名單包含這場活動所有獎項關卡，以已儲存的資料為準 */
+  const exportWinners = async (unclaimedOnly: boolean) => {
+    setWinnerMenu(null);
+    setError('');
+    try {
+      const all = await Promise.all(stations.map(async s => ({ station: s.name, prizes: await api.get<PrizeRow[]>(prizesUrl(s.id)) })));
+      const rows = winnerRows(all, unclaimedOnly);
+      if (rows.length) downloadWinners(event.name, rows, unclaimedOnly);
+      else notify(unclaimedOnly ? '沒有還沒領獎的得獎人' : '還沒有得獎人', 'info');
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : '無法下載得獎名單，請稍後再試');
+    }
   };
 
   /** 一項獎項的各個欄位，桌機放進表格、手機放進卡片 */
@@ -194,6 +212,11 @@ export default function PrizesTab({ event }: EventTabProps) {
         <Button startIcon={<DownloadIcon />} onClick={() => downloadWorkbook(`${event.name}_獎項.xlsx`, prizeTemplate(draft.map(sheetRow), draw))}>
           下載 Excel
         </Button>
+        <Button startIcon={<GroupsIcon />} onClick={e => setWinnerMenu(e.currentTarget)}>下載得獎名單</Button>
+        <Menu anchorEl={winnerMenu} open={!!winnerMenu} onClose={() => setWinnerMenu(null)}>
+          <MenuItem onClick={() => void exportWinners(false)}>全部得獎人</MenuItem>
+          <MenuItem onClick={() => void exportWinners(true)}>只有還沒領獎的人</MenuItem>
+        </Menu>
         <BoardLinkButton eventId={event.id} eventName={event.name} />
         <input ref={fileRef} hidden type="file" accept=".xlsx,.xls,.csv"
           onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importFile(f); }} />

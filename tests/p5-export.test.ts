@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { read, utils, write } from 'xlsx';
 import type { EventRoster } from '../src/shared/reports';
-import { buildRosterWorkbook, sheetName, VOID_COLUMNS, voidRows } from '../src/web/export';
+import { buildRosterWorkbook, sheetName, VOID_COLUMNS, voidRows, winnerRows, winnersWorkbook } from '../src/web/export';
 
 const AT = new Date(2026, 11, 24, 18, 30).getTime();
 
@@ -85,6 +85,33 @@ describe('buildRosterWorkbook', () => {
       ['合計', '', 0, 0, '', 0, ''],
     ]);
     expect(utils.sheet_to_json(wb.Sheets['入場報到'], { header: 1 })).toHaveLength(1);
+  });
+});
+
+describe('winnerRows', () => {
+  const row = (no: number, name: string, winner: string | null, claimedAt: number | null = null) =>
+    ({ no, name, winner, winnerName: winner && `姓名${winner}`, winnerDept: winner && '資訊室', claimedAt });
+  const stations = [
+    { station: '摸彩', prizes: [row(1, '頭獎', '001023'), row(2, '二獎', '002', AT), row(3, '三獎', null), row(4, '二獎', '003')] },
+    { station: '扭蛋', prizes: [row(1, '小獎', '004', AT)] },
+  ];
+
+  it('依關卡排列，同一個獎項的人排在一起，沒有得獎人的名額不列', () => {
+    expect(winnerRows(stations, false)).toEqual([
+      ['摸彩', '頭獎', 1, '001023', '姓名001023', '資訊室', '未領', ''],
+      ['摸彩', '二獎', 2, '002', '姓名002', '資訊室', '已領', '2026/12/24 18:30'],
+      ['摸彩', '二獎', 4, '003', '姓名003', '資訊室', '未領', ''],
+      ['扭蛋', '小獎', 1, '004', '姓名004', '資訊室', '已領', '2026/12/24 18:30'],
+    ]);
+  });
+
+  it('可以只列還沒領獎的人', () => {
+    expect(winnerRows(stations, true).map(r => r[3])).toEqual(['001023', '003']);
+  });
+
+  it('工號在 Excel 裡維持文字，保留開頭的 0', () => {
+    const wb = read(write(winnersWorkbook(winnerRows(stations, false)), { bookType: 'xlsx', type: 'array' }), { type: 'array' });
+    expect(wb.Sheets['得獎名單'].D2).toMatchObject({ t: 's', v: '001023' });
   });
 });
 
