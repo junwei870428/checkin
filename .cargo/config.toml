@@ -1,0 +1,3 @@
+# 單機版不依賴 Visual C++ 可轉散發套件，沒有開發工具的電腦也能開
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

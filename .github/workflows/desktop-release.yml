@@ -1,0 +1,40 @@
+name: Desktop release
+
+# 推送 desktop-v1.0.0 這種 tag 就發布單一 .exe。改到打包方式的 PR 只建置，不發布
+on:
+  push:
+    tags: ['desktop-v*']
+  pull_request:
+    paths:
+      - .cargo/config.toml
+      - .github/workflows/desktop-release.yml
+      - desktop/Cargo.lock
+      - desktop/src/main.rs
+      - desktop/src/window.rs
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    concurrency:
+      group: desktop-release-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:desktop
+      - run: cargo build --release --locked --manifest-path desktop/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checkin-desktop
+          path: desktop/target/release/checkin-desktop.exe
+      - if: github.ref_type == 'tag'
+        run: gh release create "$env:GITHUB_REF_NAME" desktop/target/release/checkin-desktop.exe --title "單機版 $env:GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
