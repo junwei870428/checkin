@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { ScanReason, ScanResponse } from '../src/shared/checkin';
 import { ApiError } from '../src/web/apiError';
-import { failedMessage, registeredMessage } from '../src/web/registerWinner';
+import { claimedMessage, failedMessage, registeredMessage } from '../src/web/registerWinner';
 
 const result = (already: boolean) => ({
   prize: { no: 5, name: '三獎' }, employee: { empNo: '001023', name: '王小明', dept: '資訊室', plant: '台中廠' }, already, assigned: 4, quota: 10,
@@ -23,5 +24,22 @@ describe('登記得獎人的結果訊息', () => {
     expect(f(0, 'network')).toMatchObject({ kind: 'error', title: '連線失敗，請再掃一次' });
     expect(f(409, 'inactive')).toMatchObject({ kind: 'error', title: '沒有登記', detail: '說明' });
     expect(failedMessage(new Error('x'))).toMatchObject({ kind: 'error', detail: '系統發生錯誤，請再掃一次' });
+  });
+});
+
+describe('當場發獎的結果訊息', () => {
+  const scan = (status: ScanResponse['status'], reason: ScanReason | null = null, rehearsal = false) => ({ status, reason, rehearsal }) as ScanResponse;
+
+  it('登記並領獎；再掃一次說明已經領走；上次只登記沒領到的，再掃會補上', () => {
+    expect(claimedMessage(result(false), scan('ok'))).toMatchObject({ kind: 'ok', title: '已登記並領獎「三獎」', person: '王小明' });
+    expect(claimedMessage(result(true), scan('dup'))).toMatchObject({ kind: 'dup', title: '已經登記並領走「三獎」，不用再掃' });
+    expect(claimedMessage(result(true), scan('ok'))).toMatchObject({ kind: 'ok', title: '已登記並領獎「三獎」' });
+  });
+
+  it('領獎沒有成功時不能顯示成已領獎，並說明原因', () => {
+    const early = { kind: 'dup', title: '已登記「三獎」，但還沒記成已領獎', person: '王小明', detail: '活動還沒正式開始。請回活動頁按「提早開放」，再掃一次' };
+    expect(claimedMessage(result(false), scan('error', 'not_started'))).toEqual(early);
+    expect(claimedMessage(result(false), scan('ok', null, true))).toEqual(early);
+    expect(claimedMessage(result(false), scan('error', 'need_checkin'))).toEqual({ ...early, detail: '尚未完成入場報到' });
   });
 });

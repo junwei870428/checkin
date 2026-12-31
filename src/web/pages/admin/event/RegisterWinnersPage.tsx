@@ -1,4 +1,6 @@
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import CheckBoxIcon from '@mui/icons-material/CheckBox';
+import CheckBoxOutlineBlankIcon from '@mui/icons-material/CheckBoxOutlineBlank';
 import KeyboardIcon from '@mui/icons-material/Keyboard';
 import PersonSearchIcon from '@mui/icons-material/PersonSearch';
 import {
@@ -6,9 +8,10 @@ import {
 } from '@mui/material';
 import { useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import type { CheckinPerson } from '../../../../shared/checkin';
+import type { CheckinPerson, ScanRequest, ScanResponse, VoidRequest } from '../../../../shared/checkin';
 import type { EventDetail } from '../../../../shared/event';
 import type { PrizeRow, RegisterWinnerBody, RegisterWinnerResult } from '../../../../shared/events-admin';
+import type { EventRoster } from '../../../../shared/reports';
 import { api, ApiError } from '../../../api';
 import { errorMessage, useLoad } from '../../../components/checkin/data';
 import { feedback } from '../../../components/checkin/feedback';
@@ -20,7 +23,7 @@ import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { Loading } from '../../../components/Loading';
 import { useNotify } from '../../../components/notify';
 import { prizeGroups } from '../../../prizeGroups';
-import { failedMessage, registeredMessage, type RegisterKind, type RegisterMessage } from '../../../registerWinner';
+import { claimedMessage, failedMessage, notClaimedMessage, registeredMessage, type RegisterKind, type RegisterMessage } from '../../../registerWinner';
 
 /** 每次等 2 秒，沒回應就重送，最多 6 次。同一個人重送不會多登記 */
 const ATTEMPT_MS = 2_000;
@@ -35,6 +38,17 @@ const LOOK: Record<RegisterKind, { bg: string; fg: string }> = {
 
 /** 跟領獎掃描畫面的藍色區分，避免兩個畫面用錯 */
 const BAR = '#8A1C4A';
+
+const onSiteKey = (stationId: string) => `ck.onsite.${stationId}`;
+
+/** 當場發獎的獎項名稱。存在這台電腦，離開畫面或重開後不用重新勾選 */
+function storedOnSite(stationId: string): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(onSiteKey(stationId)) ?? '[]') as string[];
+  } catch {
+    return [];
+  }
+}
 
 export default function RegisterWinnersPage() {
   const { id = '' } = useParams();
@@ -55,10 +69,10 @@ export default function RegisterWinnersPage() {
   const [event, prizes] = state.data;
   const station = event.stations.find(s => s.id === sid);
   if (station?.giftMode !== 'prize') return <Navigate to={`/admin${eventUrl}?tab=prizes`} replace />;
-  return <RegisterScreen event={event} stationName={station.name} stationUrl={stationUrl} initial={prizes} />;
+  return <RegisterScreen event={event} stationId={station.id} stationName={station.name} stationUrl={stationUrl} initial={prizes} />;
 }
 
-function RegisterScreen({ event, stationName, stationUrl, initial }: { event: EventDetail; stationName: string; stationUrl: string; initial: PrizeRow[] }) {
+function RegisterScreen({ event, stationId, stationName, stationUrl, initial }: { event: EventDetail; stationId: string; stationName: string; stationUrl: string; initial: PrizeRow[] }) {
   const navigate = useNavigate();
   const notify = useNotify();
   const [prizes, setPrizes] = useState(initial);
@@ -68,6 +82,7 @@ function RegisterScreen({ event, stationName, stationUrl, initial }: { event: Ev
   const [mode, setMode] = useState<'scanner' | 'manual'>('scanner');
   const [people, setPeople] = useState<CheckinPerson[] | null>(null);
   const [undo, setUndo] = useState<PrizeRow | null>(null);
+  const [onSite, setOnSite] = useState(() => storedOnSite(stationId));
   /** 掃得比伺服器回應快時照順序送出 */
   const queue = useRef(Promise.resolve());
   const refreshes = useRef(0);
@@ -75,6 +90,8 @@ function RegisterScreen({ event, stationName, stationUrl, initial }: { event: Ev
 
   const groups = prizeGroups(prizes.map(p => ({ no: String(p.no), name: p.name, winner: p.winner ?? '', saved: p })));
   const group = groups.find(g => g.name === current);
+  const claimNow = onSite.includes(current);
+  const checkinUrl = `/events/${encodeURIComponent(event.id)}/checkin`;
   const winners = prizes.filter(p => p.winner && p.name === current).reverse();
 
   /** 每次登記後都重新讀取，別台電腦登記的人也會出現。只採用最後一次的結果 */
@@ -88,10 +105,30 @@ function RegisterScreen({ event, stationName, stationUrl, initial }: { event: Ev
     setMessage(m);
   };
 
-  const register = async (body: RegisterWinnerBody) => {
+  const toggleOnSite = () => {
+    const next = claimNow ? onSite.filter(n => n !== current) : [...onSite, current];
+    setOnSite(next);
+    try {
+      localStorage.setItem(onSiteKey(stationId), JSON.stringify(next));
+    } catch {
+    }
+  };
+
+  /** 當場發獎：登記後照領獎的規則再送一次。沒成功時得獎登記還在，再掃一次就會補上 */
+  const claim = async (r: RegisterWinnerResult, manual: boolean) => {
+    const body: ScanRequest = { stationId, code: r.employee.empNo, manual, clientId: crypto.randomUUID() };
+    try {
+      return claimedMessage(r, await retryOnNetwork(() => api.post<ScanResponse>(`${checkinUrl}/scan`, body, { timeoutMs: ATTEMPT_MS }), TRIES));
+    } catch (e) {
+      return notClaimedMessage(r, `${errorMessage(e)}。請再掃一次`);
+    }
+  };
+
+  const register = async (body: RegisterWinnerBody, manual: boolean) => {
     setSending(n => n + 1);
     try {
-      show(registeredMessage(await retryOnNetwork(() => api.post<RegisterWinnerResult>(`${stationUrl}/winners`, body, { timeoutMs: ATTEMPT_MS }), TRIES)));
+      const r = await retryOnNetwork(() => api.post<RegisterWinnerResult>(`${stationUrl}/winners`, body, { timeoutMs: ATTEMPT_MS }), TRIES);
+      show(claimNow ? await claim(r, manual) : registeredMessage(r));
     } catch (e) {
       show(failedMessage(e));
     } finally {
@@ -107,19 +144,24 @@ function RegisterScreen({ event, stationName, stationUrl, initial }: { event: Ev
       show({ kind: 'error', title: '請先選擇獎項', person: null, detail: `剛才讀到 ${code}，沒有登記。選好獎項後請再掃一次` });
       return;
     }
-    queue.current = queue.current.then(() => register({ name: current, code }));
+    queue.current = queue.current.then(() => register({ name: current, code }, mode === 'manual'));
   };
 
   const changeMode = (m: typeof mode | null) => {
     if (!m) return;
     setMode(m);
     if (m === 'manual' && !people) {
-      api.get<CheckinPerson[]>(`/events/${encodeURIComponent(event.id)}/checkin/people`).then(setPeople, e => notify(errorMessage(e, '無法載入名單'), 'error'));
+      api.get<CheckinPerson[]>(`${checkinUrl}/people`).then(setPeople, e => notify(errorMessage(e, '無法載入名單'), 'error'));
     }
   };
 
   const remove = async (p: PrizeRow) => {
     try {
+      if (p.claimedAt !== null) {
+        const roster = await api.get<EventRoster>(`/events/${encodeURIComponent(event.id)}/roster`);
+        const pass = roster.people.find(x => x.empNo === p.winner)?.passes[stationId];
+        if (pass) await api.post(`${checkinUrl}/void`, { scanId: pass.id } satisfies VoidRequest);
+      }
       await api.del(`${stationUrl}/winners/${encodeURIComponent(p.winner!)}`);
       notify(`已撤銷 ${p.winnerName ?? p.winner} 的「${p.name}」`, 'info');
       setMessage(null);
@@ -138,7 +180,7 @@ function RegisterScreen({ event, stationName, stationUrl, initial }: { event: Ev
             <Typography variant="caption" noWrap sx={{ opacity: 0.85, display: 'block' }}>{event.name}｜{stationName}</Typography>
             <Typography variant="h6" noWrap sx={{ fontWeight: 700 }}>登記得獎人</Typography>
           </Box>
-          <Chip size="small" label="不是領獎" sx={{ bgcolor: 'rgba(255,255,255,.2)', color: 'inherit', fontWeight: 700 }} />
+          <Chip size="small" label={claimNow ? '登記並領獎' : '不是領獎'} sx={{ bgcolor: 'rgba(255,255,255,.2)', color: 'inherit', fontWeight: 700 }} />
           <Tooltip title="回獎項分頁">
             <IconButton color="inherit" onClick={() => navigate(`/admin/events/${encodeURIComponent(event.id)}?tab=prizes`)}><ArrowBackIcon /></IconButton>
           </Tooltip>
@@ -176,6 +218,11 @@ function RegisterScreen({ event, stationName, stationUrl, initial }: { event: Ev
               <Typography sx={{ fontSize: { xs: 20, sm: 26 }, fontWeight: 700 }}>
                 已登記 {group.assigned} / {group.quota}{group.assigned >= group.quota && '，已額滿'}
               </Typography>
+              {/* 跟獎項按鈕一樣，點了之後游標留在掃描欄位 */}
+              <Button role="checkbox" aria-checked={claimNow} startIcon={claimNow ? <CheckBoxIcon /> : <CheckBoxOutlineBlankIcon />}
+                onMouseDown={e => e.preventDefault()} onClick={toggleOnSite} sx={{ mt: 0.5, color: BAR, fontSize: 16 }}>
+                當場發獎，登記後直接記成已領獎
+              </Button>
             </Paper>
           )}
           {message && (
@@ -203,9 +250,8 @@ function RegisterScreen({ event, stationName, stationUrl, initial }: { event: Ev
                       <Typography component="span" sx={{ fontWeight: 700 }}>{p.winnerName ?? '（查無姓名）'}</Typography>
                       <Typography component="span" variant="body2" color="text.secondary" sx={{ ml: 1 }}>{p.winner}　{p.winnerDept}</Typography>
                     </Box>
-                    {p.claimedAt !== null
-                      ? <Chip size="small" color="success" label="已領" />
-                      : <Button size="small" color="error" onClick={() => setUndo(p)}>撤銷</Button>}
+                    {p.claimedAt !== null && <Chip size="small" color="success" label="已領" />}
+                    <Button size="small" color="error" onClick={() => setUndo(p)}>撤銷</Button>
                   </Stack>
                 ))}
               </Stack>
@@ -217,7 +263,7 @@ function RegisterScreen({ event, stationName, stationUrl, initial }: { event: Ev
       <ConfirmDialog
         open={!!undo}
         title="撤銷得獎登記"
-        body={undo && `要撤銷 ${undo.winnerName ?? ''}（${undo.winner}）的「${undo.name}」嗎？撤銷後會從看板上消失，名額可以再登記給別人。`}
+        body={undo && `要撤銷 ${undo.winnerName ?? ''}（${undo.winner}）的「${undo.name}」嗎？${undo.claimedAt !== null ? '這個人已經領獎，領獎紀錄會一起撤銷。' : ''}撤銷後會從看板上消失，名額可以再登記給別人。`}
         confirmText="撤銷"
         danger
         onClose={() => setUndo(null)}
