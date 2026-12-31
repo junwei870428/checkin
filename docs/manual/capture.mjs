@@ -12,6 +12,36 @@ const FAKE_CAM = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media
 const ctxOpts = vp => ({ viewport: vp, deviceScaleFactor: 2, locale: 'zh-TW', timezoneId: 'Asia/Taipei', colorScheme: 'light' });
 const phoneOpts = () => ({ ...ctxOpts(PHONE), isMobile: true, hasTouch: true, permissions: ['camera'] });
 
+/** 單機版：同一份資料庫規則，畫面不用登入 */
+export async function captureDesktop({ base, out }) {
+  const browser = await launch();
+  try {
+    const p = await (await browser.newContext(ctxOpts(DESK))).newPage();
+    await p.goto(`${base}/admin/events`);
+    const now = Date.now();
+    const id = await p.evaluate(async body => {
+      const r = await fetch('/api/events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const { id } = await r.json();
+      const d = await (await fetch(`/api/events/${id}`)).json();
+      const stations = [{ id: d.stations[0].id, name: '入場報到', requireCheckin: false }, { id: d.stations[1].id, name: '春酒摸彩', requireCheckin: false, giftMode: 'prize' }];
+      await fetch(`/api/events/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: d.name, startAt: d.startAt, endAt: d.endAt, version: d.version, scope: d.scope, stations }) });
+      return id;
+    }, { name: '2027 春酒', code: 'SPRING', startAt: now - H, endAt: now + 120 * H });
+    await p.reload();
+    await p.getByText('2027 春酒').waitFor();
+    await p.waitForTimeout(800);
+    await p.screenshot({ path: `${out}/d-events.png`, clip: { x: 0, y: 0, width: DESK.width, height: 420 } });
+    await p.goto(`${base}/admin/events/${id}?tab=prizes`);
+    await p.getByRole('button', { name: '得獎看板' }).click();
+    await p.getByRole('link', { name: '在第二螢幕顯示看板' }).waitFor();
+    await p.waitForTimeout(500);
+    await p.getByRole('dialog').screenshot({ path: `${out}/d-board-link.png` });
+    console.log('shot d-events, d-board-link');
+  } finally {
+    await browser.close();
+  }
+}
+
 export async function capture({ base: BASE, out, user, pass }) {
   const OUT = resolve(out);
   mkdirSync(OUT, { recursive: true });
@@ -225,6 +255,32 @@ export async function capture({ base: BASE, out, user, pass }) {
     await shot(tp, 'b-reveal', { wait: 2500 });
     await tv.close();
 
+    // 春酒摸彩：同一個獎項多位得獎人，設定名額後逐一登記
+    {
+      const party = await api('POST', '/events', { name: '2027 春酒', code: 'SPRING', startAt: now - H, endAt: now + 120 * H });
+      const d = await api('GET', `/events/${party.id}`);
+      await api('PUT', `/events/${party.id}`, {
+        name: d.name, startAt: d.startAt, endAt: d.endAt, version: d.version, scope: d.scope,
+        stations: [{ id: d.stations[0].id, name: '入場報到', requireCheckin: false }, { id: d.stations[1].id, name: '春酒摸彩', requireCheckin: false, giftMode: 'prize' }],
+      });
+      const station = (await api('GET', `/events/${party.id}`)).stations[1].id;
+      const quotas = [['頭獎 iPad Air', 1], ['二獎 掃地機器人', 3], ['三獎 禮券 1,000 元', 10]];
+      const slots = quotas.flatMap(([name, n]) => Array(n).fill(name));
+      await api('PUT', `/events/${party.id}/stations/${station}/prizes`, { prizes: slots.map((name, i) => ({ no: i + 1, name, winner: null })) });
+      await ap.goto(`${BASE}/admin/events/${party.id}?tab=prizes`);
+      await ap.getByRole('link', { name: '登記得獎人' }).click();
+      await ap.getByRole('button', { name: /^三獎/ }).click();
+      for (const code of ['001012', '001031', '001008', '001040']) {
+        const done = ap.waitForResponse(r => r.url().includes('/winners'));
+        await ap.keyboard.type(code);
+        await ap.keyboard.press('Enter');
+        await done;
+        await ap.waitForTimeout(300);
+      }
+      await shot(ap, 'e-register');
+      await tab(party.id, 'prizes', 'e-quota');
+    }
+
     await ap.goto(`${BASE}/admin/events/${ev2.id}?tab=overview`);
     await shot(ap, 'e-open-now', { wait: 1500, clip: { x: 0, y: 0, width: DESK.width, height: 400 } });
     await tab(ev2.id, 'settings', 'e-settings-rehearsal', { full: true });
@@ -379,24 +435,29 @@ export async function capture({ base: BASE, out, user, pass }) {
     await scan(mp, '001015', 's-gift-offline');
     await m.setOffline(false);
 
-    // 現場抽：刷卡後輸入扭蛋編號
-    const drawScan = async (code, no, dialogName, resultName) => {
+    // 現場抽：刷卡後輸入扭蛋編號，查到獎項再確認
+    const drawScan = async (code, no) => {
       const input = mp.getByPlaceholder('等待掃描…');
       await input.fill(code);
       await input.press('Enter');
       const box = mp.getByLabel('扭蛋上的編號');
       await box.waitFor({ timeout: 8000 });
       await box.fill(String(no));
-      if (dialogName) await shot(mp, dialogName, { wait: 400 });
-      await mp.getByRole('button', { name: '登記' }).click();
-      await overlay.waitFor({ timeout: 8000 });
-      await shot(mp, resultName, { wait: 250 });
-      await overlay.click();
-      await mp.waitForTimeout(300);
     };
+    const next = mp.getByRole('button', { name: '下一步' });
     await station(drawStation);
-    await drawScan('001009', 5, 's-draw', 's-draw-ok');
-    await drawScan('001012', 1, null, 's-draw-taken');
+    await drawScan('001009', 5);
+    await shot(mp, 's-draw', { wait: 400 });
+    await next.click();
+    await mp.getByRole('button', { name: '確認登記' }).click();
+    await overlay.waitFor({ timeout: 8000 });
+    await shot(mp, 's-draw-ok', { wait: 250 });
+    await overlay.click();
+    await mp.waitForTimeout(300);
+    await drawScan('001012', 1);
+    await next.click();
+    await mp.getByRole('dialog').getByRole('alert').waitFor({ timeout: 8000 });
+    await shot(mp, 's-draw-taken', { wait: 400 });
     await m.close();
 
     /* ---------- 掃識別證登入（模擬鏡頭播放 001003 的 QR code） ---------- */

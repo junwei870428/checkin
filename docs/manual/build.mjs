@@ -66,7 +66,7 @@ li { margin: .6mm 0; }
 
 /* 內文頁 */
 .page { break-before: page; }
-.pagehead { margin-bottom: 7mm; }
+.pagehead { margin-bottom: 5mm; }
 .pagehead h1 { font: 900 22pt/1.3 var(--serif); margin: 2mm 0 0; }
 h2.sec { margin: 9mm 0 3mm; break-after: avoid; break-inside: avoid; }
 h2.sec:first-child { margin-top: 0; }
@@ -113,20 +113,20 @@ dl.faq dd { margin: .8mm 0 0; padding-left: 6mm; break-inside: avoid; }
 /* 文件資訊 */
 .infobar { background: var(--ink); color: var(--gold); font: 500 6.5pt var(--mono); letter-spacing: .3em; padding: 2mm 3mm; margin-top: 4mm; }
 .infogrid { display: grid; grid-template-columns: repeat(4, 1fr); border: .6pt solid var(--ink); border-top: 0; }
-.infogrid div { padding: 2.5mm 3mm; border-left: .6pt solid var(--line); border-top: .6pt solid var(--line); font-size: 8.6pt; min-height: 15mm; }
+.infogrid div { padding: 2.5mm 3mm; border-left: .6pt solid var(--line); border-top: .6pt solid var(--line); font-size: 8.6pt; min-height: 12mm; }
 .infogrid div:nth-child(4n+1) { border-left: 0; }
 .infogrid div:nth-child(-n+4) { border-top: 0; }
 .infogrid small { display: block; color: var(--muted); font-size: 6.8pt; }
-.subhead { margin-top: 8mm; }
+.subhead { margin-top: 5.5mm; }
 .roles { display: grid; grid-template-columns: 30mm 1fr; row-gap: 1.5mm; font-size: 9pt; margin-top: 2mm; }
 .roles .r { font-weight: 700; }
 
 /* 目錄 */
-.toc-ch { display: flex; justify-content: space-between; align-items: baseline; border-bottom: .9pt solid var(--ink); padding: 3mm 0 1.2mm; margin-top: 2mm; font: 700 11pt var(--serif); }
+.toc-ch { display: flex; justify-content: space-between; align-items: baseline; border-bottom: .9pt solid var(--ink); padding: 2mm 0 1mm; margin-top: 1mm; font: 700 11pt var(--serif); }
 .toc-ch .en { font: italic 600 9pt var(--serif); color: var(--muted); margin-left: 3mm; }
 .toc-ch .pg { font: 700 10pt var(--mono); }
 .toc-secs { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10mm; padding: 1.5mm 0 1mm; }
-.toc-s { display: grid; grid-template-columns: 10mm 1fr auto; font-size: 8.8pt; padding: .7mm 0; }
+.toc-s { display: grid; grid-template-columns: 10mm 1fr auto; font-size: 8.8pt; padding: .35mm 0; }
 .toc-s .n { font-family: var(--mono); color: var(--muted); font-size: 8pt; }
 .toc-s .pg { font-family: var(--mono); font-size: 8pt; }
 `;
@@ -180,6 +180,7 @@ function docInfo() {
 <span class="r">系統管理員</span><span>第 1、2、3、5 章。</span>
 <span class="r">活動承辦人</span><span>第 1、3、5 章。第 4 章可以印給報到人員。</span>
 <span class="r">報到人員</span><span>第 4 章，以及 5.2 斷網處理流程、5.3 常見問題。</span>
+<span class="r">春酒摸彩工作人員</span><span>第 6 章。</span>
 </div>
 <div class="subhead eyebrow">Notice · 說明</div>
 <p>畫面截圖使用示範資料，人名與工號都是虛構的。按鈕與欄位名稱以 <b>粗體</b> 表示，網址與帳號以 <code>等寬字</code> 表示。系統更新後畫面可能略有不同，以實際系統為準。</p>
