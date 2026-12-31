@@ -1,12 +1,15 @@
 import type { ScanStatus } from './scanRecord';
 
-const SOUNDS: Record<ScanStatus, Array<[number, number, number]>> = {
+type Feedback = ScanStatus | 'full';
+
+const SOUNDS: Record<Feedback, Array<[number, number, number]>> = {
   ok: [[880, 0.15, 0]],
   dup: [[660, 0.12, 0], [660, 0.12, 0.2]],
   error: [[220, 0.5, 0]],
   queued: [[880, 0.15, 0]],
+  full: [[330, 0.15, 0], [330, 0.15, 0.22], [330, 0.15, 0.44]],
 };
-const VIB: Record<ScanStatus, number[]> = { ok: [80], dup: [80, 80, 80], error: [300], queued: [80] };
+const VIB: Record<Feedback, number[]> = { ok: [80], dup: [80, 80, 80], error: [300], queued: [80], full: [150, 80, 150, 80, 150] };
 
 let actx: AudioContext | null = null;
 
@@ -26,7 +29,7 @@ export function primeAudio() {
   }
 }
 
-export function feedback(status: ScanStatus) {
+export function feedback(status: Feedback) {
   try {
     const a = audio();
     const t0 = a.currentTime;
