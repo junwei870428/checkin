@@ -6,6 +6,7 @@ import { useParams } from 'react-router-dom';
 import { BOARD_LIVE_POLL_MS, BOARD_POLL_MS, DEFAULT_BOARD_THEME, type BoardData, type BoardStation } from '../../../shared/board';
 import { GRID_COLS, GRID_ROWS, type BoardBlock, type BoardReveal, type BoardWidget } from '../../../shared/board-layout';
 import { prizeLines } from '../../../shared/checkin';
+import { DESKTOP } from '../../desktop';
 import { Widget, type WidgetData } from './BoardWidgets';
 import { Pal, palette, Stacked, usePal, useStacked } from './palette';
 import { nextQueue, trackWinners, type Claim, type Winner, type WinnerLog } from './winners';
@@ -341,13 +342,20 @@ function Screen({ children, background, cover, preview = false }: { children: Re
   );
 }
 
+// 單機版在第二螢幕開啟時，視窗已經佔滿螢幕
+const isFullscreen = () => !!document.fullscreenElement || (DESKTOP && screen.height - window.innerHeight < 2);
+
 function FullscreenButton() {
   const pal = usePal();
-  const [full, setFull] = useState(!!document.fullscreenElement);
+  const [full, setFull] = useState(isFullscreen);
   useEffect(() => {
-    const on = () => setFull(!!document.fullscreenElement);
+    const on = () => setFull(isFullscreen());
     document.addEventListener('fullscreenchange', on);
-    return () => document.removeEventListener('fullscreenchange', on);
+    if (DESKTOP) window.addEventListener('resize', on);
+    return () => {
+      document.removeEventListener('fullscreenchange', on);
+      window.removeEventListener('resize', on);
+    };
   }, []);
   if (full || !document.documentElement.requestFullscreen) return null;
   return (
