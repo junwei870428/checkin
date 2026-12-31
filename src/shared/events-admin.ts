@@ -1,3 +1,4 @@
+import type { CheckinPerson, PrizeRef } from './checkin';
 import type { GiftMode, Scope, StationKind } from './event';
 
 export const CODE_RE = /^[A-Z0-9]{2,8}$/;
@@ -60,6 +61,22 @@ export interface PutPrizesBody {
   prizes: PrizeInput[];
   /** 畫面載入時的清單（依編號排序，現場抽的關卡 winner 給 null）。跟資料庫現況不同就回 409，不會寫入；沒給就不比對 */
   base?: PrizeInput[];
+}
+
+/** 先選獎項再登記得獎人。同一關卡裡同名的列是同一個獎項，列數就是名額 */
+export interface RegisterWinnerBody {
+  name: string;
+  /** 工號 */
+  code: string;
+}
+
+export interface RegisterWinnerResult {
+  prize: PrizeRef;
+  employee: CheckinPerson;
+  /** 這個人原本就登記在這個獎項，這次沒有寫入 */
+  already: boolean;
+  assigned: number;
+  quota: number;
 }
 
 export interface UpdateEventBody {

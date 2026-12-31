@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import type { GiftMode } from '../../shared/event';
-import { MAX_PRIZES, PRIZE_NAME_MAX, PRIZE_NO_MAX, type PrizeInput, type PrizeRow } from '../../shared/events-admin';
+import { MAX_PRIZES, PRIZE_NAME_MAX, PRIZE_NO_MAX, type PrizeInput, type PrizeRow, type RegisterWinnerResult } from '../../shared/events-admin';
 import { loadEventFor } from '../access';
 import { audit, eventLabel } from '../audit';
 import { requireAuth, requireUser } from '../auth';
@@ -163,5 +163,98 @@ export const prizeRoutes = new Hono<AppEnv>()
     }
     notifyBoard(c, ev.id);
     await audit(c, 'prize_update', `${eventLabel(ev)}／${station.name}：${prizes.length} 項，已填得獎人 ${winners.length} 項`, ev.id);
+    return c.json({ ok: true });
+  })
+
+  // 登記得獎：填進這個獎項編號最小的空位。檢查與寫入在同一句，同時登記也不會超過名額
+  .post('/events/:id/stations/:sid/winners', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const ev = r.event;
+    const db = c.env.DB;
+    const sid = c.req.param('sid');
+    const b: { name?: unknown; code?: unknown } | null = await c.req.json().catch(() => null);
+    const name = typeof b?.name === 'string' ? b.name.trim() : '';
+    const code = typeof b?.code === 'string' ? b.code.trim() : '';
+    if (!name) return bad(c, '請先選擇獎項');
+    if (!code) return bad(c, '沒有讀到工號');
+    if (code.length > WINNER_MAX) return bad(c, `掃描內容超過 ${WINNER_MAX} 個字元，不是識別證的 QR code`);
+    const station = await loadStation(db, ev.id, sid);
+    if (!station) return apiError(c, 404, 'not_found', '找不到這個關卡');
+    if (station.gift_mode !== 'prize') return bad(c, `「${station.name}」不是指定得獎人的獎項關卡，不能登記得獎人`);
+
+    const sc = scopeSql(ev.scope, ev.id);
+    const [reg, empRes, wonRes, groupRes] = await db.batch([
+      db.prepare(
+        `UPDATE prizes SET winner = ?
+          WHERE station_id = ? AND no = (SELECT MIN(no) FROM prizes WHERE station_id = ? AND name = ? AND winner IS NULL)
+            AND EXISTS (SELECT 1 FROM employees e WHERE e.emp_no = ? AND ${sc.sql})
+            AND NOT EXISTS (SELECT 1 FROM prizes p WHERE p.event_id = ? AND p.winner = ?)
+            AND NOT EXISTS (SELECT 1 FROM scans s WHERE s.event_id = ? AND s.emp_no = ? AND s.prize_no IS NOT NULL AND s.rehearsal = 0 AND s.voided_at IS NULL)
+          RETURNING no`,
+      ).bind(code, sid, sid, name, code, ...sc.binds, ev.id, code, ev.id, code),
+      db.prepare(`SELECT e.emp_no AS empNo, e.name, e.dept, e.plant, e.active, ${sc.sql} AS inScope FROM employees e WHERE e.emp_no = ?`)
+        .bind(...sc.binds, code),
+      // 這個人已經得到的獎：事先指定或登記的，以及現場抽領到的
+      db.prepare(
+        `SELECT w.no, p.name, w.stationId, st.name AS station
+           FROM (SELECT station_id AS stationId, no FROM prizes WHERE event_id = ? AND winner = ?
+                 UNION ALL
+                 SELECT station_id, prize_no FROM scans WHERE event_id = ? AND emp_no = ? AND prize_no IS NOT NULL AND rehearsal = 0 AND voided_at IS NULL) w
+           JOIN prizes p ON p.station_id = w.stationId AND p.no = w.no JOIN stations st ON st.id = w.stationId`,
+      ).bind(ev.id, code, ev.id, code),
+      db.prepare('SELECT COUNT(*) AS quota, COUNT(winner) AS assigned FROM prizes WHERE station_id = ? AND name = ?').bind(sid, name),
+      db.prepare('UPDATE events SET board_rev = board_rev + 1 WHERE id = ? AND EXISTS (SELECT 1 FROM prizes WHERE event_id = ? AND winner = ?)')
+        .bind(ev.id, ev.id, code),
+    ]);
+    const group = groupRes.results[0] as { quota: number; assigned: number };
+    const emp = empRes.results[0] as { empNo: string; name: string; dept: string; plant: string; active: number; inScope: number } | undefined;
+    const won = wonRes.results[0] as { no: number; name: string; stationId: string; station: string } | undefined;
+    if (!group.quota) return apiError(c, 404, 'prize_not_found', `找不到獎項「${name}」，請重新整理後再選一次`);
+    if (!emp) return apiError(c, 404, 'not_found', `員工資料裡沒有工號 ${code}`);
+    const who = `${emp.name}（${code}）`;
+    const { empNo, dept, plant } = emp;
+    const result = (no: number, already: boolean): RegisterWinnerResult =>
+      ({ prize: { no, name }, employee: { empNo, name: emp.name, dept, plant }, already, assigned: group.assigned, quota: group.quota });
+    const no = (reg.results[0] as { no: number } | undefined)?.no;
+    if (no !== undefined) {
+      notifyBoard(c, ev.id);
+      await audit(c, 'prize_winner_add', `${eventLabel(ev)}／${station.name}：第 ${no} 項「${name}」${who}`, ev.id);
+      return c.json(result(no, false));
+    }
+    // 網路斷線後重送同一個人時當成成功
+    if (won?.stationId === sid && won.name === name) return c.json(result(won.no, true));
+    if (won) return apiError(c, 409, 'already_won', `${who}已經得到「${won.station}」第 ${won.no} 項「${won.name}」，一人最多得一項`);
+    if (emp.active !== 1) return apiError(c, 409, 'inactive', `${who}已停用，不能當得獎人`);
+    if (!emp.inScope) return apiError(c, 409, 'out_of_scope', `${who}不在這場活動的參加名單。請先到「名單與報表」臨時加入`);
+    return apiError(c, 409, 'prize_full', `「${name}」的 ${group.quota} 個名額已滿`);
+  })
+
+  .delete('/events/:id/stations/:sid/winners/:empNo', requireAuth, requireUser(), async c => {
+    const r = await loadEventFor(c, c.req.param('id'));
+    if (!r.ok) return r.response;
+    const ev = r.event;
+    const db = c.env.DB;
+    const sid = c.req.param('sid');
+    const code = c.req.param('empNo');
+    const [found, freed] = await db.batch([
+      db.prepare(
+        `SELECT p.no, p.name, st.name AS station, e.name AS winnerName FROM prizes p
+           JOIN stations st ON st.id = p.station_id LEFT JOIN employees e ON e.emp_no = p.winner
+          WHERE p.event_id = ? AND p.station_id = ? AND p.winner = ?`,
+      ).bind(ev.id, sid, code),
+      db.prepare(
+        `UPDATE prizes SET winner = NULL
+          WHERE event_id = ? AND station_id = ? AND winner = ?
+            AND NOT EXISTS (SELECT 1 FROM scans s WHERE s.station_id = prizes.station_id AND s.prize_no = prizes.no AND s.rehearsal = 0 AND s.voided_at IS NULL)`,
+      ).bind(ev.id, sid, code),
+      boardRevStmt(db, ev.id),
+    ]);
+    const x = found.results[0] as { no: number; name: string; station: string; winnerName: string | null } | undefined;
+    if (!x) return apiError(c, 404, 'not_found', `工號 ${code} 沒有登記在這個關卡`);
+    const who = x.winnerName ? `${x.winnerName}（${code}）` : code;
+    if (!freed.meta.changes) return apiError(c, 409, 'claimed', `${who}已經領走第 ${x.no} 項「${x.name}」，請先到「名單與報表」撤銷領獎紀錄`);
+    notifyBoard(c, ev.id);
+    await audit(c, 'prize_winner_remove', `${eventLabel(ev)}／${x.station}：第 ${x.no} 項「${x.name}」${who}`, ev.id);
     return c.json({ ok: true });
   });
