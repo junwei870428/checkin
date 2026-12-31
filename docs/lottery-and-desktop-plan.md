@@ -96,8 +96,7 @@ RETURNING no
 全部完成才算交付。PR 只是審查與合併的單位，不是產品階段。
 
 ```text
-線上版   A1 登記 API ─┬─ A2 名額設定 ── A3 登記畫面
-                     └─ A4 得獎名單
+線上版   A1 登記 API ── A4 得獎名單 ── A2 名額設定 ── A3 登記畫面
          A5 看板隱藏待領獎
 
 單機版   D1 骨架與測試轉接 ─┬─ D2 活動與員工
@@ -133,60 +132,60 @@ RETURNING no
 
 ## A2 獎項分頁設定名額
 
-分支 `feat/prize-quota-editor`，base A1。
+分支 `feat/prize-quota-editor`，base A4。兩個都會改 `PrizesTab.tsx`，疊在一起避免衝突。
 
-- [ ] 相依：A1
-- [ ] 檔案：`src/web/pages/admin/event/PrizesTab.tsx`、新增 `src/web/prizeGroups.ts` 與 `tests/prize-groups.test.ts`
-- [ ] `prizeGroups(rows)` 回傳 `{ name, quota, assigned, claimed }[]`，依第一個編號排序
-- [ ] 上方新增獎項總表，欄位是獎項、名額、已登記、已領。可以新增獎項與修改名額
-- [ ] `setQuota(rows, name, quota)`：增加時接在最大編號後面；減少時從編號最大的空位開始刪；低於已登記人數時拒絕
-- [ ] 現場抽的關卡不顯示總表
-- [ ] 儲存沿用 `savePrizes`，兩人同時修改的合併規則不變
+- [x] 相依：A1
+- [x] 檔案：`src/web/pages/admin/event/PrizesTab.tsx`、新增 `QuotaTable.tsx`、`src/web/prizeGroups.ts` 與 `tests/prize-groups.test.ts`
+- [x] `prizeGroups(rows)` 回傳 `{ name, quota, assigned, claimed }[]`，依第一個編號排序
+- [x] 上方新增獎項總表，欄位是獎項、名額、已登記、已領。可以新增獎項、修改名額，刪除還沒有人得獎的獎項
+- [x] `setQuota(rows, name, quota)`：增加時接在最大編號後面；減少時從編號最大的空位開始刪；低於已登記人數時拒絕
+- [x] 現場抽的關卡不顯示總表
+- [x] 儲存沿用 `savePrizes`，兩人同時修改的合併規則不變
 
 驗證：
 
-- [ ] Unit：`setQuota` 的增加、減少、拒絕與中間有空位；`prize-conflict.test.ts` 照舊通過
-- [ ] Live：建立頭獎 1、二獎 3、三獎 10，存檔重整後相同。三獎登記 4 人後改成 3，要看到拒絕訊息
-- [ ] Perf：500 列時修改名額，先量 `main` 編輯一列的反應時間當基線，超過基線兩倍就不通過
+- [x] Unit：`setQuota` 的增加、減少、拒絕與中間有空位；`prize-conflict.test.ts` 照舊通過
+- [x] Live：建立頭獎 1、二獎 3、三獎 10，存檔重整後相同。三獎登記 4 人後改成 3，要看到拒絕訊息
+- [x] Perf：500 列時修改名額，先量 `main` 編輯一列的反應時間當基線，超過基線兩倍就不通過。實測 573 毫秒，基線 430 毫秒
 - [ ] 你看過 E2E 對照圖後才合併
 
 ## A3 連續登記得獎畫面
 
 分支 `feat/prize-register-page`，base A2。
 
-- [ ] 相依：A1、A2
-- [ ] 檔案：新增 `src/web/pages/admin/event/RegisterWinnersPage.tsx`；修改 `src/web/App.tsx`、`PrizesTab.tsx`；沿用 `ScannerPanel`、`ManualPanel`、`feedback`
-- [ ] 先選獎項，之後每掃一次就登記一人。畫面大字顯示目前獎項與「已登記 4 / 10」
-- [ ] 成功、額滿、已得獎、查無工號各有不同顏色與聲音
-- [ ] 額滿後停在原獎項並擋下，不自動跳到下一個獎項
-- [ ] 最近登記清單可以撤銷，撤銷前顯示姓名確認
-- [ ] 標題與底色跟領獎掃描畫面明顯不同，畫面上寫明「登記得獎人，不是領獎」
-- [ ] 送出後斷線再重送同一人時，顯示已登記在這個獎項，不當成錯誤
+- [x] 相依：A1、A2
+- [x] 檔案：新增 `src/web/pages/admin/event/RegisterWinnersPage.tsx`、`src/web/registerWinner.ts`；修改 `src/web/App.tsx`、`PrizesTab.tsx`；沿用 `ScannerPanel`、`ManualPanel`、`feedback`
+- [x] 先選獎項，之後每掃一次就登記一人。畫面大字顯示目前獎項與「已登記 4 / 10」
+- [x] 成功、額滿、已得獎、查無工號各有不同顏色與聲音
+- [x] 額滿後停在原獎項並擋下，不自動跳到下一個獎項
+- [x] 目前獎項的得獎人清單可以撤銷，撤銷前顯示姓名確認
+- [x] 標題與底色跟領獎掃描畫面明顯不同，畫面上寫明「登記得獎人，不是領獎」
+- [x] 送出後斷線再重送同一人時，顯示已登記在這個獎項，不當成錯誤
 
 驗證：
 
-- [ ] Unit：API 回應轉成畫面訊息的函式，涵蓋每種結果
-- [ ] Live：瀏覽器用鍵盤模擬掃描槍，連續登記 10 人到額滿，第 11 人被擋。撤銷一人後可以再登記
+- [x] Unit：API 回應轉成畫面訊息的函式，涵蓋每種結果
+- [x] Live：瀏覽器用鍵盤模擬掃描槍，連續登記 10 人到額滿，第 11 人被擋。撤銷一人後可以再登記
 - [ ] Live：用實際的藍牙掃描器，在中文輸入法開啟時掃 10 次，工號要全部正確
-- [ ] Perf：按下 Enter 到顯示結果，先量現有領獎掃描當基線，中位數多出 200 毫秒以上就不通過
+- [x] Perf：按下 Enter 到顯示結果，先量現有領獎掃描當基線，中位數多出 200 毫秒以上就不通過。實測約 50 毫秒，基線約 35 毫秒
 - [ ] 你看過 E2E 對照圖後才合併
 
 ## A4 下載得獎名單
 
 分支 `feat/winner-list-export`，base A1。
 
-- [ ] 相依：A1
-- [ ] 檔案：`src/web/export.ts`、`PrizesTab.tsx`、`tests/p5-export.test.ts`
-- [ ] 獎項分頁新增 **下載得獎名單**，可以選全部或只有未領取
-- [ ] 欄位是關卡、獎項、編號、工號、姓名、部門、是否已領、領取時間。依關卡與獎項排列
-- [ ] 包含這場活動所有獎項關卡
-- [ ] 現有 **下載 Excel** 不變，它要能再匯入
+- [x] 相依：A1
+- [x] 檔案：`src/web/export.ts`、`PrizesTab.tsx`、`tests/p5-export.test.ts`
+- [x] 獎項分頁新增 **下載得獎名單**，可以選全部或只有未領取
+- [x] 欄位是關卡、獎項、編號、工號、姓名、部門、是否已領、領取時間。依關卡與獎項排列
+- [x] 包含這場活動所有獎項關卡
+- [x] 現有 **下載 Excel** 不變，它要能再匯入
 
 驗證：
 
-- [ ] Unit：排序、只含未領取、工號開頭的 0 保留
-- [ ] Live：登記 5 人、領取 2 人後下載兩種檔案，用 Excel 打開核對 5 筆與 3 筆
-- [ ] Perf：500 位得獎人下載超過 2 秒就不通過。`main` 沒有這個功能，以現有名單匯出當基線
+- [x] Unit：排序、只含未領取、工號開頭的 0 保留
+- [x] Live：登記 5 人、領取 2 人後下載兩種檔案，用 Excel 打開核對 5 筆與 3 筆
+- [x] Perf：500 位得獎人下載超過 2 秒就不通過。實測 0.8 秒。`main` 沒有這個功能，以現有名單匯出當基線
 
 ## A5 看板可以隱藏「待領獎」
 
