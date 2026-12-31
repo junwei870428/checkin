@@ -1,0 +1,20 @@
+[package]
+name = "checkin-desktop"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+# 只給 npm run test:desktop 用：用 X-Test-Db 指定資料庫檔案。正式執行檔不要開
+parity = []
+
+[dependencies]
+axum = "0.8"
+include_dir = "0.7"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
