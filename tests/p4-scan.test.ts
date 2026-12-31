@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { decideScan, type ActiveScan, type ScanSnapshot } from '../src/worker/scan';
+import { decideScan as decide, type ActiveScan, type ScanSnapshot } from '../src/worker/scan';
+
+/** 每次判斷的輸入與結果，最後存成檔案給單機版的 Rust 測試比對 */
+const cases: unknown[] = [];
+const decideScan: typeof decide = (s, now, receivedAt = now, opts = {}) => {
+  const result = decide(s, now, receivedAt, opts);
+  const draw = s.draw && { ...s.draw, names: Object.fromEntries(s.draw.names) };
+  cases.push({ snapshot: { ...s, draw }, now, receivedAt, allowEnded: !!opts.allowEnded, result });
+  return result;
+};
 
 const NOW = 1_800_000_000_000;
 const HOUR = 3600_000;
@@ -277,5 +286,11 @@ describe('decideScan：現場抽（扭蛋）', () => {
 
   it('需先報到時比獎項檢查優先', () => {
     expect(decideScan(snap({ station: { ...DRAW_ST, requireCheckin: true }, draw: draw({ requested: null }) }), NOW)).toMatchObject({ reason: 'need_checkin' });
+  });
+});
+
+describe('單機版', () => {
+  it('Rust 測試用的案例檔是最新的（規則或案例有改時用 npx vitest run tests/p4-scan.test.ts -u 更新）', async () => {
+    await expect(`[\n${cases.map(c => JSON.stringify(c)).join(',\n')}\n]\n`).toMatchFileSnapshot('../desktop/tests/decide-scan.json');
   });
 });

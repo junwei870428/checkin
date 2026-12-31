@@ -7,6 +7,7 @@ mod error;
 mod events;
 mod members;
 mod request;
+mod scan;
 mod scope;
 
 use axum::extract::{DefaultBodyLimit, Request};
