@@ -64,17 +64,17 @@ RETURNING no
 
 ### 用現有測試確認兩版規則相同
 
-`tests/helpers/d1.ts` 的 `call()` 在 `TARGET=desktop` 時，把請求送到 Rust 程式，其他時候照舊呼叫 Worker。兩邊讀寫同一個 SQLite 檔案，所以測試的種子資料與斷言不用改。
+執行 `npm run test:desktop` 時，`tests/helpers/d1.ts` 的 `call()` 把已移植的 API 送到 Rust 程式，其他 API 照舊呼叫 Worker。兩邊讀寫同一個 SQLite 檔案，所以測試的種子資料與斷言不用改。已移植的 API 列在 `tests/helpers/desktop.ts` 的 `PORTED`，每移植一支就加一行。
 
 用 `--features parity` 編譯的執行檔才會讀以下 header，正式執行檔不含這段程式：
 
 | Header | 用途 |
 | --- | --- |
 | `X-Test-Db` | 這個測試的資料庫檔案 |
-| `X-Test-Now` | 測試的現在時間，給使用假時間的測試 |
-| `X-Test-Actor` | 操作的人，讓 `/checkin/*` 與後台路徑的測試都能執行 |
+| `X-Test-Now` | 測試的現在時間，給使用假時間的測試。D2 加入 |
+| `X-Test-Actor` | 操作的人，讓 `/checkin/*` 與後台路徑的測試都能執行。D2 加入 |
 
-不能在 Rust 執行的案例列在 `tests/desktop-skip.ts`，每一筆寫明原因。例如攔截 `env.DB` 模擬同時寫入的案例，Rust 要另外寫並行測試。
+不能在 Rust 執行的案例列在 `tests/helpers/desktop.ts` 的 `NOT_IN_DESKTOP`，每一筆寫明原因。例如攔截 `env.DB` 模擬同時寫入的案例，Rust 要另外寫並行測試。
 
 ## 原型驗證結果
 
@@ -109,7 +109,7 @@ RETURNING no
 ```
 
 - A1、A5、D1 互不相依，可以同時從 `main` 開始。
-- D2 到 D5 各自只新增一個 `desktop/src/routes/` 檔案。路由註冊與模組宣告在 D1 先放好，避免同時改 `main.rs`。
+- D2 到 D5 各自新增 `desktop/src/` 的檔案，並在 `lib.rs` 註冊路由。
 - A2、A3、A5、D6、D7 會改變操作方式，合併前要由你看過 E2E 對照圖或實機畫面。
 - 合併到 `main` 會自動部署線上版。每次合併 A 系列之前，先走 GLPI 變更流程。
 
@@ -192,46 +192,48 @@ RETURNING no
 
 分支 `feat/board-hide-pending`，base `main`。
 
-- [ ] 相依：無
-- [ ] 檔案：`src/shared/board.ts`、`BoardWidgets.tsx`、`BoardThemeDialog.tsx`、`tests/board-theme.test.ts`
-- [ ] 外觀設定新增 **顯示待領獎**，預設開啟。舊設定沒有這個欄位時當成開啟
+- [x] 相依：無
+- [x] 檔案：`src/shared/board.ts`、`BoardWidgets.tsx`、`BoardThemeDialog.tsx`、`BoardPage.tsx`、`tests/board.test.ts`
+- [x] 外觀設定新增 **標示還沒領獎的人（待領獎）**，預設開啟。舊設定沒有這個欄位時當成開啟
 
 驗證：
 
-- [ ] Unit：舊設定讀進來是開啟，關閉後存檔再讀仍是關閉
-- [ ] Live：關閉並發布後，電視上的標籤消失，得獎人仍在
-- [ ] Perf：不適用，只少畫一個標籤。確認看板回應大小增加不到 100 bytes
+- [x] Unit：舊設定讀進來是開啟，關閉後存檔再讀仍是關閉
+- [x] Live：關閉並發布後，電視上的標籤消失，得獎人仍在
+- [x] Perf：不適用，只少畫一個標籤。確認看板回應大小增加不到 100 bytes
 - [ ] 你看過 E2E 對照圖後才合併
 
 ## D1 單機版骨架與測試轉接
 
 分支 `feat/desktop-core`，base `main`。
 
-- [ ] 相依：無
-- [ ] 檔案：新增 `desktop/`（`Cargo.toml`、`src/main.rs`、`db.rs`、`error.rs`、`clock.rs`、`actor.rs`、`scope.rs`、`routes/*.rs`）、`tests/desktop-skip.ts`；修改 `tests/helpers/d1.ts`、`package.json`、`.github/workflows/ci.yml`
-- [ ] 啟動時執行 migration，只接受 `127.0.0.1` 連線，並檢查 `Host` 與 `Origin`，避免其他網頁呼叫
-- [ ] `Actor` 是列舉：`Local` 或 `Staff { event_id, account, holder }`。正式版只會產生 `Local`
-- [ ] 沒做的 API 回 404 與「單機版沒有這個功能」
-- [ ] SQLite 用 WAL 與 `synchronous=FULL`，斷電不會遺失已顯示成功的登記
-- [ ] CI 新增 Windows job，執行 `cargo test` 與 `TARGET=desktop` 的測試
+- [x] 相依：無
+- [x] 檔案：新增 `desktop/`（`src/lib.rs`、`main.rs`、`db.rs`、`error.rs`、`scope.rs`、`events.rs`）、`vitest.desktop.config.ts`、`tests/helpers/desktop*.ts`；修改 `tests/helpers/d1.ts`、`package.json`、`.github/workflows/ci.yml`
+- [x] 啟動時執行 migration，只接受 `127.0.0.1` 連線，並檢查 `Host` 與 `Origin`，避免其他網頁呼叫
+- [x] 移植 `GET /api/events/:id`，當作第一支兩版共用測試的 API
+- [x] 沒做的 API 回 404
+- [x] SQLite 用 WAL 與 `synchronous=FULL`，斷電不會遺失已顯示成功的登記
+- [x] CI 新增 Windows job，執行 `cargo test` 與 `npm run test:desktop`
 
 驗證：
 
-- [ ] Unit：`scope.test.ts` 的案例改寫成 Rust 測試。migration 執行兩次結果相同
-- [ ] Live：在 `events-get.test.ts` 把 Rust 的一則錯誤訊息改掉，`TARGET=desktop` 必須失敗，證明測試真的打到 Rust
-- [ ] Perf：先量 Worker 版 `events-get.test.ts` 的時間。單機版超過 5 倍就改成重複使用連線
+- [x] Unit：`scope.test.ts` 的案例改寫成 Rust 測試。migration 執行兩次結果相同
+- [x] Live：把 Rust 的一則錯誤訊息改掉，`test:desktop` 失敗，改回後通過，證明測試真的打到 Rust
+- [x] Perf：會用到這支 API 的 8 個測試檔，Worker 版 4.0 秒，單機版 7.7 秒，沒有超過 5 倍
 
 ## D2 活動、員工與紀錄
 
 分支 `feat/desktop-events`，base D1。
 
 - [ ] 相依：D1
-- [ ] 檔案：`desktop/src/routes/events.rs`、`employees.rs`、`audit.rs`
+- [ ] 加入操作的人與現在時間。`Actor` 是列舉：`Local` 或 `Staff { event_id, account, holder }`，正式版只會產生 `Local`
+- [ ] 第一次啟動時建立本機使用者，活動與操作紀錄都記在這個使用者
+- [ ] 檔案：`desktop/src/events.rs`、`employees.rs`、`audit.rs`
 - [ ] 移植 `events.ts`、`employees.ts`、`audit.ts`，不含更換承辦人、識別證登入與延長保存
 
 驗證：
 
-- [ ] Unit：`p2-employees`、`p3-events`、`events-get`、`event-logs`、`extend-event` 在 `TARGET=desktop` 通過，跳過的案例都有原因
+- [ ] Unit：`p2-employees`、`p3-events`、`events-get`、`event-logs`、`extend-event` 在 `npm run test:desktop` 通過，跳過的案例都有原因
 - [ ] Live：匯入實際格式的員工 Excel，建立活動並設定四種參加範圍，人數跟線上版相同
 - [ ] Perf：匯入 5,000 名員工，先量本機 `wrangler dev` 當基線，比基線慢就不通過
 
@@ -240,13 +242,13 @@ RETURNING no
 分支 `feat/desktop-checkin`，base D1。
 
 - [ ] 相依：D1
-- [ ] 檔案：`desktop/src/scan.rs`、`desktop/src/routes/checkin.rs`
+- [ ] 檔案：`desktop/src/scan.rs`、`desktop/src/checkin.rs`
 - [ ] `decide_scan` 是純函式，回傳 `ScanDecision` 列舉，與 `scan.ts` 一對一
 - [ ] 移植掃描、撤銷、名單與已通過清單
 
 驗證：
 
-- [ ] Unit：`p4-checkin-routes` 與 `gifts` 在 `TARGET=desktop` 通過。`p4-scan.test.ts` 的案例匯出成 JSON，兩邊都執行
+- [ ] Unit：`p4-checkin-routes` 與 `gifts` 在 `npm run test:desktop` 通過。`p4-scan.test.ts` 的案例匯出成 JSON，兩邊都執行
 - [ ] Unit：Rust 並行測試，20 個請求搶 10 份紀念品，剛好 10 份發出
 - [ ] Live：報到、領紀念品、領獎各刷一次，再各重複刷一次，訊息跟線上版相同
 - [ ] Perf：10,000 名員工時掃描 200 次，95% 超過 50 毫秒就不通過
@@ -256,12 +258,12 @@ RETURNING no
 分支 `feat/desktop-prizes-reports`，base D1。
 
 - [ ] 相依：D1、A1、A4
-- [ ] 檔案：`desktop/src/routes/prizes.rs`、`reports.rs`
+- [ ] 檔案：`desktop/src/prizes.rs`、`reports.rs`
 - [ ] 移植獎項清單、登記、撤銷登記、概況、分組與名單
 
 驗證：
 
-- [ ] Unit：`gifts` 的獎項案例、`prize-conflict` 與 `p5-reports` 在 `TARGET=desktop` 通過
+- [ ] Unit：`gifts` 的獎項案例、`prize-conflict` 與 `p5-reports` 在 `npm run test:desktop` 通過
 - [ ] Unit：Rust 並行測試，20 人同時登記限 10 人的獎項，剛好 10 人成功
 - [ ] Live：同一份資料在兩版各下載一次得獎名單與名單報表，內容逐格相同
 - [ ] Perf：10,000 名員工時產生名單，先量本機 `wrangler dev` 當基線，比基線慢就不通過
@@ -271,7 +273,7 @@ RETURNING no
 分支 `feat/desktop-board`，base D1。
 
 - [ ] 相依：D1、A5
-- [ ] 檔案：`desktop/src/board.rs`、`desktop/src/routes/board.rs`
+- [ ] 檔案：`desktop/src/board.rs`、`desktop/src/board.rs`
 - [ ] 移植看板資料、外觀檢查、舊版外觀轉換、草稿、圖片與 WebSocket 通知
 
 驗證：
@@ -287,6 +289,7 @@ RETURNING no
 - [ ] 相依：D1、A3
 - [ ] 檔案：新增 `src/web/desktop.ts`；修改 `App.tsx`、`AdminLayout.tsx`、`EventDetailPage.tsx`、`EventsPage.tsx`、`SettingsTab.tsx`、`BoardLinkButton.tsx`、`main.tsx`
 - [ ] `desktop.ts` 只輸出一個建置時的常數 `DESKTOP`
+- [ ] Rust 程式提供建置好的畫面檔案
 - [ ] 隱藏登入、登出、密碼、通行金鑰、系統帳號、報到人員帳號、更換承辦人與自動刪除提醒
 - [ ] 看板按鈕改成 **在第二螢幕顯示看板**，不顯示連結
 - [ ] 不註冊 service worker，避免更新程式後還看到舊畫面
@@ -344,4 +347,4 @@ RETURNING no
 - 藍牙掃描器在中文輸入法開啟時能不能正確輸入。A3 用實機確認。
 - 公司防毒與 Windows SmartScreen 會不會擋未簽章的 `.exe`。D7 在另一台電腦確認。
 - 春酒用的電腦有沒有 WebView2。Windows 11 內建，Windows 10 不一定有。
-- 使用假時間或攔截資料庫的測試檔共 12 個，其中有幾個案例要跳過，做 D1 時才會知道。
+- 使用假時間或攔截資料庫的測試檔共 12 個，其中有幾個案例要跳過，移植到該 API 時才會知道。
