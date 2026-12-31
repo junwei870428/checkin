@@ -12,6 +12,7 @@ import { makeTheme } from './theme';
 
 const EventsPage = lazy(() => import('./pages/admin/EventsPage'));
 const EventDetailPage = lazy(() => import('./pages/admin/EventDetailPage'));
+const RegisterWinnersPage = lazy(() => import('./pages/admin/event/RegisterWinnersPage'));
 const EmployeesPage = lazy(() => import('./pages/admin/EmployeesPage'));
 const AccountsPage = lazy(() => import('./pages/admin/AccountsPage'));
 const AuditPage = lazy(() => import('./pages/admin/AuditPage'));
@@ -70,6 +71,7 @@ function AppRoutes() {
           <Route path="audit" element={<AdminOnly><AuditPage /></AdminOnly>} />
           <Route path="*" element={<Navigate to="/admin/events" replace />} />
         </Route>
+        <Route path="/admin/events/:id/winners" element={<Guard type="user"><RegisterWinnersPage /></Guard>} />
         <Route path="/admin/events/:id/checkin" element={<Guard type="user"><CheckinSessionRoute /></Guard>}>
           <Route index element={<ScanPage />} />
           <Route path="stations" element={<StationsPage />} />

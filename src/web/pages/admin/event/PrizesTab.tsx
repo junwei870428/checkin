@@ -2,12 +2,14 @@ import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DownloadIcon from '@mui/icons-material/Download';
 import GroupsIcon from '@mui/icons-material/Groups';
+import HowToRegIcon from '@mui/icons-material/HowToReg';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import {
   Alert, Box, Button, Chip, IconButton, Menu, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   TextField, Tooltip, Typography, useMediaQuery,
 } from '@mui/material';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { isPrizeMode } from '../../../../shared/event';
 import { MAX_PRIZES, PRIZE_NAME_MAX, PRIZE_NO_MAX, type PrizeInput, type PrizeRow } from '../../../../shared/events-admin';
 import { api, ApiError } from '../../../api';
@@ -203,6 +205,16 @@ export default function PrizesTab({ event }: EventTabProps) {
       </Paper>
 
       <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+        {!draw && (
+          <Tooltip title={dirty ? '有未儲存的變更，請先儲存或復原' : ''}>
+            <Box component="span">
+              <Button variant="contained" startIcon={<HowToRegIcon />} disabled={dirty || !saved.length} component={Link}
+                to={`/admin/events/${encodeURIComponent(event.id)}/winners?station=${encodeURIComponent(stationId)}`}>
+                登記得獎人
+              </Button>
+            </Box>
+          </Tooltip>
+        )}
         <Button startIcon={<AddIcon />} disabled={busy || draft.length >= MAX_PRIZES}
           onClick={() => setDraft(d => [...d, newDraft(nextNo())])}>
           新增一項
