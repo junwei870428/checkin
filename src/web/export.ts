@@ -1,4 +1,5 @@
 import { utils, type WorkBook } from 'xlsx';
+import type { PrizeRow } from '../shared/events-admin';
 import { ROSTER_FORMER_TEXT, type EventRoster, type RosterPerson } from '../shared/reports';
 import { downloadWorkbook } from './excel';
 import { fmtDateTime } from './format';
@@ -72,8 +73,39 @@ export function buildRosterWorkbook(r: EventRoster): WorkBook {
   return wb;
 }
 
-export function downloadRoster(eventName: string, r: EventRoster): void {
+const today = () => {
   const d = new Date();
-  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-  downloadWorkbook(`${eventName}_報到紀錄_${ymd}.xlsx`, buildRosterWorkbook(r));
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+};
+
+export function downloadRoster(eventName: string, r: EventRoster): void {
+  downloadWorkbook(`${eventName}_報到紀錄_${today()}.xlsx`, buildRosterWorkbook(r));
+}
+
+export interface StationPrizes {
+  station: string;
+  prizes: PrizeRow[];
+}
+
+/** 通知領獎用的名單，同一個獎項的人排在一起。unclaimedOnly：只列還沒領的人 */
+export function winnerRows(stations: StationPrizes[], unclaimedOnly: boolean): Array<Array<string | number>> {
+  return stations.flatMap(({ station, prizes }) => {
+    const names = [...new Set(prizes.map(p => p.name))];
+    return prizes
+      .filter(p => p.winner && !(unclaimedOnly && p.claimedAt !== null))
+      .sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name))
+      .map(p => [station, p.name, p.no, p.winner!, p.winnerName ?? '', p.winnerDept ?? '', p.claimedAt === null ? '未領' : '已領', p.claimedAt === null ? '' : fmtDateTime(p.claimedAt)]);
+  });
+}
+
+export function winnersWorkbook(rows: Array<Array<string | number>>): WorkBook {
+  const ws = utils.aoa_to_sheet([['關卡', '獎項', '編號', '工號', '姓名', '部門', '領取狀態', '領取時間'], ...rows]);
+  ws['!cols'] = [{ wch: 14 }, { wch: 24 }, { wch: 8 }, { wch: 12 }, { wch: 12 }, { wch: 16 }, { wch: 10 }, { wch: 17 }];
+  const wb = utils.book_new();
+  utils.book_append_sheet(wb, ws, '得獎名單');
+  return wb;
+}
+
+export function downloadWinners(eventName: string, rows: Array<Array<string | number>>, unclaimedOnly: boolean): void {
+  downloadWorkbook(`${eventName}_${unclaimedOnly ? '未領取名單' : '得獎名單'}_${today()}.xlsx`, winnersWorkbook(rows));
 }
