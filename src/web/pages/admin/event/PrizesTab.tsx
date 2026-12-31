@@ -16,25 +16,24 @@ import { useNotify } from '../../../components/notify';
 import { downloadWorkbook } from '../../../excel';
 import { downloadWinners, winnerRows } from '../../../export';
 import { fmtDT } from '../../../format';
+import type { PrizeSlot } from '../../../prizeGroups';
 import { savePrizes, toInputs, type SaveResult } from '../../../prizeSave';
 import { parsePrizeFile, prizeTemplate } from '../../../prizeSheet';
 import type { EventTabProps } from '../EventDetailPage';
 import { BoardLinkButton } from './BoardLinkButton';
 import { PrizeSaveBar, reveal } from './PrizeSaveBar';
+import { QuotaTable } from './QuotaTable';
 
-interface DraftPrize {
+/** saved：已儲存的資料，用來顯示得獎人姓名與領取狀態 */
+interface DraftPrize extends PrizeSlot {
   key: string;
-  no: string;
-  name: string;
-  winner: string;
-  /** 已儲存的資料，用來顯示得獎人姓名與領取狀態 */
-  saved: PrizeRow | null;
 }
 
 const EMPTY = '還沒有獎項。請按「新增一項」或「匯入 Excel」。';
 
 let seq = 0;
 const toDraft = (p: PrizeRow): DraftPrize => ({ key: `p-${++seq}`, no: String(p.no), name: p.name, winner: p.winner ?? '', saved: p });
+const newDraft = (no: number, name = ''): DraftPrize => ({ key: `p-${++seq}`, no: String(no), name, winner: '', saved: null });
 const fromInput = (p: PrizeInput, saved: PrizeRow[]): DraftPrize => {
   const s = saved.find(x => x.no === p.no) ?? null;
   return { key: `p-${++seq}`, no: String(p.no), name: p.name, winner: p.winner ?? '', saved: s };
@@ -205,7 +204,7 @@ export default function PrizesTab({ event }: EventTabProps) {
 
       <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
         <Button startIcon={<AddIcon />} disabled={busy || draft.length >= MAX_PRIZES}
-          onClick={() => setDraft(d => [...d, { key: `p-${++seq}`, no: String(nextNo()), name: '', winner: '', saved: null }])}>
+          onClick={() => setDraft(d => [...d, newDraft(nextNo())])}>
           新增一項
         </Button>
         <Button startIcon={<UploadFileIcon />} disabled={busy} onClick={() => fileRef.current?.click()}>匯入 Excel</Button>
@@ -221,6 +220,8 @@ export default function PrizesTab({ event }: EventTabProps) {
         <input ref={fileRef} hidden type="file" accept=".xlsx,.xls,.csv"
           onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importFile(f); }} />
       </Stack>
+
+      {!draw && <QuotaTable key={stationId} slots={draft} busy={busy} blank={newDraft} onChange={setDraft} />}
 
       {narrow ? (
         // 手機：一項一張卡片，獎項名稱佔整行
