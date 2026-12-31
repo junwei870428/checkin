@@ -236,6 +236,7 @@ export function BoardThemeDialog({ eventId, eventName, link, onChange, onClose }
                 <ToggleButton value="large">加大（遠距離觀看）</ToggleButton>
               </ToggleButtonGroup>
               <FormControlLabel control={<Switch checked={t.showDept} onChange={e => set('showDept', e.target.checked)} />} label="顯示得獎人部門" />
+              <FormControlLabel control={<Switch checked={t.showPending} onChange={e => set('showPending', e.target.checked)} />} label="標示還沒領獎的人（待領獎）" />
             </Stack>
           )}
           {tab === 2 && (

@@ -17,6 +17,7 @@ export interface WidgetData {
   latest: Winner | null;
   multi: boolean;
   showDept: boolean;
+  showPending: boolean;
   stations: BoardStation[];
   imageUrl: (id: string) => string;
   /** 看板標題，沒填時是活動名稱 */
@@ -208,13 +209,13 @@ function PrizeList({ d, hold }: { d: WidgetData; hold: number | null }) {
   return (
     <AutoScroll top={d.latest ? `${d.latest.key}:${d.latest.winnerName}` : ''} hold={hold}>
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 440px), 1fr))', gap: 1.5 }}>
-        {list.map(x => <PrizeCard key={x.key} claim={x} multi={d.multi} showDept={d.showDept} fresh={x.key === d.latest?.key} />)}
+        {list.map(x => <PrizeCard key={x.key} claim={x} multi={d.multi} showDept={d.showDept} showPending={d.showPending} fresh={x.key === d.latest?.key} />)}
       </Box>
     </AutoScroll>
   );
 }
 
-function PrizeCard({ claim, multi, showDept, fresh }: { claim: Claim; multi: boolean; showDept: boolean; fresh: boolean }) {
+function PrizeCard({ claim, multi, showDept, showPending, fresh }: { claim: Claim; multi: boolean; showDept: boolean; showPending: boolean; fresh: boolean }) {
   const pal = usePal();
   const { s } = pal;
   const lines = prizeLines(claim);
@@ -237,7 +238,7 @@ function PrizeCard({ claim, multi, showDept, fresh }: { claim: Claim; multi: boo
             : '—'}
         </Typography>
       </Box>
-      {claim.winnerName !== null && claim.at === null && (
+      {showPending && claim.winnerName !== null && claim.at === null && (
         <Box sx={{ flexShrink: 0, bgcolor: pal.pill, color: pal.pillText, fontSize: f(18, s), fontWeight: 900, px: 1.5, py: 0.5, borderRadius: 999 }}>待領獎</Box>
       )}
     </Box>
