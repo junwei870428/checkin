@@ -147,11 +147,6 @@ pub fn bump_version(conn: &Connection, id: &str) -> rusqlite::Result<usize> {
     conn.execute("UPDATE events SET version = version + 1 WHERE id = ?", [id])
 }
 
-/// 得獎看板要重新查完整清單：領獎、撤銷、改獎項、清除或轉正式演練紀錄時執行
-pub fn bump_board(conn: &Connection, id: &str) -> rusqlite::Result<usize> {
-    conn.execute("UPDATE events SET board_rev = board_rev + 1 WHERE id = ?", [id])
-}
-
 /// 已通過人數只看紀錄。新增紀錄時資料庫會自己加，撤銷與演練轉正式才要重算
 pub fn recount(conn: &Connection, id: &str) -> rusqlite::Result<usize> {
     conn.execute(
@@ -520,6 +515,7 @@ pub async fn set_rehearsal(cx: Cx, Path(id): Path<String>, Body(b): Body) -> Res
             Phase::NotStarted | Phase::Rehearsal => {}
         }
         c.execute("UPDATE events SET rehearsal = ? WHERE id = ?", (on, &id))?;
+        cx.notify_board(&id);
         cx.audit(c, if on { "event_rehearsal_on" } else { "event_rehearsal_off" }, &ev.label(), Some(&id))?;
         Ok(Json(json!({ "rehearsal": on })))
     })
@@ -534,6 +530,7 @@ pub async fn open_now(cx: Cx, Path(id): Path<String>) -> Result<Json<Value>, Api
             Phase::NotStarted | Phase::Rehearsal => {}
         }
         c.execute("UPDATE events SET start_at = ?, rehearsal = 0, version = version + 1 WHERE id = ?", (cx.now, &id))?;
+        cx.notify_board(&id);
         cx.audit(c, "event_open_now", &ev.label(), Some(&id))?;
         Ok(Json(json!({ "startAt": cx.now })))
     })
@@ -589,7 +586,7 @@ pub async fn promote_rehearsal(cx: Cx, Path(id): Path<String>) -> Result<Json<Va
                     WHERE k.event_id = scans.event_id AND k.emp_no = scans.emp_no AND ks.kind = 'checkin' AND k.rehearsal = 0 AND k.voided_at IS NULL
                  )"
             ))?;
-        bump_board(c, &id)?;
+        cx.board_changed(c, &id)?;
         recount(c, &id)?;
         let skipped = rehearsal_scans(c, &id)?;
         cx.audit(c, "event_promote_rehearsal", &format!("{}：轉正式 {promoted} 筆，略過 {skipped} 筆", ev.label()), Some(&id))?;
@@ -602,7 +599,7 @@ pub async fn clear_rehearsal(cx: Cx, Path(id): Path<String>) -> Result<Json<Valu
         let ev = load(c, &id)?;
         let deleted = c.execute("DELETE FROM scans WHERE event_id = ? AND rehearsal = 1", [&id])?;
         c.execute("UPDATE events SET rehearsal = 0 WHERE id = ?", [&id])?;
-        bump_board(c, &id)?;
+        cx.board_changed(c, &id)?;
         cx.audit(c, "event_clear_rehearsal", &format!("{}：{deleted} 筆", ev.label()), Some(&id))?;
         Ok(Json(json!({ "deleted": deleted })))
     })

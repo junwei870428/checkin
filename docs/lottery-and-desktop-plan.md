@@ -264,13 +264,13 @@ A1 登記 API ─ A4 得獎名單 ─ A2 名額設定 ─ A3 登記畫面 ─ A5
 
 分支 `feat/desktop-board`，base D4。
 
-- [ ] 相依：D1、A5
-- [ ] 檔案：`desktop/src/board.rs`、`desktop/src/board.rs`
-- [ ] 移植看板資料、外觀檢查、舊版外觀轉換、草稿、圖片與 WebSocket 通知
+- [x] 相依：D4、A5
+- [x] 檔案：`desktop/src/board.rs`、`desktop/src/theme.rs`
+- [x] 移植看板資料、外觀檢查、舊版外觀轉換、草稿、圖片與 WebSocket 通知
 
 驗證：
 
-- [ ] Unit：`board`、`board-theme`、`board-layout` 的案例在 Rust 通過，包含原型失敗的 4 項
+- [x] Unit：`board`、`board-theme`、`board-layout` 的案例在 Rust 通過，包含原型失敗的 4 項
 - [ ] Live：開著看板連續登記 10 人，每人都出現一次，恭喜畫面不漏播也不重播
 - [ ] Perf：登記完成到看板出現得獎人，20 次的 95% 超過 500 毫秒就不通過
 
