@@ -24,6 +24,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AUDIT_LABELS, type EventLogEntry } from '../../../../shared/audit';
 import { api, ApiError } from '../../../api';
 import { Loading } from '../../../components/Loading';
+import { DESKTOP } from '../../../desktop';
 import { fmtTime } from '../../../format';
 import type { EventTabProps } from '../EventDetailPage';
 
@@ -137,7 +138,7 @@ export default function LogsTab({ event }: EventTabProps) {
         </Table>
       </TableContainer>
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-        刷卡紀錄只含成功登記的；重複刷、已領過獎等被擋下的刷卡不會留下紀錄。後台操作包含改設定、改獎項、產生帳號、識別證登入等。
+        刷卡紀錄只含成功登記的；重複刷、已領過獎等被擋下的刷卡不會留下紀錄。後台操作包含改設定、改獎項{!DESKTOP && '、產生帳號、識別證登入'}等。
       </Typography>
     </>
   );

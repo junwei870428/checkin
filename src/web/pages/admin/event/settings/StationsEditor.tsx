@@ -5,6 +5,7 @@ import RedeemIcon from '@mui/icons-material/Redeem';
 import { Box, Button, FormControlLabel, IconButton, MenuItem, Paper, Stack, Switch, TextField, Tooltip, Typography } from '@mui/material';
 import type { GiftMode, StationDetail, StationKind } from '../../../../../shared/event';
 import { GIFT_QUANTITY_MAX, MAX_STATIONS, STATION_NAME_MAX } from '../../../../../shared/events-admin';
+import { DESKTOP } from '../../../../desktop';
 
 export interface DraftStation {
   key: string;
@@ -42,7 +43,7 @@ export function StationsEditor({ stations, onChange }: { stations: DraftStation[
       <Typography sx={{ fontWeight: 700, mb: 0.5 }}>關卡</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         {'每個關卡各自記錄，同一張識別證在同一個關卡只能通過一次。已有掃描紀錄（含已撤銷與演練紀錄）的關卡不能刪除，也不能變更禮品類型。'
-          + '禮品關卡需要連線才能登記，不能離線刷卡。'}
+          + (DESKTOP ? '' : '禮品關卡需要連線才能登記，不能離線刷卡。')}
       </Typography>
       <Stack spacing={1.5}>
         {stations.map(s => (

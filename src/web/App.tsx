@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from './auth';
 import { CheckinSessionRoute } from './components/checkin/session';
 import { Loading } from './components/Loading';
 import { NotifyProvider } from './components/notify';
+import { DESKTOP } from './desktop';
 import AdminLayout from './pages/admin/AdminLayout';
 import LoginPage from './pages/LoginPage';
 import { parseStaffHash } from './staffQr';
@@ -67,7 +68,7 @@ function AppRoutes() {
           <Route path="events" element={<EventsPage />} />
           <Route path="events/:id" element={<EventDetailPage />} />
           <Route path="employees" element={<AdminOnly><EmployeesPage /></AdminOnly>} />
-          <Route path="accounts" element={<AdminOnly><AccountsPage /></AdminOnly>} />
+          {!DESKTOP && <Route path="accounts" element={<AdminOnly><AccountsPage /></AdminOnly>} />}
           <Route path="audit" element={<AdminOnly><AuditPage /></AdminOnly>} />
           <Route path="*" element={<Navigate to="/admin/events" replace />} />
         </Route>
