@@ -7,6 +7,8 @@ mod employees;
 mod error;
 mod events;
 mod members;
+mod prizes;
+mod reports;
 mod request;
 mod scan;
 mod scope;
@@ -73,6 +75,12 @@ pub fn router(app: App) -> Router {
         .nest("/api/events/{id}/checkin", checkin_routes())
         .route("/api/events", get(events::list).post(events::create))
         .route("/api/events/{id}", get(events::detail).put(events::update).delete(events::delete))
+        .route("/api/events/{id}/stations/{sid}/prizes", get(prizes::get).put(prizes::put))
+        .route("/api/events/{id}/stations/{sid}/winners", post(prizes::register))
+        .route("/api/events/{id}/stations/{sid}/winners/{empNo}", delete(prizes::unregister))
+        .route("/api/events/{id}/summary", get(reports::summary))
+        .route("/api/events/{id}/breakdown", get(reports::breakdown))
+        .route("/api/events/{id}/roster", get(reports::roster))
         .route("/api/events/{id}/rehearsal", post(events::set_rehearsal))
         .route("/api/events/{id}/open-now", post(events::open_now))
         .route("/api/events/{id}/close", post(events::close))
@@ -152,54 +160,72 @@ mod tests {
         assert_eq!(status("POST", &[("host", "localhost:1"), ("content-type", "text/plain")]).await, 400);
     }
 
-    /// 20 個人同時刷卡，回傳每個人的 reason（通過是 null）。prize_no 有值時是扭蛋關卡，都輸入同一個編號
-    async fn scan_together(quantity: Option<i64>, prize_no: Option<i64>) -> Vec<serde_json::Value> {
+    /// 一場活動、20 位員工、一個禮品關卡
+    fn event_with_gift(gift: &str) -> Router {
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
         db::migrate(&mut conn).unwrap();
         db::create_local_user(&conn).unwrap();
-        conn.execute_batch(
+        conn.execute_batch(&format!(
             "INSERT INTO events (id, name, code, owner_id, start_at, end_at, scope_type, created_at) VALUES ('ev', '活動', 'EV', 'local', 0, 9000000000000, 'all', 0);
              INSERT INTO stations (id, event_id, name, kind, sort_order) VALUES ('g', 'ev', '禮品', 'gift', 0);
-             INSERT INTO prizes (event_id, station_id, no, name) VALUES ('ev', 'g', 1, '頭獎');
              WITH n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20)
-             INSERT INTO employees (emp_no, name, dept, plant, active, updated_at) SELECT printf('%03d', i), '員工', '', '', 1, 0 FROM n;",
-        )
+             INSERT INTO employees (emp_no, name, dept, plant, active, updated_at) SELECT printf('%03d', i), '員工', '', '', 1, 0 FROM n;
+             {gift}"
+        ))
         .unwrap();
-        let gift_mode = if prize_no.is_some() { "prize" } else { "souvenir" };
-        conn.execute("UPDATE stations SET gift_mode = ?, prize_draw = ?, gift_quantity = ?", (gift_mode, prize_no.is_some(), quantity)).unwrap();
-        let app = router(App::new(Db::new(conn)));
+        router(App::new(Db::new(conn)))
+    }
+
+    /// 20 個人同時送出，每人的內容是 body 加上自己的工號
+    async fn all_at_once(app: Router, uri: &'static str, body: serde_json::Value) -> Vec<serde_json::Value> {
         let start = std::sync::Arc::new(tokio::sync::Barrier::new(20));
-        let scans: Vec<_> = (1..=20)
+        let sent: Vec<_> = (1..=20)
             .map(|i| {
-                let (app, start) = (app.clone(), start.clone());
-                let mut body = serde_json::json!({ "stationId": "g", "code": format!("{i:03}") });
-                if let Some(no) = prize_no {
-                    body["prizeNo"] = no.into();
-                }
-                let req = Request::post("/api/events/ev/checkin/scan").header("host", "localhost").header("content-type", "application/json");
+                let (app, start, mut body) = (app.clone(), start.clone(), body.clone());
+                body["code"] = format!("{i:03}").into();
+                let req = Request::post(uri).header("host", "localhost").header("content-type", "application/json");
                 let req = req.body(Body::from(body.to_string())).unwrap();
                 tokio::spawn(async move {
                     start.wait().await;
                     let res = app.oneshot(req).await.unwrap();
-                    assert_eq!(res.status(), 200);
                     let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
-                    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["reason"].take()
+                    serde_json::from_slice(&bytes).unwrap()
                 })
             })
             .collect();
-        let mut reasons = vec![];
-        for s in scans {
-            reasons.push(s.await.unwrap());
+        let mut out = vec![];
+        for s in sent {
+            out.push(s.await.unwrap());
         }
-        reasons
+        out
+    }
+
+    fn count(replies: &[serde_json::Value], found: fn(&serde_json::Value) -> bool) -> usize {
+        replies.iter().filter(|r| found(r)).count()
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 20)]
     async fn 同時刷卡不會多發() {
-        let count = |reasons: &[serde_json::Value], r: serde_json::Value| reasons.iter().filter(|x| **x == r).count();
-        let souvenir = scan_together(Some(10), None).await;
-        assert_eq!((count(&souvenir, ().into()), count(&souvenir, "sold_out".into())), (10, 10));
-        let draw = scan_together(None, Some(1)).await;
-        assert_eq!((count(&draw, ().into()), count(&draw, "prize_taken".into())), (1, 19));
+        let scan = "/api/events/ev/checkin/scan";
+        let app = event_with_gift("UPDATE stations SET gift_mode = 'souvenir', gift_quantity = 10;");
+        let souvenir = all_at_once(app, scan, serde_json::json!({ "stationId": "g" })).await;
+        assert_eq!((count(&souvenir, |r| r["status"] == "ok"), count(&souvenir, |r| r["reason"] == "sold_out")), (10, 10));
+
+        let app = event_with_gift("UPDATE stations SET gift_mode = 'prize', prize_draw = 1; INSERT INTO prizes (event_id, station_id, no, name) VALUES ('ev', 'g', 1, '頭獎');");
+        let draw = all_at_once(app, scan, serde_json::json!({ "stationId": "g", "prizeNo": 1 })).await;
+        assert_eq!((count(&draw, |r| r["status"] == "ok"), count(&draw, |r| r["reason"] == "prize_taken")), (1, 19));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 20)]
+    async fn 同時登記得獎人不會超過名額() {
+        let app = event_with_gift(
+            "UPDATE stations SET gift_mode = 'prize';
+             WITH n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10) INSERT INTO prizes (event_id, station_id, no, name) SELECT 'ev', 'g', i, '三獎' FROM n;",
+        );
+        let replies = all_at_once(app, "/api/events/ev/stations/g/winners", serde_json::json!({ "name": "三獎" })).await;
+        let mut nos: Vec<_> = replies.iter().filter_map(|r| r["prize"]["no"].as_i64()).collect();
+        nos.sort();
+        assert_eq!(nos, (1..=10).collect::<Vec<_>>());
+        assert_eq!(count(&replies, |r| r["error"]["code"] == "prize_full"), 10);
     }
 }
