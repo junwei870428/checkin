@@ -625,6 +625,15 @@ describe('臨時加入人員', () => {
     expect(await auditLogs(s)).toEqual([]);
   });
 
+  it('系統管理員加入已停用的人回 400，提示自己到員工資料啟用', async () => {
+    const s = await setup();
+    const { ev } = await withStaff(s);
+    const res = await call(s.env, 'POST', `/api/events/${ev.id}/members/add`, { cookie: s.admin.cookie, body: { empNo: '004' } });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toEqual({ code: 'employee_inactive', message: '員工004（004）已停用。請先到「員工資料」啟用這位員工，再回來加入' });
+    expect(await adhocRows(s, ev.id)).toEqual([]);
+  });
+
   it('已經臨時加入的人再加一次回 409，不會重複', async () => {
     const s = await setup();
     const { ev } = await withStaff(s);

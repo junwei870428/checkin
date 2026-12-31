@@ -4,17 +4,15 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use axum::extract::FromRequestParts;
-use axum::http::request::Parts;
 use include_dir::{include_dir, Dir};
 use rusqlite::Connection;
 
-use crate::error::ApiError;
-use crate::App;
+/// 單機版不用登入，活動與操作紀錄都記在這個使用者
+pub const LOCAL_USER: &str = "local";
 
 static MIGRATIONS: Dir = include_dir!("$CARGO_MANIFEST_DIR/../migrations");
 
-/// 請求要用的資料庫連線，直接寫在 handler 的參數
+/// 唯一的資料庫連線，拿著鎖的期間不會有別的請求寫入
 #[derive(Clone)]
 pub struct Db(Arc<Mutex<Connection>>);
 
@@ -26,18 +24,6 @@ impl Db {
     /// 前一個請求中途出錯時交易已經復原，連線可以繼續用
     pub fn lock(&self) -> MutexGuard<'_, Connection> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl FromRequestParts<App> for Db {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(_parts: &mut Parts, app: &App) -> Result<Self, ApiError> {
-        #[cfg(feature = "parity")]
-        if let Some(path) = _parts.headers.get("x-test-db").and_then(|v| v.to_str().ok()) {
-            return app.test_db(path);
-        }
-        Ok(app.db.clone())
     }
 }
 
@@ -67,6 +53,14 @@ pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
         tx.pragma_update(None, "user_version", version)?;
         tx.commit()?;
     }
+    Ok(())
+}
+
+pub fn create_local_user(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO users (id, username, name, role, pwd_salt, pwd_hash, created_at) VALUES (?, ?, '本機', 'admin', '', '', 0) ON CONFLICT DO NOTHING",
+        [LOCAL_USER, LOCAL_USER],
+    )?;
     Ok(())
 }
 

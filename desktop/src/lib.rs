@@ -1,20 +1,27 @@
 //! 單機版後端：API 的路徑、欄位與錯誤訊息跟線上版（src/worker）相同，畫面不用分兩份。
 
+mod audit;
 pub mod db;
+mod employees;
 mod error;
 mod events;
+mod members;
+mod request;
 mod scope;
 
-use axum::extract::Request;
+use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST, ORIGIN, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{delete, get, patch, post};
 use axum::Router;
 
 use db::Db;
 use error::ApiError;
+
+/// 5,000 名員工的匯入內容約 1 MB
+const MAX_BODY: usize = 20 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct App {
@@ -47,8 +54,28 @@ impl App {
 
 pub fn router(app: App) -> Router {
     Router::new()
-        .route("/api/events/{id}", get(events::detail))
+        .route("/api/events", get(events::list).post(events::create))
+        .route("/api/events/{id}", get(events::detail).put(events::update).delete(events::delete))
+        .route("/api/events/{id}/rehearsal", post(events::set_rehearsal))
+        .route("/api/events/{id}/open-now", post(events::open_now))
+        .route("/api/events/{id}/close", post(events::close))
+        .route("/api/events/{id}/promote-rehearsal", post(events::promote_rehearsal))
+        .route("/api/events/{id}/clear-rehearsal", post(events::clear_rehearsal))
+        .route("/api/events/{id}/logs", get(audit::event_logs))
+        .route("/api/events/{id}/members", post(members::replace))
+        .route("/api/events/{id}/members/preview", post(members::preview))
+        .route("/api/events/{id}/members/lookup", get(members::lookup))
+        .route("/api/events/{id}/members/add", post(members::add))
+        .route("/api/events/{id}/members/{emp_no}", delete(members::remove))
+        .route("/api/scope-options", get(members::scope_options))
+        .route("/api/employees", get(employees::list).post(employees::create))
+        .route("/api/employees/{emp_no}", patch(employees::update))
+        .route("/api/employees/import-logs", get(employees::import_logs))
+        .route("/api/employees/import/preview", post(employees::import_preview))
+        .route("/api/employees/import/commit", post(employees::import_commit))
+        .route("/api/audit-logs", get(audit::list))
         .fallback(|| async { ApiError::not_found("找不到這個 API") })
+        .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn(guard))
         .with_state(app)
 }

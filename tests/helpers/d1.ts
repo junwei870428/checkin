@@ -122,6 +122,23 @@ class ShimStatement {
 
 /** 單機版測試時，每個測試環境的資料庫檔案 */
 const files = new WeakMap<Bindings, string>();
+/** 登入 cookie 對應的後台使用者 */
+const users = new Map<string, string>();
+
+/** 單機版的人什麼都能做。測試裡沒登入、報到帳號、承辦人碰不到的資料，照舊打 Worker 檢查權限 */
+function desktopActor(method: string, path: string, file: string, cookie = ''): string | null {
+  const id = users.get(cookie);
+  if (!id) return null;
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    if (db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'admin'").get(id)) return id;
+    const eventId = /^\/api\/events\/([^/?]+)/.exec(path)?.[1] ?? /[?&]eventId=([^&]+)/.exec(path)?.[1];
+    if (eventId) return db.prepare('SELECT 1 FROM events WHERE id = ? AND owner_id <> ?').get(eventId, id) ? null : id;
+    return (method === 'POST' && path === '/api/events') || path === '/api/scope-options' ? id : null;
+  } finally {
+    db.close();
+  }
+}
 
 export function makeEnv(): Bindings {
   const path = desktop ? join(desktop.dir, `${newId()}.db`) : undefined;
@@ -132,7 +149,9 @@ export function makeEnv(): Bindings {
 
 export async function cookieFor(env: Bindings, p: { t: 'u' | 's'; id: string; ver?: number; exp?: number }): Promise<string> {
   const token = await signSession(env.SESSION_SECRET, { t: p.t, id: p.id, ver: p.ver ?? 0, exp: p.exp ?? Date.now() + 3600_000 });
-  return `${COOKIE_NAME}=${token}`;
+  const cookie = `${COOKIE_NAME}=${token}`;
+  if (p.t === 'u') users.set(cookie, p.id);
+  return cookie;
 }
 
 export interface CallResult<T> {
@@ -154,7 +173,12 @@ export async function call<T = any>(
   if (write) headers['Content-Type'] = 'application/json';
   if (opts.cookie) headers.Cookie = opts.cookie;
   const body = write ? JSON.stringify(opts.body ?? {}) : undefined;
-  if (desktop && isPorted(method, path)) return toResult(await fetch(desktop.url + path, { method, headers: { ...headers, 'X-Test-Db': files.get(env)! }, body }));
+  const file = files.get(env);
+  const actor = desktop && file && isPorted(method, path) ? desktopActor(method, path, file, opts.cookie) : null;
+  if (desktop && file && actor) {
+    const test = { 'X-Test-Db': file, 'X-Test-Actor': actor, 'X-Test-Now': String(Date.now()) };
+    return toResult(await fetch(desktop.url + path, { method, headers: { ...headers, ...test }, body }));
+  }
   const req = new Request(`http://localhost${path}`, { method, headers, body });
   const ctx = { waitUntil: (p: Promise<unknown>) => { waitUntils.push(p); }, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
   const res = await worker.fetch(req, env, ctx);
