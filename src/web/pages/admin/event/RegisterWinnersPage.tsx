@@ -146,67 +146,72 @@ function RegisterScreen({ event, stationName, stationUrl, initial }: { event: Ev
         {sending > 0 && <LinearProgress color="inherit" aria-label="登記中" sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3 }} />}
       </AppBar>
 
-      <Container maxWidth="md" sx={{ py: 2 }}>
-        <Typography sx={{ fontWeight: 700, mb: 1 }}>1. 選擇獎項</Typography>
-        {/* 游標留在掃描欄位：移開後立刻掃描會漏掉前幾個字，可能變成別人的工號 */}
-        <Box role="group" aria-label="選擇獎項" onMouseDown={e => e.preventDefault()}
-          sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: 1, mb: 2 }}>
-          {groups.map(g => (
-            <Button key={g.name} variant={g.name === current ? 'contained' : 'outlined'} aria-pressed={g.name === current}
-              onClick={() => { setCurrent(g.name); setMessage(null); }}
-              sx={{
-                flexDirection: 'column', py: 1, borderColor: BAR, color: BAR, overflowWrap: 'anywhere',
-                '&.MuiButton-contained': { bgcolor: BAR, color: '#fff' },
-              }}>
-              <Box component="span" sx={{ fontSize: 18, fontWeight: 700 }}>{g.name}</Box>
-              <Box component="span">{g.assigned} / {g.quota}{g.assigned >= g.quota ? '　額滿' : ''}</Box>
-            </Button>
-          ))}
-        </Box>
-        {!groups.length && <Alert severity="info" sx={{ mb: 2 }}>還沒有獎項。請先到獎項分頁新增獎項並設定名額。</Alert>}
-
-        <Typography sx={{ fontWeight: 700, mb: 1 }}>2. 掃描或輸入得獎人的工號</Typography>
-        {group && (
-          <Paper variant="outlined" sx={{ p: 2, mb: 2, borderColor: BAR, borderWidth: 2, textAlign: 'center' }}>
-            <Typography sx={{ fontSize: { xs: 34, sm: 52 }, fontWeight: 900, lineHeight: 1.2, color: BAR, overflowWrap: 'anywhere' }}>{group.name}</Typography>
-            <Typography sx={{ fontSize: { xs: 20, sm: 26 }, fontWeight: 700 }}>
-              已登記 {group.assigned} / {group.quota}{group.assigned >= group.quota && '，已額滿'}
-            </Typography>
-          </Paper>
-        )}
-        {message && (
-          <Box role="alert" sx={{ bgcolor: LOOK[message.kind].bg, color: LOOK[message.kind].fg, borderRadius: 1, p: 2, mb: 2, textAlign: 'center' }}>
-            <Typography sx={{ fontSize: { xs: 22, sm: 28 }, fontWeight: 700 }}>{message.title}</Typography>
-            {message.person && <Typography sx={{ fontSize: { xs: 40, sm: 56 }, fontWeight: 800, lineHeight: 1.2 }}>{message.person}</Typography>}
-            <Typography sx={{ fontSize: 18, overflowWrap: 'anywhere' }}>{message.detail}</Typography>
+      {/* 寬螢幕把獎項固定在左邊：掃描時畫面會捲到輸入欄位，放在上面會被標題列蓋住，換獎項前得先捲回去 */}
+      <Container maxWidth="lg" sx={{ py: 2, display: { md: 'grid' }, gridTemplateColumns: '300px minmax(0, 1fr)', columnGap: 3, alignItems: 'start' }}>
+        <Box sx={{ position: { md: 'sticky' }, top: 80, maxHeight: { md: 'calc(100vh - 96px)' }, overflowY: { md: 'auto' } }}>
+          <Typography sx={{ fontWeight: 700, mb: 1 }}>1. 選擇獎項</Typography>
+          {/* 游標留在掃描欄位：移開後立刻掃描會漏掉前幾個字，可能變成別人的工號 */}
+          <Box role="group" aria-label="選擇獎項" onMouseDown={e => e.preventDefault()}
+            sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(auto-fill, minmax(170px, 1fr))', md: '1fr 1fr' }, gap: 1, mb: 2 }}>
+            {groups.map(g => (
+              <Button key={g.name} variant={g.name === current ? 'contained' : 'outlined'} aria-pressed={g.name === current}
+                onClick={() => { setCurrent(g.name); setMessage(null); }}
+                sx={{
+                  flexDirection: 'column', py: 1, borderColor: BAR, color: BAR, overflowWrap: 'anywhere',
+                  '&.MuiButton-contained': { bgcolor: BAR, color: '#fff' },
+                }}>
+                <Box component="span" sx={{ fontSize: 18, fontWeight: 700 }}>{g.name}</Box>
+                <Box component="span">{g.assigned} / {g.quota}{g.assigned >= g.quota ? '　額滿' : ''}</Box>
+              </Button>
+            ))}
           </Box>
-        )}
-        <ToggleButtonGroup exclusive fullWidth value={mode} onChange={(_, m: typeof mode | null) => changeMode(m)} sx={{ mb: 2 }}>
-          <ToggleButton value="scanner"><KeyboardIcon sx={{ mr: 1 }} />掃描槍或輸入工號</ToggleButton>
-          <ToggleButton value="manual"><PersonSearchIcon sx={{ mr: 1 }} />用姓名找</ToggleButton>
-        </ToggleButtonGroup>
-        {mode === 'scanner' ? <ScannerPanel onCode={onCode} /> : <ManualPanel people={people} onCode={onCode} />}
+          {!groups.length && <Alert severity="info" sx={{ mb: 2 }}>還沒有獎項。請先到獎項分頁新增獎項並設定名額。</Alert>}
+        </Box>
 
-        {group && (
-          <Paper variant="outlined" sx={{ p: 2, mt: 2 }}>
-            <Typography sx={{ fontWeight: 700, mb: 1 }}>「{group.name}」的得獎人</Typography>
-            {!winners.length && <Typography variant="body2" color="text.secondary">還沒有登記</Typography>}
-            <Stack divider={<Box sx={{ borderTop: 1, borderColor: 'divider' }} />}>
-              {winners.map(p => (
-                <Stack key={p.no} direction="row" spacing={1} sx={{ alignItems: 'center', py: 0.5 }}>
-                  <Typography color="text.secondary" sx={{ width: 72, flexShrink: 0 }}>第 {p.no} 項</Typography>
-                  <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Typography component="span" sx={{ fontWeight: 700 }}>{p.winnerName ?? '（查無姓名）'}</Typography>
-                    <Typography component="span" variant="body2" color="text.secondary" sx={{ ml: 1 }}>{p.winner}　{p.winnerDept}</Typography>
-                  </Box>
-                  {p.claimedAt !== null
-                    ? <Chip size="small" color="success" label="已領" />
-                    : <Button size="small" color="error" onClick={() => setUndo(p)}>撤銷</Button>}
-                </Stack>
-              ))}
-            </Stack>
-          </Paper>
-        )}
+        <Box>
+          <Typography sx={{ fontWeight: 700, mb: 1 }}>2. 掃描或輸入得獎人的工號</Typography>
+          {group && (
+            <Paper variant="outlined" sx={{ p: 2, mb: 2, borderColor: BAR, borderWidth: 2, textAlign: 'center' }}>
+              <Typography sx={{ fontSize: { xs: 34, sm: 52 }, fontWeight: 900, lineHeight: 1.2, color: BAR, overflowWrap: 'anywhere' }}>{group.name}</Typography>
+              <Typography sx={{ fontSize: { xs: 20, sm: 26 }, fontWeight: 700 }}>
+                已登記 {group.assigned} / {group.quota}{group.assigned >= group.quota && '，已額滿'}
+              </Typography>
+            </Paper>
+          )}
+          {message && (
+            <Box role="alert" sx={{ bgcolor: LOOK[message.kind].bg, color: LOOK[message.kind].fg, borderRadius: 1, p: 2, mb: 2, textAlign: 'center' }}>
+              <Typography sx={{ fontSize: { xs: 22, sm: 28 }, fontWeight: 700 }}>{message.title}</Typography>
+              {message.person && <Typography sx={{ fontSize: { xs: 40, sm: 56 }, fontWeight: 800, lineHeight: 1.2 }}>{message.person}</Typography>}
+              <Typography sx={{ fontSize: 18, overflowWrap: 'anywhere' }}>{message.detail}</Typography>
+            </Box>
+          )}
+          <ToggleButtonGroup exclusive fullWidth value={mode} onChange={(_, m: typeof mode | null) => changeMode(m)} sx={{ mb: 2 }}>
+            <ToggleButton value="scanner"><KeyboardIcon sx={{ mr: 1 }} />掃描槍或輸入工號</ToggleButton>
+            <ToggleButton value="manual"><PersonSearchIcon sx={{ mr: 1 }} />用姓名找</ToggleButton>
+          </ToggleButtonGroup>
+          {mode === 'scanner' ? <ScannerPanel onCode={onCode} /> : <ManualPanel people={people} onCode={onCode} />}
+
+          {group && (
+            <Paper variant="outlined" sx={{ p: 2, mt: 2 }}>
+              <Typography sx={{ fontWeight: 700, mb: 1 }}>「{group.name}」的得獎人</Typography>
+              {!winners.length && <Typography variant="body2" color="text.secondary">還沒有登記</Typography>}
+              <Stack divider={<Box sx={{ borderTop: 1, borderColor: 'divider' }} />}>
+                {winners.map(p => (
+                  <Stack key={p.no} direction="row" spacing={1} sx={{ alignItems: 'center', py: 0.5 }}>
+                    <Typography color="text.secondary" sx={{ width: 72, flexShrink: 0 }}>第 {p.no} 項</Typography>
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography component="span" sx={{ fontWeight: 700 }}>{p.winnerName ?? '（查無姓名）'}</Typography>
+                      <Typography component="span" variant="body2" color="text.secondary" sx={{ ml: 1 }}>{p.winner}　{p.winnerDept}</Typography>
+                    </Box>
+                    {p.claimedAt !== null
+                      ? <Chip size="small" color="success" label="已領" />
+                      : <Button size="small" color="error" onClick={() => setUndo(p)}>撤銷</Button>}
+                  </Stack>
+                ))}
+              </Stack>
+            </Paper>
+          )}
+        </Box>
       </Container>
 
       <ConfirmDialog
