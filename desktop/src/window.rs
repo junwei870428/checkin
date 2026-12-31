@@ -2,11 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use tao::dpi::LogicalSize;
+use tao::dpi::{LogicalSize, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
-use tao::platform::windows::WindowExtWindows;
-use tao::window::{Fullscreen, Window, WindowBuilder};
+use tao::platform::windows::{IconExtWindows, WindowExtWindows};
+use tao::window::{Fullscreen, Icon, Window, WindowBuilder};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow;
@@ -43,6 +43,13 @@ fn other_screen<M: PartialEq>(mut screens: impl Iterator<Item = M>, main: Option
     screens.find(|s| Some(s) != main)
 }
 
+/// 標題列與工作列的圖示，依螢幕縮放比例取對應的大小才不會模糊
+fn set_icon(window: &Window) {
+    let icon = |size: f64| Icon::from_resource(1, Some(PhysicalSize::new(size, size).cast())).ok();
+    window.set_window_icon(icon(16.0 * window.scale_factor()));
+    window.set_taskbar_icon(icon(32.0 * window.scale_factor()));
+}
+
 /// 開啟主視窗，關閉主視窗就結束程式
 pub fn run(origin: String, data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let events = EventLoopBuilder::<Ask>::with_user_event().build();
@@ -51,6 +58,7 @@ pub fn run(origin: String, data_dir: &Path) -> Result<(), Box<dyn std::error::Er
         .with_inner_size(LogicalSize::new(1280, 800))
         .with_maximized(true)
         .build(&events)?;
+    set_icon(&window);
     // 預設會寫在執行檔旁邊，隨身碟或唯讀資料夾會失敗
     let mut context = WebContext::new(Some(data_dir.join("webview")));
     let (proxy, downloads) = (events.create_proxy(), events.create_proxy());
@@ -135,6 +143,7 @@ fn open_board(
         None => builder.with_title("得獎看板（只找到一個螢幕，接投影機要按 Win+P 選「延伸」）"),
     }
     .build(target)?;
+    set_icon(&window);
     let proxy = proxy.clone();
     let view = WebViewBuilder::new_with_web_context(context)
         .with_url(url)
