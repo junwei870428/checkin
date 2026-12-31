@@ -96,19 +96,12 @@ RETURNING no
 全部完成才算交付。PR 只是審查與合併的單位，不是產品階段。
 
 ```text
-線上版   A1 登記 API ── A4 得獎名單 ── A2 名額設定 ── A3 登記畫面
-         A5 看板隱藏待領獎
-
-單機版   D1 骨架與測試轉接 ─┬─ D2 活動與員工
-                          ├─ D3 報到與領獎
-                          ├─ D4 獎項與報表（等 A1、A4）
-                          ├─ D5 看板（等 A5）
-                          └─ D6 單機版畫面（等 A3）
-         D7 視窗與發布（等 D2 到 D6）── D8 手冊與全程演練
+A1 登記 API ─ A4 得獎名單 ─ A2 名額設定 ─ A3 登記畫面 ─ A5 看板隱藏待領獎
+  ─ D1 骨架與測試轉接 ─ D2 活動與員工 ─ D3 報到與領獎 ─ D4 獎項與報表 ─ D5 看板
+  ─ D6 單機版畫面 ─ D7 視窗與發布 ─ D8 手冊與全程演練
 ```
 
-- A1、A5、D1 互不相依，可以同時從 `main` 開始。
-- D2 到 D5 各自新增 `desktop/src/` 的檔案，並在 `lib.rs` 註冊路由。
+- 排成一條，由左往右依序合併。D4 到 D6 要用到 A 系列的程式，分開排會讓每個 PR 夾帶別人的改動。
 - A2、A3、A5、D6、D7 會改變操作方式，合併前要由你看過 E2E 對照圖或實機畫面。
 - 合併到 `main` 會自動部署線上版。每次合併 A 系列之前，先走 GLPI 變更流程。
 
@@ -189,7 +182,7 @@ RETURNING no
 
 ## A5 看板可以隱藏「待領獎」
 
-分支 `feat/board-hide-pending`，base `main`。
+分支 `feat/board-hide-pending`，base A3。
 
 - [x] 相依：無
 - [x] 檔案：`src/shared/board.ts`、`BoardWidgets.tsx`、`BoardThemeDialog.tsx`、`BoardPage.tsx`、`tests/board.test.ts`
@@ -204,7 +197,7 @@ RETURNING no
 
 ## D1 單機版骨架與測試轉接
 
-分支 `feat/desktop-core`，base `main`。
+分支 `feat/desktop-core`，base A5。
 
 - [x] 相依：無
 - [x] 檔案：新增 `desktop/`（`src/lib.rs`、`main.rs`、`db.rs`、`error.rs`、`scope.rs`、`events.rs`）、`vitest.desktop.config.ts`、`tests/helpers/desktop*.ts`；修改 `tests/helpers/d1.ts`、`package.json`、`.github/workflows/ci.yml`
@@ -224,37 +217,37 @@ RETURNING no
 
 分支 `feat/desktop-events`，base D1。
 
-- [ ] 相依：D1
-- [ ] 加入操作的人與現在時間。`Actor` 是列舉：`Local` 或 `Staff { event_id, account, holder }`，正式版只會產生 `Local`
-- [ ] 第一次啟動時建立本機使用者，活動與操作紀錄都記在這個使用者
-- [ ] 檔案：`desktop/src/events.rs`、`employees.rs`、`audit.rs`
-- [ ] 移植 `events.ts`、`employees.ts`、`audit.ts`，不含更換承辦人、識別證登入與延長保存
+- [x] 相依：D1
+- [x] 加入操作的人與現在時間。操作的人是使用者編號，正式版固定是本機使用者。原本規劃的 `Actor` 列舉沒有需要，報到人員帳號只有測試會用到
+- [x] 第一次啟動時建立本機使用者，活動與操作紀錄都記在這個使用者
+- [x] 檔案：`desktop/src/events.rs`、`employees.rs`、`audit.rs`
+- [x] 移植 `events.ts`、`employees.ts`、`audit.ts`，不含更換承辦人、識別證登入與延長保存
 
 驗證：
 
-- [ ] Unit：`p2-employees`、`p3-events`、`events-get`、`event-logs`、`extend-event` 在 `npm run test:desktop` 通過，跳過的案例都有原因
-- [ ] Live：匯入實際格式的員工 Excel，建立活動並設定四種參加範圍，人數跟線上版相同
-- [ ] Perf：匯入 5,000 名員工，先量本機 `wrangler dev` 當基線，比基線慢就不通過
+- [x] Unit：`p2-employees`、`p3-events`、`events-get`、`event-logs`、`extend-event` 在 `npm run test:desktop` 通過，跳過的案例都有原因
+- [x] Live：匯入實際格式的員工 Excel，建立活動並設定四種參加範圍，人數跟線上版相同
+- [x] Perf：匯入 5,000 名員工，先量本機 `wrangler dev` 當基線，比基線慢就不通過。實測約 80 毫秒，基線約 123 毫秒
 
 ## D3 報到、紀念品與領獎
 
-分支 `feat/desktop-checkin`，base D1。
+分支 `feat/desktop-checkin`，base D2。
 
-- [ ] 相依：D1
-- [ ] 檔案：`desktop/src/scan.rs`、`desktop/src/checkin.rs`
-- [ ] `decide_scan` 是純函式，回傳 `ScanDecision` 列舉，與 `scan.ts` 一對一
-- [ ] 移植掃描、撤銷、名單與已通過清單
+- [x] 相依：D2
+- [x] 檔案：`desktop/src/scan.rs`、`desktop/src/checkin.rs`
+- [x] `decide_scan` 是純函式，回傳 `Decision` 列舉，與 `scan.ts` 一對一
+- [x] 移植掃描、撤銷、名單與已通過清單
 
 驗證：
 
-- [ ] Unit：`p4-checkin-routes` 與 `gifts` 在 `npm run test:desktop` 通過。`p4-scan.test.ts` 的案例匯出成 JSON，兩邊都執行
-- [ ] Unit：Rust 並行測試，20 個請求搶 10 份紀念品，剛好 10 份發出
+- [x] Unit：`p4-checkin-routes` 與 `gifts` 在 `npm run test:desktop` 通過。`p4-scan.test.ts` 的案例匯出成 JSON，兩邊都執行
+- [x] Unit：Rust 並行測試，20 個請求搶 10 份紀念品，剛好 10 份發出
 - [ ] Live：報到、領紀念品、領獎各刷一次，再各重複刷一次，訊息跟線上版相同
-- [ ] Perf：10,000 名員工時掃描 200 次，95% 超過 50 毫秒就不通過
+- [x] Perf：10,000 名員工時掃描 200 次，95% 超過 50 毫秒就不通過。實測報到 13.8 毫秒、紀念品 10.3 毫秒
 
 ## D4 獎項與報表
 
-分支 `feat/desktop-prizes-reports`，base D1。
+分支 `feat/desktop-prizes-reports`，base D3。
 
 - [ ] 相依：D1、A1、A4
 - [ ] 檔案：`desktop/src/prizes.rs`、`reports.rs`
@@ -269,7 +262,7 @@ RETURNING no
 
 ## D5 得獎看板
 
-分支 `feat/desktop-board`，base D1。
+分支 `feat/desktop-board`，base D4。
 
 - [ ] 相依：D1、A5
 - [ ] 檔案：`desktop/src/board.rs`、`desktop/src/board.rs`
@@ -283,7 +276,7 @@ RETURNING no
 
 ## D6 單機版畫面
 
-分支 `feat/desktop-ui`，base D1。
+分支 `feat/desktop-ui`，base D5。
 
 - [ ] 相依：D1、A3
 - [ ] 檔案：新增 `src/web/desktop.ts`；修改 `App.tsx`、`AdminLayout.tsx`、`EventDetailPage.tsx`、`EventsPage.tsx`、`SettingsTab.tsx`、`BoardLinkButton.tsx`、`main.tsx`
@@ -302,7 +295,7 @@ RETURNING no
 
 ## D7 視窗與發布
 
-分支 `feat/desktop-window`，base `main`，等 D2 到 D6 合併。
+分支 `feat/desktop-window`，base D6。
 
 - [ ] 相依：D2 到 D6
 - [ ] 檔案：`desktop/src/window.rs`、`main.rs`、新增 `.github/workflows/desktop-release.yml`
@@ -327,7 +320,7 @@ RETURNING no
 
 ## D8 使用手冊與全程演練
 
-分支 `docs/desktop-manual`，base `main`，等 D7 合併。
+分支 `docs/desktop-manual`，base D7。
 
 - [ ] 相依：A1 到 D7
 - [ ] 檔案：`docs/manual/content.mjs`、`capture.mjs`
