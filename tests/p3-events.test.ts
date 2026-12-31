@@ -108,6 +108,23 @@ describe('POST /api/events', () => {
     ]);
   });
 
+  it('摸彩活動只有領獎關卡，不用入場報到；登記後可以直接領獎，儲存設定不會多出報到關卡', async () => {
+    const s = await setup();
+    const req = <T>(method: string, path: string, body?: unknown) => call<T>(s.env, method, `/api${path}`, { cookie: s.owner.cookie, body });
+    const { id } = (await req<{ id: string }>('POST', '/events', { ...body(), startAt: Date.now() - HOUR, lottery: true })).json;
+    const d = await detail(s, id);
+    expect(d.stations.map(x => [x.name, x.kind, x.requireCheckin, x.giftMode])).toEqual([['摸彩領獎', 'gift', false, 'prize']]);
+
+    const station = `/events/${id}/stations/${d.stations[0].id}`;
+    expect((await req('PUT', `${station}/prizes`, { prizes: [{ no: 1, name: '頭獎', winner: null }] })).status).toBe(200);
+    expect((await req('POST', `${station}/winners`, { name: '頭獎', code: '001' })).status).toBe(200);
+    const scan = await req<ScanResponse>('POST', `/events/${id}/checkin/scan`, { stationId: d.stations[0].id, code: '001' });
+    expect(scan.json).toMatchObject({ status: 'ok', prize: { no: 1, name: '頭獎' } });
+
+    expect((await req('PUT', `/events/${id}`, await putBody(s, id))).status).toBe(200);
+    expect((await detail(s, id)).stations).toHaveLength(1);
+  });
+
   it('代碼已被使用時回 400 並說明', async () => {
     const s = await setup();
     await seedEvent(s.env, { ownerId: s.other.id, code: 'SPRING' });

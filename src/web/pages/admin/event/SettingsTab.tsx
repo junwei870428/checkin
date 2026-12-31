@@ -2,7 +2,7 @@ import SaveIcon from '@mui/icons-material/Save';
 import { Alert, Box, Button, FormControlLabel, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useRef, useState } from 'react';
 import { canExtend, eventPhase, STAFF_GRACE_HOURS, STAFF_GRACE_MS, type EventDetail, type Scope } from '../../../../shared/event';
-import { END_IN_PAST, EXTEND_IN_PAST, NAME_MAX, START_HINT, type UpdateEventBody } from '../../../../shared/events-admin';
+import { END_IN_PAST, EXTEND_IN_PAST, NAME_MAX, startHint, type UpdateEventBody } from '../../../../shared/events-admin';
 import { api, ApiError } from '../../../api';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { useNotify } from '../../../components/notify';
@@ -99,7 +99,7 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
             error={!draft.name.trim()} slotProps={{ htmlInput: { maxLength: NAME_MAX } }} />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
             <TextField label="開始時間" type="datetime-local" fullWidth disabled={ended} value={draft.start}
-              onChange={e => setDraft({ ...draft, start: e.target.value })} helperText={ended ? undefined : START_HINT}
+              onChange={e => setDraft({ ...draft, start: e.target.value })} helperText={ended ? undefined : startHint(!event.stations.some(s => s.kind === 'checkin'))}
               slotProps={{ inputLabel: { shrink: true } }} />
             <TextField label="結束時間" type="datetime-local" fullWidth disabled={ended && !extendable} value={draft.end}
               onChange={e => setDraft({ ...draft, end: e.target.value })} error={endPast || (!endKept && endAt <= startAt)}

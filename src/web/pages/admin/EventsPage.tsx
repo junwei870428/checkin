@@ -1,11 +1,11 @@
 import AddIcon from '@mui/icons-material/Add';
 import {
-  Alert, Box, Button, CardActionArea, Dialog, DialogActions, DialogContent, DialogTitle, Paper, Stack, TextField, Typography,
+  Alert, Box, Button, CardActionArea, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Stack, TextField, Typography,
 } from '@mui/material';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { eventPhase, STAFF_GRACE_HOURS } from '../../../shared/event';
-import { CODE_RE, NAME_MAX, START_HINT, type CreateEventBody, type EventListItem } from '../../../shared/events-admin';
+import { CODE_RE, NAME_MAX, startHint, type CreateEventBody, type EventListItem } from '../../../shared/events-admin';
 import { api, ApiError } from '../../api';
 import { EventStatusChip } from '../../components/EventStatusChip';
 import { Loading } from '../../components/Loading';
@@ -78,7 +78,7 @@ function initialForm() {
   const s = new Date();
   s.setMinutes(0, 0, 0);
   s.setHours(s.getHours() + 1);
-  return { name: '', code: '', start: toLocalInput(s.getTime()), end: toLocalInput(s.getTime() + 4 * 3600_000) };
+  return { lottery: false, name: '', code: '', start: toLocalInput(s.getTime()), end: toLocalInput(s.getTime() + 4 * 3600_000) };
 }
 
 function CreateEventDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -106,10 +106,10 @@ function CreateEventDialog({ open, onClose }: { open: boolean; onClose: () => vo
     setError('');
     setCodeError('');
     try {
-      const body: CreateEventBody = { name: f.name.trim(), code: f.code, startAt, endAt };
+      const body: CreateEventBody = { name: f.name.trim(), code: f.code, startAt, endAt, lottery: f.lottery };
       const r = await api.post<{ id: string }>('/events', body);
       notify('已建立活動', 'success');
-      navigate(`/admin/events/${encodeURIComponent(r.id)}?tab=settings`);
+      navigate(`/admin/events/${encodeURIComponent(r.id)}?tab=${f.lottery ? 'prizes' : 'settings'}`);
     } catch (x) {
       if (x instanceof ApiError && x.code === 'code_taken') setCodeError(x.message);
       else setError(x instanceof ApiError ? x.message : '建立失敗，請稍後再試');
@@ -124,6 +124,10 @@ function CreateEventDialog({ open, onClose }: { open: boolean; onClose: () => vo
         <DialogTitle>建立活動</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
+            <TextField select label="活動類型" value={f.lottery ? 'lottery' : 'checkin'} onChange={e => setF({ ...f, lottery: e.target.value === 'lottery' })}>
+              <MenuItem value="checkin">報到活動</MenuItem>
+              <MenuItem value="lottery">摸彩活動（不用入場報到）</MenuItem>
+            </TextField>
             <TextField label="活動名稱" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder="例如 2027 春酒"
               slotProps={{ htmlInput: { maxLength: NAME_MAX } }} />
             <TextField
@@ -135,14 +139,18 @@ function CreateEventDialog({ open, onClose }: { open: boolean; onClose: () => vo
             />
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
               <TextField label="開始時間" type="datetime-local" fullWidth value={f.start} onChange={e => setF({ ...f, start: e.target.value })}
-                helperText={START_HINT}
+                helperText={startHint(f.lottery)}
                 slotProps={{ inputLabel: { shrink: true } }} />
               <TextField label="結束時間" type="datetime-local" fullWidth value={f.end} onChange={e => setF({ ...f, end: e.target.value })}
                 error={!!f.end && !!f.start && endAt <= startAt}
-                helperText={DESKTOP ? '結束後仍然可以刷卡補登與領獎' : `時間一到，報到會關閉；報到人員帳號再過 ${STAFF_GRACE_HOURS} 小時失效，這段時間只能上傳離線紀錄`}
+                helperText={DESKTOP ? '結束後仍然可以刷卡補登與領獎' : f.lottery ? '填領獎的最後一天，時間一到就不能再刷卡領獎' : `時間一到，報到會關閉；報到人員帳號再過 ${STAFF_GRACE_HOURS} 小時失效，這段時間只能上傳離線紀錄`}
                 slotProps={{ inputLabel: { shrink: true } }} />
             </Stack>
-            <Alert severity="info">建立後預設有「入場報到」和「領取禮品」兩個關卡，參加範圍為全公司，可以在活動設定裡修改。</Alert>
+            <Alert severity="info">
+              {f.lottery
+                ? '只登記得獎人與領獎，沒有入場報到。建立後就可以設定獎項與名額，參加範圍為全公司，可以在活動設定裡修改。'
+                : '建立後預設有「入場報到」和「領取禮品」兩個關卡，參加範圍為全公司，可以在活動設定裡修改。'}
+            </Alert>
             {error && <Alert severity="error">{error}</Alert>}
           </Stack>
         </DialogContent>

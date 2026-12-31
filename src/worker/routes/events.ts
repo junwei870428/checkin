@@ -32,9 +32,10 @@ const LIST_COLUMNS = `${EVENT_COLUMNS}, (SELECT u.name FROM users u WHERE u.id =
 type ListRow = EventRow & { owner_name: string };
 
 const DEFAULT_STATIONS = [
-  { name: '入場報到', kind: 'checkin', requireCheckin: 0 },
-  { name: '領取禮品', kind: 'gift', requireCheckin: 1 },
+  { name: '入場報到', kind: 'checkin', requireCheckin: 0, giftMode: 'souvenir' },
+  { name: '領取禮品', kind: 'gift', requireCheckin: 1, giftMode: 'souvenir' },
 ] as const;
+const LOTTERY_STATIONS = [{ name: '摸彩領獎', kind: 'gift', requireCheckin: 0, giftMode: 'prize' }] as const;
 
 const bad = (c: Context, message: string) => apiError(c, 400, 'bad_request', message);
 const stale = (c: Context) => apiError(c, 409, 'stale', '活動設定已被其他人或其他裝置修改，請重新整理後再改');
@@ -89,7 +90,7 @@ function parseCreate(b: any, now: number): CreateEventBody | string {
   const t = parseTimes(b);
   if (typeof t === 'string') return t;
   if (t.endAt <= now) return '結束時間必須晚於現在';
-  return { name, code, ...t };
+  return { name, code, ...t, lottery: b.lottery === true };
 }
 
 function uniqStrings(v: unknown, max: number): string[] | null {
@@ -311,9 +312,9 @@ export const eventRoutes = new Hono<AppEnv>()
           `INSERT INTO events (id, name, code, owner_id, start_at, end_at, rehearsal, scope_type, scope_values, created_at)
            VALUES (?, ?, ?, ?, ?, ?, 0, 'all', '[]', ?)`,
         ).bind(id, b.name, b.code, c.get('auth').id, b.startAt, b.endAt, now),
-        ...DEFAULT_STATIONS.map((s, i) =>
-          db.prepare('INSERT INTO stations (id, event_id, name, kind, require_checkin, sort_order) VALUES (?, ?, ?, ?, ?, ?)')
-            .bind(newId(), id, s.name, s.kind, s.requireCheckin, i),
+        ...(b.lottery ? LOTTERY_STATIONS : DEFAULT_STATIONS).map((s, i) =>
+          db.prepare('INSERT INTO stations (id, event_id, name, kind, require_checkin, sort_order, gift_mode) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .bind(newId(), id, s.name, s.kind, s.requireCheckin, i, s.giftMode),
         ),
       ]);
     } catch (e) {

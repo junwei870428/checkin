@@ -25,8 +25,8 @@ export const toDraftStation = (s: StationDetail): DraftStation => ({
   giftMode: s.giftMode, giftQuantity: s.giftQuantity === null ? '' : String(s.giftQuantity),
 });
 
-const newGiftStation = (): DraftStation =>
-  ({ key: `new-${++seq}`, name: '領取紀念品', kind: 'gift', requireCheckin: true, giftMode: 'souvenir', giftQuantity: '' });
+const newGiftStation = (requireCheckin: boolean): DraftStation =>
+  ({ key: `new-${++seq}`, name: '領取紀念品', kind: 'gift', requireCheckin, giftMode: 'souvenir', giftQuantity: '' });
 
 /** 數量欄位：留空為 null（不限），格式錯誤為 undefined */
 export function parseQuantity(v: string): number | null | undefined {
@@ -38,6 +38,7 @@ export function parseQuantity(v: string): number | null | undefined {
 
 export function StationsEditor({ stations, onChange }: { stations: DraftStation[]; onChange: (s: DraftStation[]) => void }) {
   const set = (key: string, patch: Partial<DraftStation>) => onChange(stations.map(s => (s.key === key ? { ...s, ...patch } : s)));
+  const hasCheckin = stations.some(s => s.kind === 'checkin');
   return (
     <Paper variant="outlined" sx={{ p: 3 }}>
       <Typography sx={{ fontWeight: 700, mb: 0.5 }}>關卡</Typography>
@@ -70,9 +71,9 @@ export function StationsEditor({ stations, onChange }: { stations: DraftStation[
             {s.kind === 'gift' && s.giftMode === 'draw' && (
               <Typography variant="body2" color="text.secondary">獎項清單在「獎項」分頁設定，刷卡時輸入扭蛋編號</Typography>
             )}
-            {s.kind === 'gift'
-              ? <FormControlLabel control={<Switch checked={s.requireCheckin} onChange={e => set(s.key, { requireCheckin: e.target.checked })} />} label="需先完成入場報到" />
-              : <Typography variant="body2" color="text.secondary">入場報到關卡</Typography>}
+            {s.kind === 'checkin' && <Typography variant="body2" color="text.secondary">入場報到關卡</Typography>}
+            {s.kind === 'gift' && hasCheckin
+              && <FormControlLabel control={<Switch checked={s.requireCheckin} onChange={e => set(s.key, { requireCheckin: e.target.checked })} />} label="需先完成入場報到" />}
             <Box sx={{ flex: 1 }} />
             {s.kind === 'gift' && (
               <Tooltip title="刪除關卡">
@@ -82,7 +83,7 @@ export function StationsEditor({ stations, onChange }: { stations: DraftStation[
           </Stack>
         ))}
         <Box>
-          <Button startIcon={<AddIcon />} disabled={stations.length >= MAX_STATIONS} onClick={() => onChange([...stations, newGiftStation()])}>
+          <Button startIcon={<AddIcon />} disabled={stations.length >= MAX_STATIONS} onClick={() => onChange([...stations, newGiftStation(hasCheckin)])}>
             新增領取關卡
           </Button>
         </Box>

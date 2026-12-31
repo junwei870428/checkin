@@ -69,7 +69,7 @@ export default function EventDetailPage() {
     setBusy(true);
     try {
       await api.post(`/events/${encodeURIComponent(id)}/open-now`);
-      notify('已提早開放報到，現在開始刷的都是正式紀錄', 'success');
+      notify('已提早開放，現在開始刷的都是正式紀錄', 'success');
       setEvent(null);
       reload();
     } catch (e) {
@@ -99,6 +99,7 @@ export default function EventDetailPage() {
   if (!event) return error ? <>{back}<Alert severity="error">{error}</Alert></> : <Loading />;
 
   const hasPrizes = event.stations.some(s => s.kind === 'gift' && isPrizeMode(s.giftMode));
+  const verb = event.stations.some(s => s.kind === 'checkin') ? '報到' : '領獎';
   const tabs = TABS.filter(t => t.value !== 'prizes' || hasPrizes);
   const tab = tabs.find(t => t.value === params.get('tab')) ?? tabs[0];
   const now = Date.now();
@@ -125,11 +126,11 @@ export default function EventDetailPage() {
           size="small"
           startIcon={<QrCodeScannerIcon />}
         >
-          {DESKTOP ? '掃描報到與領獎' : ended ? '補登／上傳離線紀錄' : '掃描報到'}
+          {DESKTOP && verb === '報到' ? '掃描報到與領獎' : !DESKTOP && ended ? '補登／上傳離線紀錄' : `掃描${verb}`}
         </Button>
         {(phase === 'not_started' || phase === 'rehearsal') && (
           <Button variant="contained" color="warning" size="small" startIcon={<LockOpenIcon />} disabled={busy} onClick={() => setOpenAsk(true)}>
-            提早開放報到
+            提早開放{verb}
           </Button>
         )}
       </Stack>
@@ -143,7 +144,7 @@ export default function EventDetailPage() {
         </Alert>
       )}
       {phase === 'rehearsal' && event.startAt - now <= DAY_MS && (
-        <Alert severity="warning" sx={{ mt: 2 }}>{rehearsalWarning(event.startAt, '請按「提早開放報到」')}</Alert>
+        <Alert severity="warning" sx={{ mt: 2 }}>{rehearsalWarning(event.startAt, `請按「提早開放${verb}」`)}</Alert>
       )}
       {endNotice && (
         <Alert
@@ -176,8 +177,8 @@ export default function EventDetailPage() {
         {tabs.map(t => <Tab key={t.value} value={t.value} label={t.label} />)}
       </Tabs>
       <tab.Panel event={event} reload={reload} />
-      <ConfirmDialog open={openAsk} title="提早開放報到？" confirmText="立即開放"
-        body="正式報到立即開始，演練模式關閉；已有的演練紀錄不會自動變成正式紀錄。開始時間會改成現在，結束時間不變。需要的話，開放後可以到「活動設定」的進階操作把演練紀錄轉為正式。"
+      <ConfirmDialog open={openAsk} title={`提早開放${verb}？`} confirmText="立即開放"
+        body={`正式${verb}立即開始，演練模式關閉；已有的演練紀錄不會自動變成正式紀錄。開始時間會改成現在，結束時間不變。需要的話，開放後可以到「活動設定」的進階操作把演練紀錄轉為正式。`}
         onClose={() => setOpenAsk(false)} onConfirm={() => void openNow()} />
       <ConfirmDialog open={extendAsk} title="延長保存這場活動的資料？" confirmText="延長保存"
         body={`刪除日期會改成 ${fmtDate(deleteAt({ ...event, retentionExtended: true }))}（活動結束後 30 天）。每場活動只能延長一次，延長後不能取消。`}

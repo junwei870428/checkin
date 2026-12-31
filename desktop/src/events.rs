@@ -258,10 +258,16 @@ pub async fn create(cx: Cx, Body(b): Body) -> Result<(StatusCode, Json<Value>), 
              VALUES (?, ?, ?, ?, ?, ?, 0, 'all', '[]', ?)",
             (&id, &name, &code, &cx.actor_id, start_at, end_at, cx.now),
         )?;
-        for (i, (name, kind, require_checkin)) in [("入場報到", "checkin", false), ("領取禮品", "gift", true)].into_iter().enumerate() {
+        // 摸彩活動只有領獎關卡，沒有入場報到
+        let stations: &[_] = if b["lottery"] == true {
+            &[("摸彩領獎", "gift", false, "prize")]
+        } else {
+            &[("入場報到", "checkin", false, "souvenir"), ("領取禮品", "gift", true, "souvenir")]
+        };
+        for (i, (name, kind, require_checkin, gift_mode)) in stations.iter().enumerate() {
             c.execute(
-                "INSERT INTO stations (id, event_id, name, kind, require_checkin, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
-                (new_id(c)?, &id, name, kind, require_checkin, i),
+                "INSERT INTO stations (id, event_id, name, kind, require_checkin, sort_order, gift_mode) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (new_id(c)?, &id, name, kind, require_checkin, i, gift_mode),
             )?;
         }
         cx.audit(c, "event_create", &label(&name, &code), Some(&id))?;
