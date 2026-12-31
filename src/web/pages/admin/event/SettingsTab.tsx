@@ -6,6 +6,7 @@ import { END_IN_PAST, EXTEND_IN_PAST, NAME_MAX, START_HINT, type UpdateEventBody
 import { api, ApiError } from '../../../api';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { useNotify } from '../../../components/notify';
+import { DESKTOP } from '../../../desktop';
 import { fmtHM, fromLocalInput, toLocalInput } from '../../../format';
 import type { EventTabProps } from '../EventDetailPage';
 import { AdvancedActions } from './settings/AdvancedActions';
@@ -111,7 +112,7 @@ export default function SettingsTab({ event, reload }: EventTabProps) {
                 : `活動已結束超過 ${STAFF_GRACE_HOURS} 小時，開始與結束時間不能再修改。`}
             </Typography>
           )}
-          <Typography variant="body2" color="text.secondary">帳號代碼：{event.code}（建立後不能修改）</Typography>
+          <Typography variant="body2" color="text.secondary">{DESKTOP ? '活動代碼' : '帳號代碼'}：{event.code}（建立後不能修改）</Typography>
         </Stack>
       </Paper>
 

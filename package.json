@@ -5,6 +5,7 @@
     "dev:web": "vite",
     "dev:api": "wrangler dev",
     "build": "vite build",
+    "build:desktop": "vite build --mode desktop --outDir dist/desktop",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "test": "vitest run",
     "test:desktop": "vitest run --config vitest.desktop.config.ts",

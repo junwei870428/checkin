@@ -15,6 +15,7 @@ import { EventStatusChip } from '../../components/EventStatusChip';
 import { Loading } from '../../components/Loading';
 import { useNotify } from '../../components/notify';
 import { useTick } from '../../components/useTick';
+import { DESKTOP } from '../../desktop';
 import { fmtDate, fmtDT, fmtEventTime, fmtHM } from '../../format';
 import { ChangeOwnerButton } from './event/ChangeOwnerButton';
 import LogsTab from './event/LogsTab';
@@ -36,7 +37,7 @@ const TABS = [
   { value: 'staff', label: '報到人員帳號', Panel: StaffTab },
   { value: 'logs', label: '紀錄', Panel: LogsTab },
   { value: 'settings', label: '活動設定', Panel: SettingsTab },
-];
+].filter(t => !DESKTOP || t.value !== 'staff');
 
 const DAY_MS = 86_400_000;
 
@@ -108,7 +109,7 @@ export default function EventDetailPage() {
   const endNotice = endingSoon(event, now)
     ? `活動將在 ${fmtHM(event.endAt)} 結束，需要延長請到「活動設定」修改結束時間`
     : canExtend(event, now)
-      ? `可在 ${fmtHM(event.endAt + STAFF_GRACE_MS)} 前延長結束時間，延長後報到手機約一分鐘內會自動恢復，不用重新登入`
+      ? `可在 ${fmtHM(event.endAt + STAFF_GRACE_MS)} 前延長結束時間${DESKTOP ? '' : '，延長後報到手機約一分鐘內會自動恢復，不用重新登入'}`
       : '';
   const openTab = (v: string) => { setParams({ tab: v }, { replace: true }); reload(); };
   return (
@@ -124,7 +125,7 @@ export default function EventDetailPage() {
           size="small"
           startIcon={<QrCodeScannerIcon />}
         >
-          {ended ? '補登／上傳離線紀錄' : '掃描報到'}
+          {DESKTOP ? '掃描報到與領獎' : ended ? '補登／上傳離線紀錄' : '掃描報到'}
         </Button>
         {(phase === 'not_started' || phase === 'rehearsal') && (
           <Button variant="contained" color="warning" size="small" startIcon={<LockOpenIcon />} disabled={busy} onClick={() => setOpenAsk(true)}>
@@ -133,8 +134,8 @@ export default function EventDetailPage() {
         )}
       </Stack>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-        <Typography variant="body2" color="text.secondary">{fmtEventTime(event)}｜承辦人 {event.ownerName}</Typography>
-        {me?.type === 'user' && me.role === 'admin' && <ChangeOwnerButton event={event} reload={reload} />}
+        <Typography variant="body2" color="text.secondary">{fmtEventTime(event)}{!DESKTOP && `｜承辦人 ${event.ownerName}`}</Typography>
+        {!DESKTOP && me?.type === 'user' && me.role === 'admin' && <ChangeOwnerButton event={event} reload={reload} />}
       </Stack>
       {pending > 0 && (
         <Alert severity="warning" sx={{ mt: 2 }} action={<Button component={Link} to={scanPath} color="inherit" size="small">前往掃描畫面</Button>}>
@@ -153,7 +154,8 @@ export default function EventDetailPage() {
           {endNotice}
         </Alert>
       )}
-      {ended && (
+      {DESKTOP && ended && <Alert severity="info" sx={{ mt: 2 }}>活動已結束，仍然可以刷卡補登與領獎，紀錄的時間是刷卡當下的時間。</Alert>}
+      {!DESKTOP && ended && (
         <Alert
           severity="warning"
           sx={{ mt: 2 }}

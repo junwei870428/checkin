@@ -10,6 +10,7 @@ import { api, ApiError } from '../../api';
 import { EventStatusChip } from '../../components/EventStatusChip';
 import { Loading } from '../../components/Loading';
 import { useNotify } from '../../components/notify';
+import { DESKTOP } from '../../desktop';
 import { fmtDate, fmtEventTime, fromLocalInput, toLocalInput } from '../../format';
 
 export default function EventsPage() {
@@ -33,7 +34,7 @@ export default function EventsPage() {
       {!events && !error && <Loading />}
       {events?.length === 0 && (
         <Paper variant="outlined" sx={{ p: 4, textAlign: 'center' }}>
-          <Typography>還沒有活動。建立第一場活動後，再設定參加範圍、關卡和報到人員帳號。</Typography>
+          <Typography>還沒有活動。建立第一場活動後，再設定參加範圍{DESKTOP ? '和關卡' : '、關卡和報到人員帳號'}。</Typography>
         </Paper>
       )}
       <Stack spacing={1.5}>
@@ -54,8 +55,8 @@ function EventCard({ event: e }: { event: EventListItem }) {
               <Typography variant="h6" sx={{ fontWeight: 700 }}>{e.name}</Typography>
               <EventStatusChip event={e} />
             </Stack>
-            <Typography variant="body2" color="text.secondary">{fmtEventTime(e)}｜帳號代碼 {e.code}｜承辦人 {e.ownerName}</Typography>
-            {eventPhase(e, Date.now()) === 'ended' && (
+            <Typography variant="body2" color="text.secondary">{fmtEventTime(e)}{!DESKTOP && `｜帳號代碼 ${e.code}｜承辦人 ${e.ownerName}`}</Typography>
+            {!DESKTOP && eventPhase(e, Date.now()) === 'ended' && (
               <Typography variant="body2" color="warning.main" sx={{ mt: 0.5 }}>資料將於 {fmtDate(e.deleteAt)} 自動刪除</Typography>
             )}
           </Box>
@@ -126,11 +127,11 @@ function CreateEventDialog({ open, onClose }: { open: boolean; onClose: () => vo
             <TextField label="活動名稱" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder="例如 2027 春酒"
               slotProps={{ htmlInput: { maxLength: NAME_MAX } }} />
             <TextField
-              label="帳號代碼"
+              label={DESKTOP ? '活動代碼' : '帳號代碼'}
               value={f.code}
               onChange={e => { setCodeError(''); setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) }); }}
               error={!!codeError}
-              helperText={codeError || '2 到 8 碼英數字，建立後不能修改。報到人員帳號會以它開頭，例如 SPRING-01'}
+              helperText={codeError || (DESKTOP ? '2 到 8 碼英數字，建立後不能修改，例如 SPRING' : '2 到 8 碼英數字，建立後不能修改。報到人員帳號會以它開頭，例如 SPRING-01')}
             />
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
               <TextField label="開始時間" type="datetime-local" fullWidth value={f.start} onChange={e => setF({ ...f, start: e.target.value })}
@@ -138,7 +139,7 @@ function CreateEventDialog({ open, onClose }: { open: boolean; onClose: () => vo
                 slotProps={{ inputLabel: { shrink: true } }} />
               <TextField label="結束時間" type="datetime-local" fullWidth value={f.end} onChange={e => setF({ ...f, end: e.target.value })}
                 error={!!f.end && !!f.start && endAt <= startAt}
-                helperText={`時間一到，報到會關閉；報到人員帳號再過 ${STAFF_GRACE_HOURS} 小時失效，這段時間只能上傳離線紀錄`}
+                helperText={DESKTOP ? '結束後仍然可以刷卡補登與領獎' : `時間一到，報到會關閉；報到人員帳號再過 ${STAFF_GRACE_HOURS} 小時失效，這段時間只能上傳離線紀錄`}
                 slotProps={{ inputLabel: { shrink: true } }} />
             </Stack>
             <Alert severity="info">建立後預設有「入場報到」和「領取禮品」兩個關卡，參加範圍為全公司，可以在活動設定裡修改。</Alert>

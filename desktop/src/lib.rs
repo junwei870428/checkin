@@ -14,13 +14,14 @@ mod request;
 mod scan;
 mod scope;
 mod theme;
+mod web;
 
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST, ORIGIN, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch, post, put};
+use axum::routing::{any, delete, get, patch, post, put};
 use axum::Router;
 
 use db::Db;
@@ -109,7 +110,9 @@ pub fn router(app: App) -> Router {
         .route("/api/employees/import/preview", post(employees::import_preview))
         .route("/api/employees/import/commit", post(employees::import_commit))
         .route("/api/audit-logs", get(audit::list))
-        .fallback(|| async { ApiError::not_found("找不到這個 API") });
+        .route("/api/me", get(local_user))
+        .route("/api/{*path}", any(|| async { ApiError::not_found("找不到這個 API") }))
+        .fallback(web::serve);
     #[cfg(feature = "parity")]
     let routes = routes.layer(middleware::from_fn_with_state(app.clone(), report_notified));
     routes
@@ -130,6 +133,11 @@ async fn report_notified(axum::extract::State(app): axum::extract::State<App>, r
         }
     }
     res
+}
+
+/// 單機版不用登入，畫面一開就是這個使用者
+async fn local_user() -> axum::Json<serde_json::Value> {
+    axum::Json(serde_json::json!({ "type": "user", "id": db::LOCAL_USER, "username": db::LOCAL_USER, "name": "本機", "role": "admin" }))
 }
 
 /// 只接受自己的畫面呼叫：別的網頁也連得到 127.0.0.1，要看 Host 與 Origin 才分得出來

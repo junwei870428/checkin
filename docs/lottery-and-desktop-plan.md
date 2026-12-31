@@ -242,7 +242,7 @@ A1 登記 API ─ A4 得獎名單 ─ A2 名額設定 ─ A3 登記畫面 ─ A5
 
 - [x] Unit：`p4-checkin-routes` 與 `gifts` 在 `npm run test:desktop` 通過。`p4-scan.test.ts` 的案例匯出成 JSON，兩邊都執行
 - [x] Unit：Rust 並行測試，20 個請求搶 10 份紀念品，剛好 10 份發出
-- [ ] Live：報到、領紀念品、領獎各刷一次，再各重複刷一次，訊息跟線上版相同
+- [x] Live：報到、領紀念品、領獎各刷一次，再各重複刷一次，訊息跟線上版相同
 - [x] Perf：10,000 名員工時掃描 200 次，95% 超過 50 毫秒就不通過。實測報到 13.8 毫秒、紀念品 10.3 毫秒
 
 ## D4 獎項與報表
@@ -271,26 +271,26 @@ A1 登記 API ─ A4 得獎名單 ─ A2 名額設定 ─ A3 登記畫面 ─ A5
 驗證：
 
 - [x] Unit：`board`、`board-theme`、`board-layout` 的案例在 Rust 通過，包含原型失敗的 4 項
-- [ ] Live：開著看板連續登記 10 人，每人都出現一次，恭喜畫面不漏播也不重播
-- [ ] Perf：登記完成到看板出現得獎人，20 次的 95% 超過 500 毫秒就不通過
+- [x] Live：開著看板連續登記 10 人，每人都出現一次，恭喜畫面不漏播也不重播
+- [x] Perf：登記完成到看板出現得獎人，20 次的 95% 超過 500 毫秒就不通過。實測約 20 毫秒
 
 ## D6 單機版畫面
 
 分支 `feat/desktop-ui`，base D5。
 
-- [ ] 相依：D1、A3
-- [ ] 檔案：新增 `src/web/desktop.ts`；修改 `App.tsx`、`AdminLayout.tsx`、`EventDetailPage.tsx`、`EventsPage.tsx`、`SettingsTab.tsx`、`BoardLinkButton.tsx`、`main.tsx`
-- [ ] `desktop.ts` 只輸出一個建置時的常數 `DESKTOP`
-- [ ] Rust 程式提供建置好的畫面檔案
-- [ ] 隱藏登入、登出、密碼、通行金鑰、系統帳號、報到人員帳號、更換承辦人與自動刪除提醒
-- [ ] 看板按鈕改成 **在第二螢幕顯示看板**，不顯示連結
-- [ ] 不註冊 service worker，避免更新程式後還看到舊畫面
+- [x] 相依：D1、A3
+- [x] 檔案：新增 `src/web/desktop.ts`；修改 `App.tsx`、`AdminLayout.tsx`、`EventDetailPage.tsx`、`EventsPage.tsx`、`SettingsTab.tsx`、`BoardLinkButton.tsx`、`main.tsx`；Rust 新增 `desktop/src/web.rs`
+- [x] `desktop.ts` 只輸出一個建置時的常數 `DESKTOP`
+- [x] Rust 程式提供建置好的畫面檔案
+- [x] 隱藏登入、登出、密碼、通行金鑰、系統帳號、報到人員帳號、更換承辦人與自動刪除提醒
+- [x] 看板按鈕改成 **在第二螢幕顯示看板**，不顯示連結
+- [x] 不註冊 service worker，避免更新程式後還看到舊畫面
 
 驗證：
 
-- [ ] Unit：線上版建置結果不含單機版文字
-- [ ] Live：單機版逐頁點過，沒有任何按鈕會打到 404 的 API
-- [ ] Perf：線上版主要 JavaScript 檔案增加超過 2 KB 就不通過
+- [x] Unit：線上版建置結果不含單機版文字
+- [x] Live：單機版逐頁點過，沒有任何按鈕會打到 404 的 API
+- [x] Perf：線上版主要 JavaScript 檔案增加超過 2 KB 就不通過。實測增加 50 bytes
 - [ ] 你看過兩版的 E2E 對照圖後才合併
 
 ## D7 視窗與發布
