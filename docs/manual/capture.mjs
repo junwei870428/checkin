@@ -21,12 +21,8 @@ export async function captureDesktop({ base, out }) {
     const now = Date.now();
     const id = await p.evaluate(async body => {
       const r = await fetch('/api/events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const { id } = await r.json();
-      const d = await (await fetch(`/api/events/${id}`)).json();
-      const stations = [{ id: d.stations[0].id, name: '入場報到', requireCheckin: false }, { id: d.stations[1].id, name: '春酒摸彩', requireCheckin: false, giftMode: 'prize' }];
-      await fetch(`/api/events/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: d.name, startAt: d.startAt, endAt: d.endAt, version: d.version, scope: d.scope, stations }) });
-      return id;
-    }, { name: '2027 春酒', code: 'SPRING', startAt: now - H, endAt: now + 120 * H });
+      return (await r.json()).id;
+    }, { name: '2027 春酒', code: 'SPRING', startAt: now - H, endAt: now + 120 * H, lottery: true });
     await p.reload();
     await p.getByText('2027 春酒').waitFor();
     await p.waitForTimeout(800);
@@ -152,8 +148,8 @@ export async function capture({ base: BASE, out, user, pass }) {
     await shot(ap, 'a-events', { wait: 1200 });
 
     await ap.getByRole('button', { name: '建立活動' }).click();
-    await ap.getByLabel('活動名稱').fill('2027 春酒');
-    await ap.getByLabel('帳號代碼').fill('SPRING');
+    await ap.getByLabel('活動名稱').fill('2027 員工旅遊');
+    await ap.getByLabel('帳號代碼').fill('TRIP');
     await shot(ap, 'e-create');
     await ap.getByRole('button', { name: '取消' }).click();
 
@@ -257,13 +253,8 @@ export async function capture({ base: BASE, out, user, pass }) {
 
     // 春酒摸彩：同一個獎項多位得獎人，設定名額後逐一登記
     {
-      const party = await api('POST', '/events', { name: '2027 春酒', code: 'SPRING', startAt: now - H, endAt: now + 120 * H });
-      const d = await api('GET', `/events/${party.id}`);
-      await api('PUT', `/events/${party.id}`, {
-        name: d.name, startAt: d.startAt, endAt: d.endAt, version: d.version, scope: d.scope,
-        stations: [{ id: d.stations[0].id, name: '入場報到', requireCheckin: false }, { id: d.stations[1].id, name: '春酒摸彩', requireCheckin: false, giftMode: 'prize' }],
-      });
-      const station = (await api('GET', `/events/${party.id}`)).stations[1].id;
+      const party = await api('POST', '/events', { name: '2027 春酒', code: 'SPRING', startAt: now - H, endAt: now + 120 * H, lottery: true });
+      const station = (await api('GET', `/events/${party.id}`)).stations[0].id;
       const quotas = [['頭獎 iPad Air', 1], ['二獎 掃地機器人', 3], ['三獎 禮券 1,000 元', 10]];
       const slots = quotas.flatMap(([name, n]) => Array(n).fill(name));
       await api('PUT', `/events/${party.id}/stations/${station}/prizes`, { prizes: slots.map((name, i) => ({ no: i + 1, name, winner: null })) });
