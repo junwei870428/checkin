@@ -61,6 +61,13 @@ describe('GET /api/events/:id', () => {
     expect(res.json.id).toBe(ev.id);
   });
 
+  it('不存在的活動回 404', async () => {
+    const { env, owner } = await setup();
+    const res = await call(env, 'GET', '/api/events/no-such-event', { cookie: owner.cookie });
+    expect(res.status).toBe(404);
+    expect(res.json).toEqual({ error: { code: 'not_found', message: '找不到這個活動' } });
+  });
+
   it('其他承辦人的活動回 404，與不存在的活動相同', async () => {
     const { env, ev } = await setup();
     const other = await seedUser(env);
